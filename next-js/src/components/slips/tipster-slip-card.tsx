@@ -13,6 +13,7 @@ import { validFlutterwaveCheckoutUrl } from "@/domain/flutterwave-checkout";
 import type { SlipStatus } from "@/domain/slip-status";
 import { memberAuthPath } from "@/domain/member-navigation";
 import { bestSlipsHref } from "@/domain/navigation";
+import { BookingFlag } from "@/components/ui/country-label";
 import type { SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
 import type { TipsterFeedStatus } from "@/domain/tipster-feed";
 import { SlipCardSummary } from "./slip-card";
@@ -41,7 +42,7 @@ export type TipsterCardData = {
   totalOdds: number | null; averageProbability: number | null; selectionCount: number; status: Exclude<TipsterFeedStatus, "all">; displayStatus?: SlipStatus;
   performance: { published: number; won: number; settledCount: number; winRate: number | null; rating: number | null };
   locked: boolean; purchaseRequired: boolean; paymentStatus: string | null; own: boolean; shareable: boolean;
-  canManageCodes: boolean; codeCount?: number | null; codeAdmin?: boolean; publicHref?: string; goalHintId?: string; goalHintRank?: number;
+  canManageCodes: boolean; codeCount?: number | null; codeAdmin?: boolean; publicHref?: string; goalHintId?: string; goalHintRank?: number; bookingCountry?: string;
   selections?: readonly TipsterSlipSelectionView[] | null;
   preview?: readonly Readonly<{ fixture: FixtureSnapshot; pick: CardSnapshotPick | null }>[];
   goalHintSlip?: BuiltSlip; matchStates?: readonly SlipMatchState[];
@@ -283,7 +284,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
       desktopHeaderAction={desktop ? <>{copyAction}{codeAction}{bookingAction}</> : undefined}
       metadataContent={desktop && !systemGenerated ? performanceMetrics : null}
-      leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong></SystemIdentity>
+      leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong><BookingFlag scope={card.bookingCountry} /></SystemIdentity>
         : <TipsterIdentity data-slip-source-identity><UserIcon aria-hidden="true" />
           <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>
           <span data-tipster-nickname title={card.tipsterNickname}>{card.tipsterNickname}</span>

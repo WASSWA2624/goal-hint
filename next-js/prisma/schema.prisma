@@ -364,7 +364,9 @@ model DailyBestSlipAppendBatch {
   slips         PublishedSlip[]
 
   @@unique([id, publicationId])
-  @@unique([publicationId, hourAt])
+  chunkId       String               @default("") @db.VarChar(64)
+
+  @@unique([publicationId, hourAt, chunkId])
   @@unique([publicationId, firstRank])
 }
 
@@ -3271,4 +3273,115 @@ model CommunicationGuestStats {
   acknowledgments Int      @default(0) @db.UnsignedInt
   clicks          Int      @default(0) @db.UnsignedInt
   communication   Communication @relation(fields: [communicationId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+}
+
+// The registry owns brand-wide activation. Country defaults are independent
+// of verified code portability. A catalogue alias cannot grant either.
+model BookmakerDefault {
+  issue       String?  @db.VarChar(200)
+  country     String   @id @db.VarChar(2)
+  providerKey String   @db.VarChar(64)
+  enabled     Boolean
+  updatedAt   DateTime @db.DateTime(3)
+}
+
+model BookmakerVerification {
+  id          Int      @id @default(autoincrement()) @db.UnsignedInt
+  country     String   @db.VarChar(2)
+  providerKey String   @db.VarChar(64)
+  verifiedAt  DateTime @db.DateTime(3)
+  evidence    String   @db.Char(64)
+  legLimit    Int      @db.UnsignedTinyInt
+  active      Boolean
+
+  @@unique([country, providerKey])
+}
+
+model BookmakerAvailability {
+  footballDay DateTime @db.Date
+  targetId    Int      @db.UnsignedInt
+  fixtureId   String   @db.Char(36)
+  kickoff     DateTime @db.DateTime(3)
+  version     Int      @db.UnsignedSmallInt
+  marketKey   String   @db.VarChar(128)
+  pickKey     String   @db.VarChar(64)
+  status      String   @db.VarChar(12)
+  reason      String   @db.VarChar(48)
+  eventKey    String?  @db.VarChar(160)
+  outcomeKey  String?  @db.VarChar(512)
+  price       String?  @db.VarChar(16)
+  checkedAt   DateTime @db.DateTime(3)
+  expiresAt   DateTime @db.DateTime(3)
+
+  @@id([targetId, fixtureId, kickoff, version, marketKey, pickKey, footballDay])
+  @@index([expiresAt])
+  @@index([targetId, footballDay, version])
+}
+
+model BookmakerDiscoveryLease {
+  id        String   @id @db.Char(64)
+  owner     String   @db.Char(36)
+  expiresAt DateTime @db.DateTime(3)
+
+  @@index([expiresAt])
+}
+
+model AutomaticBooking {
+  id           String    @id @db.Char(64)
+  footballDay  DateTime  @db.Date
+  country      String    @db.VarChar(2)
+  oddsBand     String    @db.VarChar(16)
+  targetId     Int       @db.UnsignedInt
+  state        String    @db.VarChar(16)
+  createdAt    DateTime  @db.DateTime(3)
+  verifiedAt   DateTime? @db.DateTime(3)
+  code         String?   @db.VarChar(128)
+  slipId       String?   @unique @db.Char(64)
+  proposal     String?   @db.MediumText
+  seal         String    @db.Char(64)
+  runId        String    @db.VarChar(64)
+
+  @@index([footballDay, country, oddsBand, state])
+}
+
+model AutomaticPickClaim {
+  footballDay DateTime @db.Date
+  country     String   @db.VarChar(2)
+  oddsBand    String   @db.VarChar(16)
+  fixtureId   String   @db.Char(36)
+  kickoff     DateTime @db.DateTime(3)
+  identity    String   @db.Char(64)
+  bookingId   String   @db.Char(64)
+
+  @@id([footballDay, country, oddsBand, identity])
+  @@index([bookingId])
+  @@index([fixtureId, country, oddsBand, footballDay])
+}
+
+model AutomaticUsage {
+  id          String   @id @db.Char(36)
+  footballDay DateTime @db.Date
+  targetId    Int      @db.UnsignedInt
+  runId       String   @db.VarChar(64)
+  category    String   @db.VarChar(16)
+  units       Int      @db.UnsignedInt
+  // Integer fiftieths of a credit avoid rounding partial data charges.
+  cost        Int      @db.UnsignedInt
+  reconciled  Boolean
+
+  @@index([footballDay, targetId, runId, category])
+}
+
+model AutomaticBudget {
+  month       String    @id @db.Char(7)
+  pauseUntil  DateTime? @db.DateTime(3)
+}
+
+model AutomaticPlanChunk {
+  id        String   @id @db.Char(64)
+  runId     String   @db.VarChar(64)
+  ordinal   Int      @db.UnsignedInt
+  planText  String   @db.MediumText
+
+  @@unique([runId, ordinal])
 }

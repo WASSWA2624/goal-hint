@@ -8,7 +8,9 @@ import { feedQueryRules, getFeedToday, maximumCompetitionScope, resolveFeedDates
 import { storedMatchFeedRecordSchema, type StoredMatchFeedRecord } from "../../domain/match-feed.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { slipCohortRules, slipCohortSchema, type SlipCohort } from "../../domain/slip-cohort.ts";
-import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
+import { canonicalAvailabilityKey, type Availability } from "../../domain/bookmaker-availability.ts";
+import { readAvailability } from "./availability-store.ts";
+import { qualifyingSlipFixtures, type SlipCriteria, type SlipSelectionPrice, type BuiltSlip, type SlipSelection } from "../../domain/slip-builder.ts";
 import type { SlipGoalExtensionKey } from "../../domain/slip-markets.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { prepareDemoRange } from "../demo/read-seed.ts";
@@ -28,7 +30,7 @@ import { storedSlipGoalForecasts } from "./slip-goal-forecast.ts";
 export type FeaturedSlipCursor = Readonly<{ kickoffAt: number; fixtureId: string }>;
 
 export type SlipCohortReader = (parameters: FeedParameters,
-  context: Readonly<{ locale?: string; primaryBookmakerOnly?: boolean; featured?: boolean; total15?: "include" | "only";
+  context: Readonly<{ criteria?: SlipCriteria; locale?: string; primaryBookmakerOnly?: boolean; featured?: boolean; catalogue?: boolean; total15?: "include" | "only";
     minimumKickoffLeadMs?: number; includeAdditionalFeaturedGoals?: boolean; officialFeaturedOnly?: true; independentBands?: boolean;
     currentForecastsOnly?: true; forecastRunId?: string; acceptedBatchOnly?: true;
     automaticPage?: Readonly<{ day: ReportingDate; after?: FeaturedSlipCursor }>;
@@ -45,31 +47,40 @@ function preMatchSlipEligibility(asOf: number, leadMs = 0) {
 }
 
 /** A fresh read of only the selected fixtures after Builder's repeatable-read snapshot and search. */
-export async function currentSlipFixtures(database: Pick<DatabaseRuntime, "query">, slips: readonly BuiltSlip[], asOf: number) {
-  const selections = new Map<string, SlipSelection>();
-  for (const slip of slips) {
-    for (const selection of slip.selections) selections.set(selection.fixtureId, selection);
+export async function currentSlipFixtures(database: Pick<DatabaseRuntime, "query">, slips: readonly BuiltSlip[], asOf: number,
+  filter?: Readonly<{ state: Availability; country: string | null }>) {
+  const selections = new Map<string, SlipSelection[]>();
+  for (const slip of slips) for (const selection of slip.selections) {
+    const picks = selections.get(selection.fixtureId) ?? [];
+    picks.push(selection);
+    selections.set(selection.fixtureId, picks);
   }
   if (!selections.size) return new Set<string>();
-  const rows = await database.query(async (db) => {
+  return database.query(async db => {
     const embargoRunIds = await forecastEmbargoRunIds(db, asOf);
-    return db.$queryRaw<{ id: string; kickoff: Date; cycleId: string; revisionId: string; homeTeamId: string; awayTeamId: string }[]>(Prisma.sql`
+    const rows = await db.$queryRaw<{ id: string; kickoff: Date; cycleId: string; revisionId: string; homeTeamId: string; awayTeamId: string }[]>(Prisma.sql`
       SELECT f.id, f.kickoff, c.id AS cycleId, c.currentSetId AS revisionId, f.homeTeamId, f.awayTeamId
       FROM FootballFixture f JOIN PredictionCycle c ON c.id=f.activeCycleId AND c.fixtureId=f.id
       WHERE f.id IN (${Prisma.join([...selections.keys()])}) AND ${preMatchSlipEligibility(asOf)}
         AND ${visibleForecastSetSql(Prisma.sql`c.currentSetId`, embargoRunIds)} IS NOT NULL`);
+    const availability = filter && await readAvailability(db,
+      rows.map(row => ({ fixtureId: row.id, kickoffAt: +row.kickoff })), filter.country, asOf);
+    return new Set(rows.filter(({ id, kickoff, cycleId, revisionId, homeTeamId, awayTeamId }) =>
+      selections.get(id)!.every(selection => {
+        if (selection.kickoffAt !== +kickoff || selection.forecast?.cycleId !== cycleId || selection.forecast.revisionId !== revisionId
+          || selection.homeTeam.id !== homeTeamId || selection.awayTeam.id !== awayTeamId) return false;
+        if (!filter) return true;
+        const evidence = availability?.byFixture.get(id)?.[canonicalAvailabilityKey(selection.family, selection.selection)];
+        return (evidence?.status ?? "unverified") === filter.state && (filter.state !== "supported" ||
+          evidence?.price === selection.odds && selection.bookmaker?.id === availability?.target?.id);
+      })).map(({ id }) => id));
   });
-  return new Set(rows.filter(({ id, kickoff, cycleId, revisionId, homeTeamId, awayTeamId }) => {
-    const selection = selections.get(id);
-    return selection?.kickoffAt === kickoff.getTime() && selection.forecast?.cycleId === cycleId
-      && selection.forecast.revisionId === revisionId && selection.homeTeam.id === homeTeamId && selection.awayTeam.id === awayTeamId;
-  }).map(({ id }) => id));
 }
 
 /** One repeatable-read snapshot covers the selected fixture scope, forecasts and verified prices.
  * Custom builds test forecast availability across the requested markets before hydrating a bounded cohort. */
 export function createStoredSlipCohort(options: Readonly<{
-  database(): DatabaseRuntime; competitionIds(): readonly number[]; providerOdds?: boolean;
+  database(): DatabaseRuntime; competitionIds(): readonly number[]; viewerCountry?: string | null; providerOdds?: boolean;
 }>): SlipCohortReader {
   return async (parameters, context, clock) => {
     const enabled = options.providerOdds ?? publicPolicy.features.providerOdds;
@@ -119,14 +130,14 @@ export function createStoredSlipCohort(options: Readonly<{
       const eligibility = preMatchSlipEligibility(asOf, context.minimumKickoffLeadMs);
       const quoteFloor = new Date(asOf - preMatchOddsFreshMs);
       // Keep forecast-only fixtures from using the Builder read budget. Exact outcomes still require a sealed quote.
-      const currentOdds = allBookmakerPrices ? Prisma.sql`AND EXISTS (
+      const currentOdds = allBookmakerPrices || context.catalogue ? Prisma.sql`AND EXISTS (
         SELECT 1 FROM FixtureOddsState odds WHERE odds.fixtureId=f.id AND odds.withdrawnAt IS NULL
           AND odds.lastRetrievedAt BETWEEN ${quoteFloor} AND ${new Date(asOf)}
           AND (odds.lastProviderUpdatedAt IS NULL OR odds.lastProviderUpdatedAt BETWEEN ${quoteFloor} AND odds.lastRetrievedAt))`
         : Prisma.empty;
       const requiredRun = context.forecastRunId ? Prisma.sql`AND rp.runId=${context.forecastRunId}` : Prisma.empty;
       // Prefilter the strict cohort before hydration. The reader still verifies the audited decision and exact quotes.
-      const officialOnly = batchRunId ? Prisma.sql`AND EXISTS (
+      const officialOnly = context.catalogue ? Prisma.empty : batchRunId ? Prisma.sql`AND EXISTS (
         SELECT 1 FROM OfficialBestPickRevision decision WHERE decision.revisionId=rp.id AND decision.decidedAt=rp.publishedAt
           AND decision.status='priced')` : featured && context.officialFeaturedOnly ? Prisma.sql`AND (
         SELECT decision.status FROM OfficialBestPickRevision decision WHERE decision.revisionId=rp.id AND decision.decidedAt<=${new Date(asOf)}
@@ -143,9 +154,10 @@ export function createStoredSlipCohort(options: Readonly<{
           AND ${new Date(`${addReportingDays(automatic.day, 1)}T00:00:00Z`)})` : Prisma.empty;
       const ordering = automatic ? { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`f.kickoff ASC, f.id ASC` }
         : feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, sql.searchTerms);
-      const rows = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${ordering.columns} ${joins} ${sql.searchJoin} ${ordering.joins}
+      const readPage = (offset: number) => tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${ordering.columns} ${joins} ${sql.searchJoin} ${ordering.joins}
         WHERE (${where}) AND ${eligibility} ${currentOdds} ${requiredRun} ${officialOnly} ${cursor} ${unused}
-        ORDER BY ${ordering.order} LIMIT ${slipCohortRules.maximumRecords + 1}`);
+        ORDER BY ${ordering.order} LIMIT ${slipCohortRules.maximumRecords + 1} ${offset ? Prisma.sql`OFFSET ${offset}` : Prisma.empty}`);
+      let rows = await readPage(0);
       if (rows.length > slipCohortRules.maximumRecords + 1 || new Set(rows.map((row) => row.id)).size !== rows.length) {
         throw new MatchFeedError("unavailable");
       }
@@ -156,33 +168,75 @@ export function createStoredSlipCohort(options: Readonly<{
         if (!known.length) throw new MatchFeedError("unavailable");
       }
       const { window } = await storedFeedRunContext(tx, reportingToday, range, embargoRunIds);
-      const selected = rows.slice(0, slipCohortRules.maximumRecords), records: StoredMatchFeedRecord[] = [];
-      const selectionPrices: SlipCohort["selectionPrices"] = {};
+      const records: StoredMatchFeedRecord[] = [], selectionPrices: SlipCohort["selectionPrices"] = {};
       const featuredSelections: NonNullable<SlipCohort["featuredSelections"]> = [];
+      const total15Forecasts: NonNullable<SlipCohort["total15Forecasts"]> = {};
+      const additionalGoalForecasts: NonNullable<SlipCohort["additionalGoalForecasts"]> = {};
       const batchSize = primaryOnly ? slipCohortRules.hydrationBatchSize : feedQueryRules.maximumPageSize;
-      for (let offset = 0; offset < selected.length; offset += batchSize) {
-        const ids = selected.slice(offset, offset + batchSize).map(({ id }) => id);
-        const hydrated = await storedFeedFixtures(tx, ids, false, window, query.locale, { prices: false,
-          preferRecommendation: primaryOnly, embargoRunIds });
-        const batch = hydrated.map((record, index) => {
-          if (record.fixtureId !== ids[index]) throw new MatchFeedError("unavailable");
-          const date = record.kickoffAt === null ? null : getReportingDate(record.kickoffAt);
-          record.partialCoverage = dates.find((entry) => entry.date === date)?.authoritative !== true;
-          return storedMatchFeedRecordSchema.parse(record);
-        });
-        records.push(...batch);
-        if (featured) {
-          featuredSelections.push(...await readFeaturedSlipSelections(tx, batch, asOf, undefined, context.includeAdditionalFeaturedGoals,
-            context.officialFeaturedOnly, batchRunId));
-          for (const { fixtureId } of batch) selectionPrices[fixtureId] = [];
-        } else if (primaryOnly) Object.assign(selectionPrices, await storedSlipPricePools(tx, batch, asOf, { enabled, primaryBookmakerOnly: true }));
+      const limit = slipCohortRules.maximumRecords;
+      const criteria = allBookmakerPrices ? context.criteria : undefined;
+      let searchLimited = false;
+      pages: for (let page = 0; rows.length; page++) {
+        const selected = rows.slice(0, limit);
+        for (let offset = 0; offset < selected.length; offset += batchSize) {
+          const ids = selected.slice(offset, offset + batchSize).map(({ id }) => id);
+          const hydrated = await storedFeedFixtures(tx, ids, false, window, query.locale, { prices: false,
+            preferRecommendation: primaryOnly, embargoRunIds });
+          const batch = hydrated.map((record, index) => {
+            if (record.fixtureId !== ids[index]) throw new MatchFeedError("unavailable");
+            const date = record.kickoffAt === null ? null : getReportingDate(record.kickoffAt);
+            record.partialCoverage = dates.find((entry) => entry.date === date)?.authoritative !== true;
+            return storedMatchFeedRecordSchema.parse(record);
+          });
+          if (featured) {
+            records.push(...batch);
+            if (!context.catalogue) featuredSelections.push(...await readFeaturedSlipSelections(tx, batch, asOf, undefined,
+              context.includeAdditionalFeaturedGoals, context.officialFeaturedOnly, batchRunId));
+            for (const { fixtureId } of batch) selectionPrices[fixtureId] = [];
+            continue;
+          }
+          const goals = extensionKeys.length ? await storedSlipGoalForecasts(tx, batch, asOf, !!total15, additionalGoals?.keys ?? []) : {};
+          const storedPrices = await storedSlipPricePools(tx, batch, asOf, primaryOnly ? { enabled, primaryBookmakerOnly: true }
+            : { enabled, families, ...goals, ...(additionalGoals ? { additionalGoalKeys: additionalGoals.keys } : {}) });
+          const prices: Record<string, readonly SlipSelectionPrice[]> = { ...storedPrices };
+          if (criteria?.availability) {
+            const { byFixture, target } = await readAvailability(tx, batch, options.viewerCountry, asOf);
+            for (const { fixtureId } of batch) {
+              const cached = byFixture.get(fixtureId), seen = new Set<string>();
+              prices[fixtureId] = prices[fixtureId]!.flatMap(price => {
+                const key = canonicalAvailabilityKey(price.family, price.selection);
+                const evidence = cached?.[key];
+                if ((evidence?.status ?? "unverified") !== criteria.availability) return [];
+                if (criteria.availability !== "supported") return [price];
+                if (!target || !evidence?.price || !evidence.checkedAt || seen.has(key)) return [];
+                seen.add(key);
+                return [{ ...price, basis: "bookmaker" as const, price: evidence.price, retrievedAt: utcInstantFromEpochMilliseconds(evidence.checkedAt),
+                  providerUpdatedAt: null, bookmaker: { id: target.id, name: target.name } }];
+              });
+            }
+          }
+          const qualified = criteria ? qualifyingSlipFixtures(criteria, batch.map(record => {
+            const id = record.fixtureId, extra = goals.additionalGoalForecasts?.[id], line = goals.total15Forecasts?.[id];
+            return { ...record, selectionPrices: prices[id]!, ...(extra && { additionalGoalForecast: extra }), ...(line && { total15Forecast: line }) };
+          }), asOf) : null;
+          for (const record of batch) {
+            const id = record.fixtureId;
+            if (qualified && !qualified.has(id)) continue;
+            if (records.length === limit) { searchLimited = true; break pages; }
+            records.push(record);
+            selectionPrices[id] = [...prices[id]!];
+            if (goals.additionalGoalForecasts?.[id]) additionalGoalForecasts[id] = { ...goals.additionalGoalForecasts[id], markets: [...goals.additionalGoalForecasts[id].markets] };
+            if (goals.total15Forecasts?.[id]) total15Forecasts[id] = goals.total15Forecasts[id];
+          }
+        }
+        if (rows.length <= limit) break;
+        if (!criteria) { searchLimited = true; break; }
+        rows = await readPage((page + 1) * limit);
       }
-      const goalForecasts = extensionKeys.length ? await storedSlipGoalForecasts(tx, records, asOf, !!total15, additionalGoals?.keys ?? []) : {};
-      if (allBookmakerPrices) Object.assign(selectionPrices, await storedSlipPricePools(tx, records, asOf,
-        { enabled, families, ...goalForecasts, ...(additionalGoals ? { additionalGoalKeys: additionalGoals.keys } : {}) }));
-      return freezeEvidence(slipCohortSchema.parse({ records, selectionPrices, asOf, today, ...goalForecasts,
+      return freezeEvidence(slipCohortSchema.parse({ records, selectionPrices, asOf, today,
+        ...(total15 && { total15Forecasts }), ...(additionalGoals && { additionalGoalForecasts }),
         ...(featured ? { featuredSelections } : {}),
-        range: { from: range.startDate, to: range.endDate, ...range.window }, searchLimited: rows.length > selected.length, partialCoverage }));
+        range: { from: range.startDate, to: range.endDate, ...range.window }, searchLimited, partialCoverage }));
     }, { isolationLevel: "RepeatableRead", maxWait: 5000, timeout: 60_000 });
   };
 }

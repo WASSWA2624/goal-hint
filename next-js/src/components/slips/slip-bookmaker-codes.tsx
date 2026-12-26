@@ -92,12 +92,13 @@ function CopyBookmakerCode({ entry }: { entry: SlipBookmakerCodeView }) {
 
 export const manageCodesLabel = "Manage Booking Codes";
 
-export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onGenerate, onPartial, returnTo }: {
+export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onGenerate, onPartial, returnTo, verifiedSelections = false }: {
   initial: readonly SlipBookmakerCodeView[]; locale: string; onClose: () => void;
   onSave?: (values: SlipBookmakerCodeView[]) => Promise<void> | void;
   onGenerate?: (bookmaker: BookmakerOption, requestId: string) => Promise<GeneratedBookingCode>;
   onPartial?: (exclusions: readonly ManageBetCodesExclusion[]) => void;
   returnTo?: string;
+  verifiedSelections?: boolean;
 }) {
   const id = useId();
   const generationLock = useRef(false);
@@ -206,6 +207,7 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
         {options.error && <p role="alert">{options.error}</p>}
         {!options.busy && !options.error && !selectable.length && <p>No matching bookmakers.</p>}
       </> : <>
+        {verifiedSelections && <small>The selections were verified when the code was created. The bookmaker may show different odds.</small>}
         {!onSave && values.length > 4 && <SearchBar label="Search bookmakers" value={search} onChange={event => setSearch(event.target.value)} />}
         <List>{shown.map(entry => <Row key={entry.id}><BookmakerLogo bookmaker={entry} />
           <div><strong>{entry.name}</strong><br /><code>{entry.code}</code></div>

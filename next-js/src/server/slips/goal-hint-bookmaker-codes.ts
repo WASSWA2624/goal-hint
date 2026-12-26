@@ -11,7 +11,7 @@ export async function updateGoalHintSlipCodes(database: DatabaseRuntime, actor: 
   if (typeof inputId !== "string" || !/^[a-f0-9]{64}$/u.test(inputId) || !values.success) throw new RangeError("Enter one code per bookmaker.");
   return database.transaction(async tx => {
     const [row] = await tx.$queryRaw<{ id: string; at: Date }[]>`SELECT id, UTC_TIMESTAMP(3) AS at FROM PublishedSlip WHERE id=${inputId} FOR UPDATE`;
-    if (!row) throw new BookmakerError("Slip unavailable.");
+    if (!row || await tx.automaticBooking.findUnique({ where: { slipId: inputId }, select: { slipId: true } })) throw new BookmakerError("Slip unavailable.");
     const upcoming = await tx.publishedSlipLeg.count({ where: { slipId: row.id,
       fixture: { kickoff: { gt: row.at }, status: "scheduled", OR: [
         { lifecycleState: null }, { lifecycleState: { is: { actualStartedAt: null, issue: null } } },

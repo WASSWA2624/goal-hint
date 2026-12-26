@@ -1,5 +1,7 @@
 # Subscriptions and content access
 
+The local Goal Hint archive checks the original publication scope as well as existing access rules. A signed-in viewer's account phone determines their country. Guests can see legacy or verified global slips under the existing preview rules. Country checks also apply to direct links, shares, pagination and code reads.
+
 ## Purpose and scope
 
 Each package buys a fixed period of account access and unlocks the same features. Members can authorize a card or Mobile Money charge through the configured automatic checkout provider or buy the period using wallet credit. Wallet auto-renewal is separate and opt-in. **Account → Subscription** shows the current and queued periods. The account has the same entitlement on the web and in the Flutter shell. [Account](../next-js/src/app/_components/account-route.tsx), [Subscribe](../next-js/src/app/_components/subscribe-route.tsx), [Flutter host](../flutter/lib/web/web_app_shell.dart), [payments](payments.md).

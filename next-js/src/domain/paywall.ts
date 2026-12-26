@@ -16,7 +16,7 @@ export const usesPremiumFeedOracle = (query: FeedQuery) => query.status !== "fin
     query.sort.by === "probability");
 /** Price membership must never expose an unfinished outcome the viewer cannot see. */
 export const restrictToPublicFeedPrices = (query: FeedQuery, access: ContentAccess) =>
-  query.oddsRequired === true && query.status !== "finished" && access.tier === "free";
+  (query.oddsRequired === true || !!query.availability) && query.status !== "finished" && access.tier === "free";
 
 export function withoutPremiumFeedOracle(query: FeedQuery): FeedQuery {
   const safe = { ...query };

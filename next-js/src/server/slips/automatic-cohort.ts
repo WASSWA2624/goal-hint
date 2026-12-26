@@ -1,0 +1,156 @@
+import "server-only";
+import { bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
+import { automaticSlipMinimumProbability } from "../../domain/best-slips.ts";
+import { outcomeByKey, type BookingTarget } from "../../domain/bookmaker-availability.ts";
+import { utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
+import { localFeaturedBookmakerBetIds } from "../../domain/local-featured-decision.ts";
+import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
+import { officialBestPickQuoteIsEligible } from "../../domain/official-best-pick.ts";
+import { publicPolicy } from "../../domain/public-policy.ts";
+import type { SlipSelection } from "../../domain/slip-builder.ts";
+import type { DatabaseRuntime } from "../database/client.ts";
+import type { Prisma } from "../generated/prisma/client.ts";
+import { readOfficialFeaturedDecisions } from "../matches/official-best-pick-store.ts";
+import { storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
+import { storedRevisions } from "../predictions/history-read.ts";
+import { availabilityRows, checkpointDiscovery, exactBookingQuote, quoteKey } from "./availability-store.ts";
+import { currentFeaturedSlipForecast, exactOffer, readSlipBatchDecisions } from "./best-slip-recommendations.ts";
+import { discoveryKey, type DiscoveryFixture } from "./bookmaker-discovery.ts";
+import { bookingTargets, targetSupported } from "./bookmaker-targets.ts";
+import { manageBetCodesBookmakers } from "./manage-bet-codes.ts";
+import { createStoredSlipCohort, type FeaturedSlipCursor } from "./slip-cohort.ts";
+import { qualifiedEditorialSlipRevision, slipRevisionMatches } from "./slip-forecast.ts";
+import { readSlipGoalExtensions } from "./slip-goal-forecast.ts";
+import { automaticProvider, ProviderStop } from "./automatic-provider.ts";
+
+type Alternative = Omit<SlipSelection, "bookmaker" | "odds" | "oddsBasis">;
+type Fixture = DiscoveryFixture & { alternatives: Map<string, Alternative> };
+export type TargetPool = { target: BookingTarget; selections: SlipSelection[]; partialCoverage: boolean };
+
+async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], at: number, runId?: string) {
+  const current = records.flatMap(record => {
+    const ref = currentFeaturedSlipForecast(record, at);
+    return ref && record.forecast && (!runId || record.forecast.runId === runId) ? [{ record, ref }] : [];
+  });
+  if (!current.length) return [];
+  const ids = current.map(({ ref }) => ref.forecast.revisionId);
+  const [picks, revisions, extensions, quotes, decisions] = await Promise.all([
+    tx.fixturePickPrediction.findMany({ where: { revisionId: { in: ids }, status: "estimated", probability: { not: null } },
+      select: { revisionId: true, marketKey: true, pickKey: true, probability: true, confidence: true, source: true } }),
+    storedRevisions(tx, ids), readSlipGoalExtensions(tx, ids),
+    storedCurrentBookmakerQuotes(tx, current.map(item => item.ref), at, localFeaturedBookmakerBetIds),
+    runId ? readSlipBatchDecisions(tx, records, runId, at) : readOfficialFeaturedDecisions(tx, ids, at),
+  ]);
+  const byRevision = new Map<string, typeof picks>();
+  for (const pick of picks) if (pick.revisionId) {
+    const list = byRevision.get(pick.revisionId) ?? [];
+    list.push(pick);
+    byRevision.set(pick.revisionId, list);
+  }
+  const fixtures: Fixture[] = [];
+  for (const { record, ref } of current) {
+    const { fixtureId, kickoffAt, forecast: { revisionId } } = ref;
+    const home = ref.homeTeam.name, away = ref.awayTeam.name, league = record.competition.name;
+    const prices = quotes.get(fixtureId);
+    if (!home || !away || !league || !prices || prices.kickoffAt !== kickoffAt || !prices.bookmakers.some(book => book.offers.length)) continue;
+    const official = decisions.get(revisionId), alternatives = new Map<string, Alternative>(), keys = new Set<string>();
+    for (const pick of byRevision.get(revisionId) ?? []) {
+      const key = discoveryKey(pick), item = outcomeByKey.get(key);
+      if (!item || pick.probability === null) continue;
+      keys.add(key);
+      if (item.legacy && record.forecast?.markets.some(m => m.market.family === item.legacy!.family && m.outcome && m.outcome.status !== "pending")) continue;
+      if (pick.source !== "local-engine" || pick.probability < automaticSlipMinimumProbability || !item.binding ||
+        (runId || official) && official?.status !== "priced") continue;
+      const offer = exactOffer(prices, ref, item.marketKey, item.pickKey, at);
+      if (!offer || official && !officialBestPickQuoteIsEligible(offer, at, official.policy)) continue;
+      const candidate: Alternative = { ...ref, competition: record.competition, family: item.marketFamily, selection: item.outcome,
+        probability: pick.probability, source: "local-engine", offer, ...(pick.confidence !== null && { confidence: pick.confidence }) };
+      const revision = revisions.get(revisionId), extension = extensions.get(revisionId);
+      if (qualifiedEditorialSlipRevision(candidate, revision, extension, at) &&
+        slipRevisionMatches(candidate, revision ?? null, extension, at, { editorial: true })) alternatives.set(key, candidate);
+    }
+    if (keys.size) fixtures.push({ fixtureId, kickoffAt, home, away, league, keys: [...keys], priority: new Set(alternatives.keys()), alternatives });
+  }
+  return fixtures;
+}
+
+export type AutomaticContext = { database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds(): boolean;
+  day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean };
+
+export async function discoverPools(context: AutomaticContext): Promise<TargetPool[]> {
+  const { database, day, runId, now, deadline, competitionIds } = context;
+  const targets = await database.query(tx => bookingTargets(tx));
+  if (!targets.length) {
+    console.info(JSON.stringify({ event: "automatic-discovery", day, runId, reason: "no-verified-default" }));
+    return [];
+  }
+  const catalog = await manageBetCodesBookmakers();
+  // Preserve time for sealing and booking, including when a provider stalls.
+  const discoverUntil = deadline - Math.min(context.staged ? 30_000 : 300_000, Math.ceil((deadline - now()) / 3));
+  const client = automaticProvider(database, day, runId, discoverUntil, { now });
+  const pools = targets.flatMap(target => {
+    const item = catalog.find(item => item.key === target.providerKey);
+    if (!targetSupported(item, target.country)) {
+      console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: target.country, reason: "capabilities" }));
+      return [];
+    }
+    return [{ target, selections: [] as SlipSelection[], partialCoverage: false,
+      call: client.forTarget(target), resolve: !!item?.supportsResolve, stop: "", checked: 0, hits: 0,
+      counts: { supported: 0, unverified: 0, unsupported: 0 } }];
+  });
+  const asOf = utcInstantFromEpochMilliseconds(now()), interval = bestSlipFixtureInterval(day), window = bestSlipFixtureWindow(day);
+  const hasTime = () => now() < discoverUntil && context.verifyPublicOdds();
+  const read = createStoredSlipCohort({ database: () => database, competitionIds: () => competitionIds, providerOdds: true });
+  const query = new URLSearchParams({ start: interval.from, end: interval.to, status: "scheduled",
+    market: publicPolicy.markets.join(","), sort: "kickoff", dir: "asc" });
+  let after: FeaturedSlipCursor | undefined;
+  const seen = new Set<string>();
+  await database.query(tx => tx.$executeRaw`DELETE FROM BookmakerAvailability WHERE expiresAt<=UTC_TIMESTAMP(3) LIMIT 10000`);
+  while (hasTime() && pools.length) {
+    const page = await read(query, { featured: true, catalogue: true, independentBands: true,
+      automaticPage: { day, ...(after && { after }) }, minimumKickoffLeadMs: bestSlipKickoffBufferMs,
+      ...(context.staged && { currentForecastsOnly: true, forecastRunId: runId, acceptedBatchOnly: true }) }, { now: () => asOf });
+    if (page.asOf !== asOf || page.today !== day || page.range.startInclusive !== window.startInclusive ||
+      page.range.endExclusive !== window.endExclusive) throw new Error("Unbound automatic cohort.");
+    const fixtures: Fixture[] = [];
+    for (let index = 0; index < page.records.length; index += 50) {
+      const batch = page.records.slice(index, index + 50).filter(record => !seen.has(record.fixtureId));
+      batch.forEach(record => seen.add(record.fixtureId));
+      fixtures.push(...await database.query(tx => forecastFixtures(tx, batch, asOf, context.staged ? runId : undefined)));
+    }
+    const pending = await Promise.all(pools.map(async pool => {
+      pool.partialCoverage ||= page.partialCoverage;
+      const cached = await database.query(tx => availabilityRows(tx, fixtures, pool.target.id, now()));
+      const present = new Set(cached.map(row => quoteKey(row.fixtureId, discoveryKey(row))));
+      pool.hits += present.size;
+      return { pool, work: fixtures.filter(f => f.keys.some(key => !present.has(quoteKey(f.fixtureId, key)))) };
+    }));
+    for (let offset = 0; hasTime() && pending.some(({ pool, work }) => !pool.stop && work.length > offset); offset += 20) {
+      for (const { pool, work } of pending) {
+        if (pool.stop || !hasTime() || work.length <= offset) continue;
+        try { pool.checked += await checkpointDiscovery(database, day, pool.target, work.slice(offset, offset + 20), pool.call, pool.resolve, now); }
+        catch (error) { pool.stop = error instanceof ProviderStop ? error.reason : "unavailable"; }
+      }
+    }
+    for (const pool of pools) {
+      const rows = await database.query(tx => availabilityRows(tx, fixtures, pool.target.id, now()));
+      const byKey = new Map(rows.map(row => [quoteKey(row.fixtureId, discoveryKey(row)), row]));
+      for (const fixture of fixtures) for (const key of fixture.keys) {
+        const row = byKey.get(quoteKey(fixture.fixtureId, key)), quote = row && exactBookingQuote(row);
+        pool.counts[quote ? "supported" : row?.status === "unsupported" ? "unsupported" : "unverified"]++;
+        const candidate = fixture.alternatives.get(key);
+        if (quote && candidate) pool.selections.push({ ...candidate, bookingQuote: quote, odds: quote.price, oddsBasis: "bookmaker",
+          bookmaker: { id: pool.target.id, name: pool.target.name } });
+      }
+    }
+    if (!page.searchLimited) break;
+    const tail = page.records.at(-1);
+    if (!tail?.kickoffAt || after && (tail.kickoffAt < after.kickoffAt || tail.kickoffAt === after.kickoffAt && tail.fixtureId <= after.fixtureId))
+      throw new Error("Invalid automatic cursor.");
+    after = { kickoffAt: tail.kickoffAt, fixtureId: tail.fixtureId };
+  }
+  for (const pool of pools) console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: pool.target.country,
+    checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
+    reason: pool.stop || (hasTime() ? "complete" : "deadline"), runUsage: client.totals }));
+  return pools.map(({ target, selections, partialCoverage, stop }) => ({ target, selections, partialCoverage: partialCoverage || !!stop }));
+}

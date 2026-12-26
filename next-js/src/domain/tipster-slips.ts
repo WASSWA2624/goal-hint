@@ -45,6 +45,7 @@ export const tipsterSelectionInputSchema = z.object({
   marketFamily: z.enum(tipsterManualMarketFamilies),
   outcome: z.string().min(1).max(32),
   line: z.number().finite().nullable().optional(),
+  defaultBookmakerPrice: z.literal(true).optional(),
 });
 
 export const tipsterDraftSchema = z.object({

@@ -196,7 +196,7 @@ test("allowlisted authenticated members receive full content without a subscript
         return legacy || erased || expired ? [] : [row];
       } }); } } }) });
   const cookies = name => name === "goal-hint-member" ? token : undefined;
-  assert.deepEqual(await resolver(cookies), { tier: "full", signedIn: true, subscribed: false, mode: "on" });
+  assert.deepEqual(await resolver(cookies), { tier: "full", signedIn: true, country: "UG", subscribed: false, mode: "on" });
   row.adminPasswordVersion = null;
   assert.equal((await resolver(cookies)).tier, "free", "Allowlisted member cookies without the env credential cannot elevate");
   row.adminPasswordVersion = "f".repeat(64);
@@ -220,7 +220,7 @@ test("allowlisted authenticated members receive full content without a subscript
   assert.deepEqual(await resolver(cookies), { tier: "free", signedIn: false, mode: "on" });
   row.passwordHash = "registered password";
   row.phoneVerifiedAt = at;
-  assert.deepEqual(await resolver(cookies), { tier: "free", signedIn: true, mode: "on" });
+  assert.deepEqual(await resolver(cookies), { tier: "free", signedIn: true, country: "UG", mode: "on" });
   row.entitled = 1n;
   assert.equal((await resolver(cookies)).tier, "full", "Ordinary paid access is preserved");
   const before = reads;

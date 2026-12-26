@@ -1,5 +1,7 @@
 # UI implementation
 
+The local Bookmaker availability selector uses the shared select control in Matches and both Builder modes. Match Details and the manual picker show the last check. Automatic Best Slip cards reuse the existing booking-code action and show a small accessible country or global indicator. Historical cards without recorded scope remain neutral.
+
 ## Application shells and routes
 
 The Next.js App Router serves the shared web interface. The root loads the local Manrope font, the styled-components provider, the theme preference bootstrap and offline initialization. The locale layout validates the locale, supplies the app download catalog and resolves indexing policy for the request. [Root layout](../next-js/src/app/layout.tsx), [locale layout](../next-js/src/app/[locale]/layout.tsx), [style provider](../next-js/src/styles/provider.tsx).

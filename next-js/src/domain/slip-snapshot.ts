@@ -1,3 +1,4 @@
+import { bookingQuoteSchema } from "./bookmaker-availability.ts";
 import { z } from "zod";
 import { storedMatchFeedRecordSchema } from "./match-feed.ts";
 import { marketSources } from "./markets.ts";
@@ -31,8 +32,10 @@ export const slipSelectionSnapshotSchema = z.strictObject({
   source: z.enum(marketSources).optional(),
   confidence: z.number().int().min(0).max(100).optional(),
   offer: editorialSlipOfferSchema.optional(),
+  bookingQuote: bookingQuoteSchema.optional(),
 }).refine((value) => isSlipMarketSelection(value.family, value.selection) && (!value.bookmaker || value.oddsBasis === "bookmaker")
-  && (!value.offer || !!value.forecast && !!value.source && value.bookmaker?.id === value.offer.bookmakerId &&
+  && (value.bookingQuote ? !!value.forecast && !!value.offer && value.bookmaker?.id === value.bookingQuote.targetId
+    && value.odds === value.bookingQuote.price && value.bookingQuote.checkedAt < value.bookingQuote.expiresAt : !value.offer || !!value.forecast && !!value.source && value.bookmaker?.id === value.offer.bookmakerId &&
     value.bookmaker.name === value.offer.bookmakerName && parseDecimalOdds(value.odds)?.text === value.offer.decimal)
   && (!isSlipGoalExtensionSelection(value.selection) || !!value.forecast && !!value.bookmaker), "Invalid slip selection.");
 

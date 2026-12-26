@@ -1,5 +1,7 @@
 # Odds and market updates
 
+The local Manage Bet Codes discovery worker stores target-specific availability and quoted prices separately from general odds. It reuses fresh evidence between slots and invalidates affected picks on reschedules or provider price changes. Browser filters, details and copies read stored data. Existing football odds refresh receipts continue to guard the standalone publisher.
+
 The private football worker imports API-Football bookmaker offers and the catalogs used to verify them. It checks each offer against the stored fixture occurrence. Matches, Match Details and slips read eligible prices from MySQL or MariaDB. Forecasts have a separate lifecycle and can remain available when an exact price is missing. [Odds adapter](../next-js/src/server/football/api-football-adapter.ts), [Worker runtime](../next-js/src/server/live/live-runtime.ts), [Markets and display](markets-and-display.md), [Prediction engine](prediction-engine.md).
 
 ## Collection schedule

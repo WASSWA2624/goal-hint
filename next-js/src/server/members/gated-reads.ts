@@ -47,11 +47,11 @@ export function createGatedReads({ resolveAccess = resolveViewerAccess, readFeed
       ...(initial.tier === "free" ? { providerOdds: true } : {}), asOf: at });
     if (initial.tier === "free" && usesPremiumFeedOracle(query)) throw new MatchFeedError("subscription-required");
     const completedOnly = restrictToPublicFeedPrices(query, initial);
-    const result = await read({ ...context, completedOnly, wonFirst: prefersWonFirst(initial) }, clock ?? { now: () => at });
+    const result = await read({ ...context, ...(query.availability && { viewerCountry: initial.country ?? null }), completedOnly, wonFirst: prefersWonFirst(initial) }, clock ?? { now: () => at });
     const access = await contentAccess(recheckAccess);
     if (access.tier === "free" && usesPremiumFeedOracle(query)) throw new MatchFeedError("subscription-required");
     if (completedOnly !== restrictToPublicFeedPrices(query, access) ||
-        prefersWonFirst(initial) !== prefersWonFirst(access)) throw new MatchFeedError("unavailable");
+        query.availability && initial.country !== access.country || prefersWonFirst(initial) !== prefersWonFirst(access)) throw new MatchFeedError("unavailable");
     return { result, access };
   }
   function projectFeed(response: StoredMatchFeedResponse, access: ViewerAccess) {
@@ -97,9 +97,11 @@ export function createGatedReads({ resolveAccess = resolveViewerAccess, readFeed
       catch { throw new MatchFeedError("unavailable"); }
     },
     async slips(...args: Parameters<typeof readPublicSlipBuild>) {
-      if ((await contentAccess(resolveAccess)).tier === "free") throw new MatchFeedError("subscription-required");
-      const response = await readSlips(...args);
-      if ((await contentAccess(recheckAccess)).tier === "free") throw new MatchFeedError("subscription-required");
+      const initial = await contentAccess(resolveAccess);
+      if (initial.tier === "free") throw new MatchFeedError("subscription-required");
+      const response = await readSlips(args[0], args[1], args[2], args[3], initial.country ?? null);
+      const final = await contentAccess(recheckAccess);
+      if (final.tier === "free" || final.country !== initial.country) throw new MatchFeedError("subscription-required");
       return response;
     },
   };

@@ -47,9 +47,10 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const publishedForecasts = context.publishedForecasts ?? publishedOnly;
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
     const forecastVisibility = forecastVisibilityPhase(asOf);
-    const query = performanceFeedQuery(parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf }), context.browseFixtures);
+    const inputQuery = performanceFeedQuery(parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf }), context.browseFixtures);
+    const query = inputQuery.availability ? { ...inputQuery, viewerCountry: context.viewerCountry ?? null } : inputQuery;
     const browseFixtures = context.browseFixtures === true && publishedForecasts && !publishedOnly && query.picks === "all";
-    const exactForecast = context.browseFixtures === true && publishedForecasts && selectsIndependentFeedOutcome(query);
+    const exactForecast = (context.browseFixtures === true || !!query.availability) && publishedForecasts && selectsIndependentFeedOutcome(query);
     const exactBest = exactForecast && query.picks === "best";
     const officialOnly = query.picks === "best" && !exactBest;
     const coversFallbacks = publishedForecasts && !officialOnly && isDefaultFeaturedScope(query);
@@ -58,7 +59,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const today = getFeedToday(query, asOf), { range } = resolveMatchFeedCohort(query, today, asOf);
     const requestedManual = requestedFeedManualQuotes(officialOnly ? cohortQuery : query, providerOdds,
       !context.completedOnly && range.window.endExclusive > asOf, exactForecast);
-    const cohortCache = requestedManual.length || range.overnight ? undefined : cache;
+    const cohortCache = query.availability || requestedManual.length || range.overnight ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
     const sourceRange = validateReportingDateRange(getReportingDate(range.window.startInclusive),
       getReportingDate(utcInstantFromEpochMilliseconds(range.window.endExclusive - 1)), feedQueryRules.maximumDays + 2);
@@ -80,7 +81,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
         const { performanceVersion: paginationVersion, performanceScope } = await timedRequestPhase("summary-generation",
           () => storedFeedVersions(tx, query, today, sourceRange, competitionIds, context.completedOnly,
             publishedOnly, historyBefore, providerOdds, publishedForecasts, false, requestedManual.length || exactBaselines.length ? evidenceFingerprint({ manual, exactBaselines }) : undefined,
-            forecastVisibility, false, !!range.overnight, exactForecast, browseFixtures));
+            forecastVisibility, false, !!range.overnight, exactForecast, browseFixtures, asOf));
         const selected = automatic.size || manual.length || exactBaselines.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly,
           publishedOnly, historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast, baselinePicks: exactBaselines }) : cohort;
         const priced = await timedRequestPhase("summary-price-membership", () => restrictFeedPricedFixtures(tx, selected, query, asOf, providerOdds));

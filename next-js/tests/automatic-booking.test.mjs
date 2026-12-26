@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { availabilityVersion, outcomeByKey, visibleBookingScope } from "../src/domain/bookmaker-availability.ts";
+import { automaticBestSlipOddsBands } from "../src/domain/best-slip-odds-bands.ts";
+import { bestSlipFixtureWindow, bestSlipGenerationOpen } from "../src/domain/best-slip-publication-hour.ts";
+import { preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from "../src/domain/pre-match-batch.ts";
+import { parseFeedQuery, serializeFeedQuery } from "../src/domain/feed-query.ts";
+import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria } from "../src/domain/slip-builder.ts";
+import { bookingRequest, claimIdentity, reconcile, verifiedCode } from "../src/server/slips/automatic-booking.ts";
+import { automaticChunk, readPools, sealedChunks } from "../src/server/slips/automatic-publication.ts";
+import { automaticProvider, meteredUnits, retryDelay, ProviderStop } from "../src/server/slips/automatic-provider.ts";
+import { discoverBatch, matchedEvent, matchMarkets } from "../src/server/slips/bookmaker-discovery.ts";
+import { batchForRank } from "../src/server/slips/published-slips.ts";
+import { providerMarket } from "../src/server/slips/manage-bet-codes.ts";
+import { editorialFixtureId, pricedEditorialSelection } from "./helpers/best-slip-publication-fixtures.mjs";
+
+const day = "2026-12-27", window = preMatchBatchWindow(day), at = window.startAt;
+const kickoffAt = bestSlipFixtureWindow(day).startInclusive;
+const target = { id: 7, bookmakerId: editorialFixtureId(1), name: "BetPawa", providerKey: "betpawa", country: "UG",
+  evidence: "a".repeat(64), legLimit: 50 };
+const scope = { target, day, runId: editorialFixtureId(3), staged: true, band: "1.5-5" };
+const keys = [...outcomeByKey.keys()];
+const fixture = index => ({ home: "Home " + index, away: "Away", league: "League", kickoffAt,
+  fixtureId: editorialFixtureId(index), keys, priority: new Set(keys) });
+
+function event(f) {
+  const markets = new Map();
+  for (const [key, item] of outcomeByKey) {
+    const mapped = providerMarket(item.marketFamily, item.outcome);
+    assert.ok(mapped, key);
+    const group = mapped.key + "/" + (mapped.line ?? "");
+    const row = markets.get(group) ?? { key: mapped.key, line: mapped.line, kind: mapped.key.split(":")[3],
+      stat: "goals", subject: mapped.key.split(":").at(-1), canonical: true, sport: "football", period: "full", outcomes: [] };
+    row.outcomes.push({ key: "native-" + key, canonical_outcome: mapped.outcome, available: true, odds: "1.9999" });
+    markets.set(group, row);
+  }
+  return { home: f.home, away: f.away, league: f.league, kickoff: new Date(kickoffAt).toISOString(), event_id: "event-" + f.fixtureId,
+    live: false, bookable: true, markets: [...markets.values()] };
+}
+
+test("complete catalogue, ordered fixtures and exact native outcomes", () => {
+  const f = fixture(1), e = event(f);
+  assert.equal(keys.length, 62);
+  assert.equal(matchedEvent(f, [e]), e);
+  for (const other of [{ ...e, home: e.away, away: e.home }, { ...e, league: "Other" },
+    { ...e, kickoff: new Date(kickoffAt + 1000).toISOString() }, { ...e, live: true }]) assert.equal(matchedEvent(f, [other]), undefined);
+  assert.equal(matchedEvent(f, [e, e]), undefined);
+  const exact = matchMarkets(e, keys);
+  assert.equal(exact.size, 62);
+  for (const [key, result] of exact) {
+    assert.equal(result.status, "supported", key);
+    assert.equal(result.price, "1.9999");
+    assert.equal(result.outcomeKey, "native-" + key);
+  }
+  const partial = { ...e, markets: e.markets.filter(row => row.kind !== "combo" && row.line !== "2.5") };
+  const absent = [...matchMarkets(partial, keys).values()].filter(value => value.status === "unverified");
+  assert.equal(absent.length, 18);
+  assert.equal([...matchMarkets({ ...partial, markets_complete: true }, keys).values()].filter(v => v.status === "unsupported").length, 18);
+  assert.equal([...matchMarkets({ ...e, markets: e.markets.map(row => ({ ...row, period: "half" })) }, keys).values()]
+    .some(value => value.status === "supported"), false);
+});
+
+test("1,000 synthetic fixtures use 50 full searches, comparing all 62,000 outcomes locally", async () => {
+  let calls = 0, comparisons = 0, units = 0;
+  for (let i = 0; i < 1000; i += 20) {
+    const fixtures = Array.from({ length: 20 }, (_, j) => fixture(i + j));
+    const { results } = await discoverBatch(async (action, path, count, body) => {
+      calls++;
+      assert.equal(action, "discovery");
+      assert.equal(path, "/events/search");
+      assert.equal(body.bookmaker, "betpawa");
+      assert.equal(body.sport, "football");
+      assert.equal(body.include_markets, true);
+      assert.ok(body.market_filter.length > 0);
+      assert.ok(body.queries.length === 20 && body.queries.reduce((n, q) => n + q.limit, 0) <= 200);
+      const response = { results: fixtures.map(f => ({ events: [event(f)], has_more: false, total: 1 })) };
+      units += meteredUnits(count, response);
+      return response;
+    }, "betpawa", fixtures);
+    for (const values of results.values()) comparisons += [...values.values()].filter(row => row.status === "supported").length;
+  }
+  assert.deepEqual({ calls, comparisons, units }, { calls: 50, comparisons: 62000, units: 1000 });
+  assert.equal(meteredUnits(1, { markets: Array(201) }), 2);
+  assert.ok(retryDelay(new Headers({ "Retry-After": "3" }), at, 0) >= 3000);
+});
+
+function pick(index, odds = "2.00", selection = "home-win") {
+  return { ...pricedEditorialSelection(index, { at, kickoffAt, odds }), selection, bookmaker: { id: target.id, name: target.name },
+    bookingQuote: { targetId: target.id, version: availabilityVersion, price: odds, checkedAt: at, expiresAt: kickoffAt,
+      eventKey: "e" + index, outcomeKey: selection + index } };
+}
+const slip = selections => ({ selections, id: "test", totalOdds: "4.00", averageProbability: 0.75, oddsBasis: "bookmaker" });
+
+test("one booking identity, immutable claims and no acceptance of partial, duplicate or repriced codes", async () => {
+  const s = slip([pick(1), pick(2)]), request = bookingRequest(scope, s);
+  assert.equal(request.body.strict, true);
+  assert.equal(request.body.accept_odds_change, false);
+  assert.equal(bookingRequest(scope, slip([pick(2), pick(1)])).id, request.id);
+  assert.notEqual(bookingRequest(scope, slip([pick(1, "2.01"), pick(2)])).id, request.id);
+  assert.equal(claimIdentity(pick(1)), claimIdentity(pick(1, "2.05")));
+  assert.notEqual(claimIdentity(pick(1)), claimIdentity(pick(1, "2.00", "draw")));
+  assert.throws(() => bookingRequest(scope, slip([pick(1), pick(1, "2.00", "draw")])));
+  const success = { success: true, verified: true, code: "SYNTHETIC", failures: [], total_odds: "4.00",
+    bookmaker: { key: "betpawa" }, picks: request.body.picks };
+  const [a, b] = success.picks;
+  assert.equal(verifiedCode(success, request, s), success.code);
+  // The Scale API returns target plus canonical resolved picks. Native keys
+  // are present on search and view but absent from this live booking shape.
+  const live = { ...success, bookmaker: undefined, target: "betpawa", partial: false,
+    original_count: 2, selections_count: 2,
+    picks: s.selections.map(selection => ({ status: "resolved", bookable: true, canonical: true, confidence: "exact",
+      event: { id: selection.bookingQuote.eventKey, home: selection.homeTeam.name, away: selection.awayTeam.name,
+        league: selection.competition.name, kickoff: new Date(selection.kickoffAt).toISOString() },
+      market: { key: "football:full:goals:result_3way:any", period: "full", sport: "football", stat: "goals",
+        kind: "result_3way", subject: "any", line: null },
+      outcome: { canonical: "home", odds: selection.odds } })) };
+  assert.equal(verifiedCode(live, request, s), success.code);
+  assert.equal(verifiedCode({ ...live, target: "different" }, request, s), null);
+  assert.equal(verifiedCode({ ...live, selections_count: 1 }, request, s), null);
+  const right = live.picks[1];
+  for (const replacement of [{ ...right, event: { ...right.event, kickoff: new Date(kickoffAt + 60_000).toISOString() } },
+    { ...right, market: { ...right.market, subject: "away" } },
+    { ...right, outcome: { canonical: "away", odds: right.outcome.odds } }])
+    assert.equal(verifiedCode({ ...live, picks: [live.picks[0], replacement] }, request, s), null);
+  for (const change of [{ verified: false }, { success: false }, { code: " " }, { failures: [{}] }, { total_odds: "4.01" },
+    { bookmaker: { key: "another" } }, { picks: [a] }, { picks: [a, a] }, { picks: [a, b, b] },
+    { picks: [a, { ...b, odds: "2.01" }] }, { picks: [a, { ...b, key: a.key }] }])
+    assert.equal(verifiedCode({ ...success, ...change }, request, s), null);
+  const calls = [];
+  const recovered = await reconcile(async (action, path) => {
+    calls.push(action);
+    return path.startsWith("/operations") ? { operations: [{ status: "succeeded", target: success.bookmaker,
+      destination_code: success.code }] } : { books: [success] };
+  }, request, s);
+  assert.equal(recovered, success.code);
+  assert.deepEqual(calls, ["history", "history"]);
+  await assert.rejects(reconcile(async () => ({ operations: [{ status: "outcome_unknown", target: success.bookmaker }] }), request, s), ProviderStop);
+});
+
+test("exact odds boundaries, synchronous leg cap and bookmaker cap", () => {
+  for (const [price, band] of [["2.00", "1.5-5"], ["4.9999", "1.5-5"], ["5.00", "5-10"], ["10.00", "10-20"],
+    ["20.00", "20-50"], ["50.00", "50-100"], ["200.01", "50-100"]])
+    assert.equal(bookingRequest({ ...scope, band }, slip([pick(1, price)])).body.picks.length, 1);
+  const long = Array.from({ length: 51 }, (_, i) => pick(i, "1.02"));
+  assert.equal(bookingRequest(scope, slip(long.slice(1))).body.picks.length, 50);
+  assert.throws(() => bookingRequest(scope, slip(long)));
+  assert.throws(() => bookingRequest({ ...scope, target: { ...target, legLimit: 49 } }, slip(long.slice(1))));
+});
+
+test("the automatic selector and strict booking agree at every odds band boundary", () => {
+  const cases = [
+    ["1.9999", null], ["2.00", "1.5-5"], ["4.9999", "1.5-5"],
+    ["5.00", "5-10"], ["9.9999", "5-10"], ["10.00", "10-20"],
+    ["19.9999", "10-20"], ["20.00", "20-50"], ["49.9999", "20-50"],
+    ["50.00", "50-100"], ["100.00", "50-100"], ["275.25", "50-100"],
+  ];
+  for (const [price, expected] of cases) {
+    const pool = { target, partialCoverage: false, selections: [pick(1, price)] };
+    for (const { id: band } of automaticBestSlipOddsBands) {
+      const { slips } = automaticChunk(day, band, at, pool, {}, new Set(), () => true);
+      assert.equal(slips.length, Number(band === expected), price + " in " + band);
+      if (slips.length) assert.equal(bookingRequest({ ...scope, band }, slips[0]).body.picks[0].odds, price);
+    }
+  }
+  const multi = { target, partialCoverage: false, selections: [pick(1, "2.50"), pick(2, "2.50")] };
+  const first = automaticChunk(day, "1.5-5", at, multi, {}, new Set(), () => true);
+  const second = automaticChunk(day, "5-10", at, multi, {}, new Set(), () => true);
+  assert.equal(first.slips.length, 2);
+  assert.equal(second.slips[0].selections.length, 2);
+  assert.equal(second.slips[0].totalOdds, "6.25");
+  const tooMany = { target, partialCoverage: false,
+    selections: Array.from({ length: 51 }, (_, index) => pick(index, "1.0138")) };
+  assert.equal(automaticChunk(day, "1.5-5", at, tooMany, {}, new Set(), () => true).slips.length, 0);
+});
+
+test("chunked allocation reuses different outcomes on one fixture and continues beyond 100 slips", async () => {
+  const pool = { target, partialCoverage: false, selections: Array.from({ length: 110 }, (_, i) =>
+    [pick(i, "3.00"), pick(i, "3.00", "draw")]).flat() };
+  const chunks = sealedChunks([pool], scope.runId);
+  assert.equal(chunks.length, 2);
+  const database = { query: load => load({ automaticPlanChunk: { findUnique: ({ where }) => chunks[where.runId_ordinal.ordinal] } }) };
+  const plan = { ...scope, preparedAt: at, chunks: chunks.map(c => c.id) };
+  const [restored] = await readPools(database, plan);
+  assert.equal(restored.selections.length, 220);
+  chunks[1].planText += " ";
+  await assert.rejects(readPools(database, plan), /seal/u);
+  const used = new Set();
+  while (pool.selections.length) {
+    const { slips } = automaticChunk(day, scope.band, at, pool, {}, new Set(), () => true);
+    assert.ok(slips.length);
+    for (const result of slips) {
+      assert.equal(result.selections.length, 1);
+      const id = claimIdentity(result.selections[0]);
+      assert.ok(!used.has(id));
+      used.add(id);
+    }
+    pool.selections = pool.selections.filter(p => !used.has(claimIdentity(p)));
+  }
+  assert.equal(used.size, 220);
+  const batches = Array.from({ length: 1000 }, (_, i) => ({ firstRank: i + 1, count: 1 }));
+  for (const row of batches) assert.equal(batchForRank(batches, row.firstRank), row);
+});
+
+test("exhausted account credits and disabled local budgets block paid requests", async () => {
+  const requested = [];
+  const policy = { choices: { bookingBudget: { daily: 100, monthly: 3000, reserve: 2 } },
+    secrets: { manageBetCodesApiKey: { read: () => "synthetic-key" } } };
+  let clock = at;
+  const request = async url => {
+    requested.push(new URL(url).pathname);
+    clock += 1000;
+    return Response.json({ api_credits: { total_remaining: 0 }, data_metering: {
+      search_units_used: 0, search_daily_limit: 50000, units_per_credit: 50 },
+      rate_limits: { minute: { limit: 120 } } }, { headers: { "x-ratelimit-limit": "120" } });
+  };
+  const database = { transaction: () => assert.fail("Quota exhaustion must precede admission.") };
+  const client = automaticProvider(database, day, scope.runId, at + 60_000, { request, policy, now: () => clock });
+  await assert.rejects(client.forTarget(target)("book", "/book", 0, {}),
+    error => error instanceof ProviderStop && error.reason === "quota");
+  assert.deepEqual(requested, ["/v1/usage"]);
+  policy.choices.bookingBudget.daily = 0;
+  const disabled = automaticProvider(database, day, scope.runId, at + 60_000, { request, policy, now: () => clock });
+  await assert.rejects(disabled.forTarget(target)("book", "/book", 0, {}),
+    error => error instanceof ProviderStop && error.reason === "budget");
+  assert.deepEqual(requested, ["/v1/usage"]);
+});
+
+test("country visibility, half-open Kampala deadlines and stored filter round trips", () => {
+  assert.ok(visibleBookingScope(undefined) && visibleBookingScope("*", "UG") && visibleBookingScope("UG", "UG"));
+  assert.ok(!visibleBookingScope("UG", null) && !visibleBookingScope("UG", "KE"));
+  assert.ok(bestSlipGenerationOpen(day, at) && !bestSlipGenerationOpen(day, at - 1));
+  assert.ok(!bestSlipGenerationOpen(day, window.deadlineAt));
+  assert.equal(preMatchBatchSlipPlanDeadline(window), window.deadlineAt - 60_000);
+  for (const availability of ["supported", "unsupported", "unverified"]) {
+    const feed = parseFeedQuery(new URLSearchParams({ availability }), { today: day });
+    assert.equal(serializeFeedQuery(feed, day).get("availability"), availability);
+    const criteria = { ...defaultSlipCriteria(day), availability, reuse: true };
+    assert.equal(parseSlipCriteria(serializeSlipCriteria(criteria), day).availability, availability);
+  }
+  assert.throws(() => parseFeedQuery(new URLSearchParams({ availability: "supported", viewerCountry: "KE" }), { today: day }));
+});

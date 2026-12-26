@@ -19,11 +19,15 @@ export async function GET(request: Request) {
     const admin = !!member?.administrator && !member.blocked && isMemberAdminPhone(member.phone);
     if (access.tier !== "full" && !admin) return json({ message: "Slip codes require access." }, 403);
     const database = getDatabase();
+    const bookings = await database.query(tx => tx.automaticBooking.findMany({ where: { slipId: { in: slip ? [slip] : ids } },
+      select: { slipId: true, country: true } }));
+    const hidden = new Set(bookings.filter(row => row.country !== "*" && row.country !== access.country).map(row => row.slipId));
+    if (slip && hidden.has(slip)) return json({ message: "Slip unavailable." }, 404);
     if (slip) {
-      return json({ codes: await database.query(tx => slipBookmakerCodes(tx, { kind: "goalhint", id: slip })), admin });
+      return json({ codes: await database.query(tx => slipBookmakerCodes(tx, { kind: "goalhint", id: slip })), admin: admin && !bookings.length, verifiedSelections: bookings.length === 1 });
     }
     const rows = await database.query(tx => tx.publishedSlipBookmakerCode.groupBy({
-      by: ["slipId"], where: { slipId: { in: ids } }, _count: true,
+      by: ["slipId"], where: { slipId: { in: ids.filter(id => !hidden.has(id)) } }, _count: true,
     }));
     return json({ admin, counts: Object.fromEntries(rows.map(row => [row.slipId, row._count])) });
   } catch { return json({ message: "Bookmaker codes are temporarily unavailable." }, 503); }

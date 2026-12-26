@@ -1,5 +1,6 @@
 import "server-only";
 
+import { canonicalSlipOutcome } from "../../domain/slip-markets.ts";
 import { getPublicationDeadline } from "../../domain/calendar.ts";
 import { total15MarketKey, type FeaturedPrediction } from "../../domain/extended-markets.ts";
 import { displayMarketOddsPrice } from "../../domain/in-play-odds.ts";
@@ -27,7 +28,7 @@ import { projectSlipTotal15Forecast, readSlipGoalExtensions, storedSlipTotal15Fo
 type QuoteOccurrence = Readonly<{ fixtureId: string; kickoffAt: number }>;
 type PricedFeaturedSelection = SlipSelection & { forecast: SlipForecastReference; offer: EditorialSlipOffer };
 
-function exactOffer(quotes: StoredCurrentBookmakerQuotes | undefined, occurrence: QuoteOccurrence,
+export function exactOffer(quotes: StoredCurrentBookmakerQuotes | undefined, occurrence: QuoteOccurrence,
   marketKey: string, selection: string, at: number): EditorialSlipOffer | null {
   const binding = verifiedLocalFeaturedBinding(marketKey, selection);
   if (!quotes || !binding || localFeaturedQuoteScopeReason({ ...occurrence, quotes, decisionAt: at, quotesPermitted: true })) return null;
@@ -36,7 +37,7 @@ function exactOffer(quotes: StoredCurrentBookmakerQuotes | undefined, occurrence
   return offer.success ? offer.data : null;
 }
 
-function currentFeaturedSlipForecast(record: StoredMatchFeedRecord, at: number) {
+export function currentFeaturedSlipForecast(record: StoredMatchFeedRecord, at: number) {
   const { forecast, fixtureId, kickoffAt, cycleId } = record;
   if (!forecast || forecast.updateDelayed || forecast.publishedAt > at || !cycleId || kickoffAt === null ||
     forecast.publishedAt >= getPublicationDeadline(kickoffAt) || record.status !== "scheduled" || record.cycle?.state !== "open" ||
@@ -93,7 +94,7 @@ function featuredSlipCandidates(record: StoredMatchFeedRecord, goals: FeaturedGo
   ];
 }
 
-async function readSlipBatchDecisions(tx: Prisma.TransactionClient, occurrences: readonly Readonly<{
+export async function readSlipBatchDecisions(tx: Prisma.TransactionClient, occurrences: readonly Readonly<{
   fixtureId: string; kickoffAt: number | null; cycleId?: string | null;
   forecast?: Readonly<{ revisionId: string; cycleId?: string; publishedAt: number }> | null;
 }>[], runId: string, at: number) {
@@ -201,19 +202,23 @@ export async function verifyFeaturedSlipOffers(tx: Prisma.TransactionClient, sel
   const [quotes, officialPicks] = await Promise.all([readQuotes(tx, selections, at, localFeaturedBookmakerBetIds), batchRunId
     ? readSlipBatchDecisions(tx, selections, batchRunId, at)
     : readOfficial(tx, selections.flatMap(({ forecast }) => forecast ? [forecast.revisionId] : []), at)]);
-  return selections.every(({ fixtureId, kickoffAt, forecast, family, selection, probability, source, offer }) => {
+  return selections.every(({ fixtureId, kickoffAt, forecast, family, selection, probability, source, offer, bookingQuote }) => {
     const additional = additionalSlipGoalSelection(selection);
     if (!offer || additional && additional.family !== family) return false;
     const [marketKey, choice] = additional ? [additional.key, selection === additional.over ? "over" : "under"]
       : isTotal15SlipSelection(selection) ? [total15MarketKey, total15Direction(selection)] : [family, selection];
     const official = forecast && officialPicks.get(forecast.revisionId);
     if ((officialFeaturedOnly || batchRunId) && (source !== "local-engine" || official?.status !== "priced")) return false;
-    if (official) {
+    if (bookingQuote && official && official.status !== "priced") return false;
+    if (official && !bookingQuote) {
       if (official.status !== "priced" || official.probability !== probability) return false;
       const legacy = legacyForecastOutcome(official.marketKey, official.selection);
       if ((legacy?.family ?? official.marketKey) !== marketKey || (legacy?.selection ?? official.selection) !== choice) return false;
     }
-    const current = exactOffer(quotes.get(fixtureId), { fixtureId, kickoffAt }, marketKey, choice, at);
+    const canonical = bookingQuote && canonicalSlipOutcome(family, selection);
+    const current = exactOffer(quotes.get(fixtureId), { fixtureId, kickoffAt }, canonical?.marketKey ?? marketKey, canonical?.pickKey ?? choice, at);
+    if (bookingQuote && official && !officialBestPickQuoteIsEligible({ ...offer, decimal: bookingQuote.price,
+      observedAt: bookingQuote.checkedAt, checkedAt: bookingQuote.checkedAt, providerUpdatedAt: null }, at, official.policy)) return false;
     return !!current && (!official || officialBestPickQuoteIsEligible(current, at, official.policy)) &&
       evidenceFingerprint(current) === evidenceFingerprint(offer);
   });

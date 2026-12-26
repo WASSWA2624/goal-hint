@@ -218,14 +218,14 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   const pickSelection = preferRecommendation ? Prisma.sql`CASE WHEN ${chosen} THEN JSON_UNQUOTE(JSON_EXTRACT(rp.feedRecommendation,
     '$.selection')) ELSE m.selection END` : Prisma.sql`m.selection`;
   const localForecast = query.picks === "forecast";
-  const exactOutcome = localForecast || filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
+  const exactOutcome = !!query.availability || localForecast || filtersPublishedFeedOutcomes(query) || publishedForecasts && searchesPredictionOutcomes(query);
   const requireExactPrice = query.oddsRequired === true || query.pricedFixturesOnly === true && searchesPredictionOutcomes(query);
   const readSelectedPrice = providerOdds && (!localForecast || query.odds !== null || requireExactPrice);
   // Replay eligibility requires live or completed fixtures, so scheduled-only reads cannot use it.
   const replayScope = query.status !== "scheduled" && !localForecast && publishedForecasts && (exactOutcome || !isAnyMarkets(query.markets) ||
     !isAnyProbability(query.probability) || Boolean(query.odds) || query.picks === "only" || publishedOnly || query.sort.by === "probability");
   const projected = exactOutcome || replayScope ? feedSelectedPickJoin(query, visibleSet, replayScope, readSelectedPrice, exactOutcome, automaticPicks, manualQuotes,
-    readSelectedPrice && (independent || requireExactPrice || localForecast) ? quoteAsOf : undefined, undefined, independent, baselinePicks) : null;
+    query.availability || readSelectedPrice && (independent || requireExactPrice || localForecast) ? quoteAsOf : undefined, undefined, independent, baselinePicks) : null;
   const displayUsesProjection = exactOutcome ? Prisma.sql`TRUE` : projected?.replayActive ?? Prisma.sql`FALSE`;
   const projectedOr = (value: Prisma.Sql, original: Prisma.Sql) => exactOutcome ? value
     : projected ? Prisma.sql`CASE WHEN ${displayUsesProjection} THEN ${value} ELSE ${original} END` : original;

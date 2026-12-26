@@ -1,5 +1,7 @@
 # Deployment and version control
 
+The local bookmaker availability migration and verified publisher await qualification. Deploy the compatible reader and grants before any writer with positive API budgets. The one-month Scale plan was confirmed on the configured key. The global `betpawa` code loaded the exact selections in BetPawa Uganda. The owner approved selection support and accepted the odds difference on reload. [Activation and rollback](../next-js/docs/daily-slip-publications.md#configuration-and-activation).
+
 ## 26 December overnight slip publication release
 
 Staging and production activated the archive reader at commit

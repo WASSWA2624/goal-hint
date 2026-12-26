@@ -73,11 +73,11 @@ test("viewer access resolves in order, avoids absent owner cookies, checks a mem
   const at = new Date("2026-10-19T09:00:00Z");
   row = { accountId: "account", phone: "256700000901", passwordHash: "stored-password-hash", blockedAt: null,
     lastSeenAt: at, phoneVerifiedAt: at, entitled: 0 };
-  assert.deepEqual(await member(), { tier: "free", signedIn: true, mode: "on" });
+  assert.deepEqual(await member(), { tier: "free", signedIn: true, country: "UG", mode: "on" });
   assert.equal(calls.reads, 1);
   allowUnsubscribedMembers = true;
   assert.equal((await guest()).tier, "free");
-  assert.deepEqual(await member(), { tier: "free", signedIn: true, mode: "on" });
+  assert.deepEqual(await member(), { tier: "free", signedIn: true, country: "UG", mode: "on" });
   source = "last-good";
   assert.equal((await member()).tier, "free");
   source = "stored";

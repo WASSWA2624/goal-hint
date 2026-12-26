@@ -53,7 +53,7 @@ export type BestSlipSummary = Readonly<{
   rank: number; totalOdds: string; estimatedProbability: number; averageProbability: number; matchCount: number;
 }>;
 export type SlipPreviewView = Omit<BestSlipSummary, "estimatedProbability"> & Readonly<{
-  estimatedProbability?: number; slip?: BuiltSlip; matchStates?: readonly SlipMatchState[];
+  bookingCountry?: string; estimatedProbability?: number; slip?: BuiltSlip; matchStates?: readonly SlipMatchState[];
   preview?: readonly Readonly<{ fixture: FixtureSnapshot; pick: CardSnapshotPick | null }>[];
   /** Internal read proof; removed by the response projection. Never inferred from slip outcome. */
   completedFixtureIds?: readonly string[];
@@ -128,7 +128,7 @@ type HourlyBestSlipResult = Omit<SlipBuildResult, "editorialSearch"> & Readonly<
 
 // A missing history sample supplies no adjustment to the forecast.
 const historyRate = (pick: SlipSelection, history?: ReadonlyMap<string, number>) =>
-  history?.get(pick.fixtureId) ?? pick.probability;
+  history?.get(bestSlipSelectionIdentity(pick)) ?? history?.get(pick.fixtureId) ?? pick.probability;
 
 export function automaticBestSlipPriority(slip: BuiltSlip, evidence: AutomaticSlipEvidence = {}) {
   const timing = slipKickoffProximity(slip.selections);
@@ -195,10 +195,12 @@ export function automaticSelectionPrice(selection: SlipSelection, asOf: number, 
     || kickoffAt - asOf < bestSlipKickoffBufferMs || !forecast || !Number.isSafeInteger(forecast.publishedAt)
     || forecast.publishedAt > asOf || !bookmaker || !offer || selection.oddsBasis !== "bookmaker"
     || selection.source !== "local-engine" || !isSlipMarketSelection(selection.family, selection.selection)
-    || bookmaker.id !== offer.bookmakerId || bookmaker.name !== offer.bookmakerName || !isEditorialSlipOfferFresh(offer, asOf)
+    || (selection.bookingQuote ? selection.bookingQuote.targetId !== bookmaker.id || selection.bookingQuote.checkedAt > asOf
+      || selection.bookingQuote.expiresAt <= asOf : bookmaker.id !== offer.bookmakerId || bookmaker.name !== offer.bookmakerName)
+    || !isEditorialSlipOfferFresh(offer, asOf)
     || !Number.isFinite(probability) || probability < automaticSlipMinimumProbability || probability > 1) return null;
   const price = parseDecimalOdds(selection.odds)?.scaled;
-  return price !== undefined && price === parseDecimalOdds(offer.decimal)?.scaled
+  return price !== undefined && price === parseDecimalOdds(selection.bookingQuote?.price ?? offer.decimal)?.scaled
     && price <= BigInt(oddsRules.maximumHundredths) * 100n ? price : null;
 }
 
@@ -212,7 +214,7 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
   const latestFirstKickoffAt = asOf + releaseLookaheadMs;
   const scheduled = options.scheduled || options.scheduledBand;
   const independentBands = scheduled || options.independentBands;
-  const allowMixedBookmakers = options.scheduled === true || options.allowMixedBookmakers === true;
+  const allowMixedBookmakers = !editorial.byPick && (options.scheduled === true || options.allowMixedBookmakers === true);
   const exactRange = scheduled ? scheduledBestSlipRange(band) : bestSlipExactRange(band);
   const upperPrice = exactRange.maximum === undefined ? undefined : BigInt(exactRange.maximum) * 100n;
   const eligible: SlipSelection[] = [];
@@ -261,8 +263,10 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
     || left.id.localeCompare(right.id);
   let priorCombinationConflicts = 0;
   const criteria = scheduled ? scheduledBestSlipCriteria(day, band) : bestSlipDailyCriteria(day, band, options);
+  const depth = Math.min(depths?.teamsMax ?? Infinity, editorial.legLimit ?? Infinity);
+  if (depths && depth < depths.teamsMin) depths.pools.clear();
   const { editorialSearch, ...result } = buildSlips({ ...criteria,
-    ...(depths?.pools.size && { teamsMin: depths.teamsMin, teamsMax: depths.teamsMax }), dateTo: addReportingDays(day, 1),
+    ...(depths?.pools.size && { teamsMin: depths.teamsMin, teamsMax: depth }), dateTo: addReportingDays(day, 1),
     markets: [...slipMarketFamilies], slips: capacity }, [], asOf, {
     accepts: (slip) => {
       if (slip.selections[0]!.kickoffAt > latestFirstKickoffAt) return false;
@@ -283,8 +287,8 @@ export function buildHourlyBestSlips(day: ReportingDate, band: BestSlipOddsBand,
     latestFirstKickoffAt, searchAcrossKickoffs: true, includeAlternatives: true, allowMixedBookmakers,
     combinationIdentity: bestSlipCombinationIdentity, exclusiveMaximum: exactRange.exclusiveMaximum } });
   const { alternatives, ...diagnostics } = editorialSearch!;
-  const allocated = new Set(result.slips.flatMap(slip => slip.selections.map(({ fixtureId }) => fixtureId)));
-  const fixtureConflicts = alternatives.filter(slip => slip.selections.some(({ fixtureId }) => allocated.has(fixtureId))).length
+  const allocated = new Set(result.slips.flatMap(slip => slip.selections.map(pick => editorial.byPick ? bestSlipSelectionIdentity(pick) : pick.fixtureId)));
+  const fixtureConflicts = alternatives.filter(slip => slip.selections.some(pick => allocated.has(editorial.byPick ? bestSlipSelectionIdentity(pick) : pick.fixtureId))).length
     - result.slips.length;
   return { ...result, ...(options.includeAlternatives && { alternatives }),
     searchDiagnostics: { ...diagnostics, priorCombinationConflicts, fixtureConflicts,

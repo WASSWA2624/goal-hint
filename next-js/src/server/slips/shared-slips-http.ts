@@ -21,7 +21,7 @@ import { timedRequestPhase } from "../http/request-timing.ts";
 /** The browser submits only a server selection identity and its bounded source, never a claimed snapshot. */
 export function createShareSlipHandler({ members = getMemberServices, services = getAnalyticsServices,
   access = viewerAccessFromRequest,
-  published = (database: Parameters<typeof createPublishedSlips>[0]) => createPublishedSlips(database) } = {}) {
+  published = (database: Parameters<typeof createPublishedSlips>[0], country?: string | null) => createPublishedSlips(database, { viewerCountry: country ?? null }) } = {}) {
   return async (request: Request): Promise<Response> => {
     if (!isSameOrigin(request)) return json({ error: "forbidden" }, 403);
     try {
@@ -39,7 +39,7 @@ export function createShareSlipHandler({ members = getMemberServices, services =
       if (!database) return json({ error: "unavailable" }, 503);
       if (viewer.tier === "free" && !viewer.signedIn && !await createMemberRateLimit(database, config)({ purpose: "slip-share-address",
         value: clientAddress(request.headers), maximum: 120, windowMs: memberRateRules.hourMs })) return json({ error: "limited" }, 429);
-      const result = await timedRequestPhase("publication", () => published(database).day(day, viewer.tier === "free", undefined, input.slipId));
+      const result = await timedRequestPhase("publication", () => published(database, viewer.country).day(day, viewer.tier === "free", undefined, input.slipId));
       const view = result?.slips.find(candidate => candidate.slip?.id === input.slipId);
       if (!view?.slip || !view.id || !view.publishedAt) return viewer.tier === "full"
         ? json({ error: "changed" }, 409) : json({ error: "subscription-required" }, 403);
@@ -47,7 +47,8 @@ export function createShareSlipHandler({ members = getMemberServices, services =
       if (!view.completed && (viewer.tier !== "full" || (await checked()).tier !== "full")) return json({ error: "subscription-required" }, 403);
       const number = await timedRequestPhase("number", () => database.transaction(async tx => ensureSlipNumber(tx, await slipNumberFingerprint(view.slip!))));
       const resolved = await members();
-      if (!view.completed && (await checked()).tier !== "full") return json({ error: "subscription-required" }, 403);
+      const final = await checked();
+      if (final.country !== viewer.country || !view.completed && final.tier !== "full") return json({ error: "subscription-required" }, 403);
       const contacts = resolved.settings.settings ? supportContactsOf(resolved.settings.settings).slice(0, 2).map(contact => `${contact.label}: +${contact.phone}`) : [];
       return json({ id: view.id.slice(0, 32), number, contacts, status: view.status,
         selectionScores: Object.fromEntries((view.matchStates ?? []).flatMap(leg => leg.score ? [[leg.fixtureId, leg.score]] : [])),

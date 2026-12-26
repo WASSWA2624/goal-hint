@@ -27,7 +27,7 @@ import { BookmakerLogo, SlipBookmakerCodesDialog, type GeneratedBookingCode } fr
 import { SlipAiEditorCopyButton } from "./slip-ai-editor-copy-button";
 
 export type BuilderPick = { fixtureId: string; kickoffAt: string; homeTeam: string; awayTeam: string; competition: string;
-  country?: string | null; marketFamily: SlipMarketFamily; outcome: string; line: number | null; oddsDecimal: string | null; probability?: number | null };
+  country?: string | null; marketFamily: SlipMarketFamily; outcome: string; line: number | null; oddsDecimal: string | null; probability?: number | null; defaultBookmakerPrice?: true };
 
 type PublisherAccount = {
   role: "publisher";
@@ -255,7 +255,8 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
     </span>)}
   </FooterDetails>;
   function draftPayload() {
-    return { priceUgx: price, selections: picks.map(({ fixtureId, marketFamily, outcome, line }) => ({ fixtureId, marketFamily, outcome, line })) };
+    return { priceUgx: price, selections: picks.map(({ fixtureId, marketFamily, outcome, line, defaultBookmakerPrice }) =>
+      ({ fixtureId, marketFamily, outcome, line, ...(defaultBookmakerPrice && { defaultBookmakerPrice }) })) };
   }
   const codesPayload = () => codesDirty ? { codes: bookmakerCodes.map(({ id, code }) => ({ bookmakerId: id, code })) } : {};
   const copySlip = <SlipAiEditorCopyButton getJson={bookmaker => manageBetCodesAiEditorJson(bookmaker, picks.map(pick => ({
@@ -391,19 +392,20 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
     setDraftCode, bookmakerCodes, setBookmakerCodes, codesDirty, setCodesDirty, partialExclusions, setPartialExclusions, setError, setNotice, busy, totalOddsLabel, feedback, actions };
 }
 
-export function GeneratedSlipActions({ slip, locale }: { slip: BuiltSlip; locale: string }) {
+export function GeneratedSlipActions({ slip, locale, useDefaultPrice }: { slip: BuiltSlip; locale: string; useDefaultPrice: boolean }) {
   const access = useContext(Access);
-  return access && <GeneratedDraft key={access.account.profile?.id ?? "private-member"} slip={slip} locale={locale} />;
+  return access && <GeneratedDraft key={access.account.profile?.id ?? "private-member"} slip={slip} locale={locale} useDefaultPrice={useDefaultPrice} />;
 }
 
-function GeneratedDraft({ slip, locale }: { slip: BuiltSlip; locale: string }) {
+function GeneratedDraft({ slip, locale, useDefaultPrice }: { slip: BuiltSlip; locale: string; useDefaultPrice: boolean }) {
   const initialPicks = useMemo(() => slip.selections.map(selection => ({
     fixtureId: selection.fixtureId, kickoffAt: new Date(selection.kickoffAt).toISOString(),
     homeTeam: selection.homeTeam.name ?? "Home team", awayTeam: selection.awayTeam.name ?? "Away team",
     competition: selection.competition.name ?? "Competition", country: selection.competition.country, marketFamily: selection.family, outcome: selection.selection,
     line: tipsterMarketCatalogue.find(entry => entry.marketFamily === selection.family && entry.outcome === selection.selection)?.line ?? null,
     oddsDecimal: selection.odds, probability: selection.probability,
-  })), [slip.selections]);
+    ...(useDefaultPrice && { defaultBookmakerPrice: true as const }),
+  })), [slip.selections, useDefaultPrice]);
   const { account, feedback, actions, busy, picks, draftId } = useTipsterDraft(locale, initialPicks);
   return <CriteriaPanel aria-busy={busy || undefined} data-generated-draft>
     <AppLoading active={busy} />

@@ -1,3 +1,4 @@
+import { availabilityFilter, type Availability, type BookingQuote } from "./bookmaker-availability.ts";
 import { calendarRules, parseReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange } from "./calendar.ts";
 import { dateTimeIntervalRange, type DateTimeInterval } from "./date-time.ts";
 import { formatProbabilityValue, parseProbabilityValue, probabilityFraction, type FeedParameters } from "./feed-query.ts";
@@ -30,6 +31,7 @@ export const slipBuilderRules = Object.freeze({
 
 export type SlipDateTimeInterval = DateTimeInterval & Readonly<{ zone: string }>;
 export type SlipCriteria = Readonly<{
+  availability?: Availability;
   dateFrom: string; dateTo: string;
   /** Daily kickoff minutes in Africa/Kampala for legacy criteria, or the civil minutes of the interval endpoints. */
   timeFrom: string; timeTo: string;
@@ -48,7 +50,7 @@ export type SlipCriteria = Readonly<{
 }>;
 export const slipInputFields = ["dateFrom", "dateTo", "timeFrom", "timeTo", "totalMin", "totalMax", "oddsMin", "oddsMax",
   "probMin", "probMax", "totalProbMin", "totalProbMax", "teamsMin", "teamsMax", "slips"] as const;
-export type SlipInputs = Partial<Record<typeof slipInputFields[number], string>>;
+export type SlipInputs = Partial<Record<typeof slipInputFields[number] | "availability", string>>;
 /** Slip-only approved outcome prices leave the ordinary selected-pick feed contract intact. */
 export type SlipSelectionPrice = Omit<StoredMatchFeedRecord["prices"][number], "family"> & Readonly<{
   family: SlipMarketFamily; bookmaker?: SlipBookmaker | undefined;
@@ -67,6 +69,8 @@ export type SlipSelection = Readonly<{
   source?: MarketSource;
   confidence?: number;
   offer?: EditorialSlipOffer;
+  /** Private verified target quote. The existing offer retains the independent source receipt. */
+  bookingQuote?: BookingQuote;
 }>;
 export type BuiltSlip = Readonly<{
   id: string; selections: readonly SlipSelection[]; totalOdds: string; oddsBasis: "bookmaker" | "median";
@@ -122,7 +126,7 @@ export function slipCriteriaRange({ dateFrom, dateTo, interval }: Pick<SlipCrite
 const legacyDateTimeKeys = ["dateFrom", "dateTo", "timeFrom", "timeTo"] as const;
 const teamAutomaticKey = "auto.team-goals";
 const outcomeKeys = new Map(slipMarketFamilies.map((family) => [`picks.${family}`, family]));
-const keys = new Set([...legacyDateTimeKeys, "start", "end", "tz", "markets", "totalMin", "totalMax", "oddsMin", "oddsMax",
+const keys = new Set(["availability", ...legacyDateTimeKeys, "start", "end", "tz", "markets", "totalMin", "totalMax", "oddsMin", "oddsMax",
   "probMin", "probMax", "totalProbMin", "totalProbMax", "teamsMin", "teamsMax", "slips", "reuse", "build", teamAutomaticKey, ...outcomeKeys.keys()]);
 const parameterLimits = Object.freeze({ maximumEntries: keys.size + slipMarketFamilies.length
   + slipTeamGoalSides.length - 1 + Object.values(slipMarketSelections).reduce((total, selections) => total + selections.length - 1, 0),
@@ -257,7 +261,9 @@ export function parseSlipCriteria(input: FeedParameters, today: string): SlipCri
   if (teamsMax !== undefined && teamsMin > teamsMax) fail("teamsMin", "invalid-selection-range");
   const slips = integer(get("slips"), defaults.slips, slipBuilderRules.maximumSlips, "slips"), reuseValue = get("reuse") ?? (defaults.reuse ? "1" : "0");
   if (reuseValue !== "0" && reuseValue !== "1") fail("reuse", "invalid-query");
-  return { dateFrom, dateTo, timeFrom, timeTo, ...(interval ? { interval } : {}), markets, ...(Object.keys(outcomes).length > 0 ? { outcomes } : {}),
+  const availability = availabilityFilter.optional().safeParse(get("availability") || undefined);
+  if (!availability.success) fail("query", "invalid-query");
+  return { ...(availability.data && { availability: availability.data }), dateFrom, dateTo, timeFrom, timeTo, ...(interval ? { interval } : {}), markets, ...(Object.keys(outcomes).length > 0 ? { outcomes } : {}),
     ...(automaticTeamGoals ? { automaticTeamGoals } : {}),
     totalMin, ...(totalMax !== undefined ? { totalMax } : {}), oddsMin, ...(oddsMax !== undefined ? { oddsMax } : {}), probMin, probMax,
     ...(totalProbMin !== undefined ? { totalProbMin } : {}), ...(totalProbMax !== undefined ? { totalProbMax } : {}),
@@ -267,6 +273,7 @@ export function parseSlipCriteria(input: FeedParameters, today: string): SlipCri
 /** Canonical, complete criteria so a native GET form and an interactive form share one URL. */
 export function serializeSlipCriteria(criteria: SlipCriteria): URLSearchParams {
   const result = new URLSearchParams();
+  if (criteria.availability) result.set("availability", criteria.availability);
   if (criteria.interval) {
     const { from, to, zone } = criteria.interval;
     result.set("start", from); result.set("end", to); result.set("tz", zone);
@@ -491,8 +498,9 @@ function completionBounds(candidates: readonly Candidate[], checkTwoPrices = fal
 /** The Builder maximizes count first. Editorial batches can only gain volume at equal or better quality. */
 function compatibleBatch(combinations: readonly Combination[], requested: number, seed: readonly Combination[],
   options?: Readonly<{ compareQuality: (left: Combination, right: Combination) => number; reuse: boolean;
-    qualityFirst?: boolean; shouldContinue?: () => boolean }>,
+    byPick?: boolean; qualityFirst?: boolean; shouldContinue?: () => boolean }>,
   maximumNodes: number = slipBuilderRules.maximumBatchNodes): { slips: BuiltSlip[]; limited: boolean; nodes: number } {
+  const allocation = (pick: SlipSelection) => options?.byPick ? slipSelectionIdentity(pick) : pick.fixtureId;
   const order = new Map(combinations.map((item, index) => [item.key, index]));
   let best = [...seed].sort((left, right) => order.get(left.key)! - order.get(right.key)!), nodes = 0, limited = false, complete = false;
   const selected: Combination[] = [], fixtures = new Set<string>();
@@ -547,13 +555,13 @@ function compatibleBatch(combinations: readonly Combination[], requested: number
       nodes++;
       const current = combinations[index]!;
       if (!options?.reuse) {
-        if (current.slip.selections.some((item) => fixtures.has(item.fixtureId))) continue;
-        current.slip.selections.forEach((item) => fixtures.add(item.fixtureId));
+        if (current.slip.selections.some((item) => fixtures.has(allocation(item)))) continue;
+        current.slip.selections.forEach((item) => fixtures.add(allocation(item)));
       }
       selected.push(current);
       visit(index + 1);
       selected.pop();
-      if (!options?.reuse) current.slip.selections.forEach((item) => fixtures.delete(item.fixtureId));
+      if (!options?.reuse) current.slip.selections.forEach((item) => fixtures.delete(allocation(item)));
     }
   }
   visit(0);
@@ -566,6 +574,8 @@ export type EditorialSlipSearch = Readonly<{
   selections: readonly SlipSelection[];
   exclusiveMaximum: boolean;
   priorFixtures?: ReadonlySet<string>;
+  byPick?: boolean;
+  legLimit?: number;
   order?: (values: readonly SlipSelection[]) => readonly SlipSelection[];
   combinationIdentity?: (values: readonly SlipSelection[]) => string;
   /** Seed the full-day search from each 30-minute window, using this day's kickoff origin. */
@@ -583,11 +593,13 @@ export type EditorialSlipSearch = Readonly<{
   shouldContinue?: () => boolean;
 }>;
 
-export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number, ranking?: SlipRanking,
-  options: Readonly<{ allowPublishedFallback?: boolean; reserveCandidateFixtures?: boolean; groupByKickoff?: boolean; kickoffFirst?: boolean;
-    chronologicalKickoffs?: boolean; generationPriority?: boolean; editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
-  serializeSlipCriteria(criteria); utcInstantFromEpochMilliseconds(asOf);
-  if (hasJointProbabilityBounds(criteria) && !ranking?.probability) throw new RangeError("Whole-slip probability bounds require a qualified joint estimator.");
+/** Apply the very same per-pick constraints before limiting a stored Builder cohort. */
+export function qualifyingSlipFixtures(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number) {
+  return collectCandidates(criteria, records, asOf, undefined, { allowPublishedFallback: true }).qualifying;
+}
+
+function collectCandidates(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number, ranking: SlipRanking | undefined,
+  options: Readonly<{ allowPublishedFallback?: boolean; editorial?: EditorialSlipSearch }>) {
   const range = slipCriteriaRange(criteria);
   const interval = criteria.interval;
   const repeatedMinute = interval && interval.from === interval.to &&
@@ -598,16 +610,15 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     : !interval && criteria.timeFrom !== ""
       ? kickoffTimeWindows(range, { from: criteria.timeFrom, to: criteria.timeTo, zone: publicPolicy.reportingTimeZone })
       : null;
-  let candidates: Candidate[] = [];
+  const candidates: Candidate[] = [];
   const seen = new Set<string>(), qualifying = new Set<string>();
-  let excludedMissingOdds = 0, excludedMissingForecast = 0, searchLimited = false;
+  let excludedMissingOdds = 0, excludedMissingForecast = 0;
   const minimumProbability = probabilityFraction(criteria.probMin);
   const maximumProbability = probabilityFraction(criteria.probMax);
   const minimumOdds = BigInt(criteria.oddsMin) * 100n;
   const maximumOdds = Math.min(criteria.oddsMax ?? Infinity, criteria.totalMax ?? Infinity);
   const maximumScaledOdds = Number.isFinite(maximumOdds) ? BigInt(maximumOdds) * 100n : null;
   const marketOutcomes = new Map(criteria.markets.map((family) => [family, allowedSlipMarketOutcomes(family, criteria)]));
-  const isAboveMaximum = (scaled: bigint, maximum: bigint) => options.editorial?.exclusiveMaximum ? scaled >= maximum : scaled > maximum;
   for (const selection of options.editorial?.selections ?? []) {
     const { bookmaker, forecast, offer } = selection, scaled = parseDecimalOdds(selection.odds)?.scaled;
     if (!bookmaker || !forecast || !offer || selection.oddsBasis !== "bookmaker" ||
@@ -616,7 +627,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       selection.kickoffAt < range.window.startInclusive || selection.kickoffAt >= range.window.endExclusive ||
       selection.kickoffAt <= asOf + calendarRules.cutoffSecondsBeforeKickoff * 1000 ||
       scaled === undefined || scaled < minimumOdds || maximumScaledOdds !== null && scaled > maximumScaledOdds) continue;
-    const fixtureBook = `${selection.fixtureId}:${bookmaker.id}`;
+    const fixtureBook = `${options.editorial?.byPick ? slipSelectionIdentity(selection) : selection.fixtureId}:${bookmaker.id}`;
     if (seen.has(fixtureBook)) continue;
     seen.add(fixtureBook);
     qualifying.add(selection.fixtureId);
@@ -700,6 +711,19 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     if (!hasRequestedForecast) excludedMissingForecast++;
     if (missingOdds && !qualifying.has(record.fixtureId)) excludedMissingOdds++;
   }
+  return { candidates, qualifying, range, excludedMissingOdds, excludedMissingForecast };
+}
+
+export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number, ranking?: SlipRanking,
+  options: Readonly<{ allowPublishedFallback?: boolean; reserveCandidateFixtures?: boolean; groupByKickoff?: boolean; kickoffFirst?: boolean;
+    chronologicalKickoffs?: boolean; generationPriority?: boolean; editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
+  serializeSlipCriteria(criteria); utcInstantFromEpochMilliseconds(asOf);
+  if (hasJointProbabilityBounds(criteria) && !ranking?.probability) throw new RangeError("Whole-slip probability bounds require a qualified joint estimator.");
+  const collected = collectCandidates(criteria, records, asOf, ranking, options);
+  const { qualifying, range, excludedMissingOdds, excludedMissingForecast } = collected;
+  let candidates = collected.candidates, searchLimited = false;
+  const allocation = (pick: SlipSelection) => options.editorial?.byPick ? slipSelectionIdentity(pick) : pick.fixtureId;
+  const isAboveMaximum = (scaled: bigint, maximum: bigint) => options.editorial?.exclusiveMaximum ? scaled >= maximum : scaled > maximum;
   const chronologicalKickoffs = options.chronologicalKickoffs === true;
   const groupByKickoff = options.groupByKickoff === true && !options.editorial;
   const generationPriority = options.generationPriority === true && !options.editorial;
@@ -835,8 +859,8 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     }
     // A small disjoint reserve prevents the best-scoring heap from crowding out a feasible large batch.
     if (!criteria.reuse && diversified.length < criteria.slips
-      && value.slip.selections.every((item) => !diversifiedFixtures.has(item.fixtureId))) {
-      diversified.push(value); value.slip.selections.forEach((item) => diversifiedFixtures.add(item.fixtureId));
+      && value.slip.selections.every((item) => !diversifiedFixtures.has(allocation(item)))) {
+      diversified.push(value); value.slip.selections.forEach((item) => diversifiedFixtures.add(allocation(item)));
     }
     if (rankSingleByLowerBound || singleKickoffSlip) {
       if (!retained.length || compare(value, retained[0]!) < 0) retained[0] = value;
@@ -990,12 +1014,12 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       const used = new Set<string>(), initial: Combination[] = [];
       for (const item of combinations) {
         const { slip } = item;
-        if (slip.selections.some(({ fixtureId }) => used.has(fixtureId))) continue;
-        slip.selections.forEach(({ fixtureId }) => used.add(fixtureId));
+        if (slip.selections.some(pick => used.has(allocation(pick)))) continue;
+        slip.selections.forEach(pick => used.add(allocation(pick)));
         initial.push(item);
         if (initial.length === limit) break;
       }
-      const batch = compatibleBatch(combinations, limit, initial, { qualityFirst: true, reuse: false,
+      const batch = compatibleBatch(combinations, limit, initial, { qualityFirst: true, reuse: false, byPick: !!options.editorial?.byPick,
         compareQuality: (a, b) => editorialQuality(a.slip, b.slip), ...(shouldContinue && { shouldContinue }) });
       searchLimited ||= batch.limited;
       return batch.slips;
@@ -1012,7 +1036,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
         for (const pool of pools) {
           while (diversified.length < criteria.slips && !diversificationLimited) {
             if (pool.reservedFixtures !== diversifiedFixtures.size) {
-              pool.available = pool.candidates.filter(({ selection }) => !diversifiedFixtures.has(selection.fixtureId));
+              pool.available = pool.candidates.filter(({ selection }) => !diversifiedFixtures.has(allocation(selection)));
               pool.availableBounds = completionBounds(pool.available);
               pool.reservedFixtures = diversifiedFixtures.size;
             }

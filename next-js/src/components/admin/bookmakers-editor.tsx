@@ -8,6 +8,7 @@ import { Button, SelectInput, TextInput } from "@/components/ui/controls";
 import { PlusIcon } from "@/components/ui/icons";
 import { Stack } from "@/components/ui/layout";
 import { SearchBar } from "@/components/ui/search-bar";
+import { countries, markets, type Country } from "@/domain/payment-markets";
 import { bookmakerSchema, type BookmakerOption } from "@/domain/bookmaker-codes";
 import { adminRecordAction, adminRecordRequest, useAdminRecords } from "./admin-record-requests";
 import { CanonicalRecordList } from "./canonical-record-list";
@@ -16,8 +17,8 @@ import { RecordBack, RecordBody, RecordCard, RecordDetailHead, RecordDetails, Re
   RecordScroll, RecordWorkspace, useRecordView } from "./record-workspace";
 import { RecordFormDialog, RecordPrimaryAction, RecordToolbar } from "./record-toolbar";
 
-type Bookmaker = BookmakerOption & { active: boolean; linkedSlips: number };
-type Listing = { items: Bookmaker[]; count: number; hasMore: boolean };
+type Bookmaker = BookmakerOption & { active: boolean; linkedSlips: number; automaticCountries: Country[] };
+type Listing = { defaults: { country: Country; providerKey: string; verified: boolean; issue: string | null }[]; items: Bookmaker[]; count: number; hasMore: boolean };
 const api = "/api/admin/bookmakers";
 
 export function BookmakersEditor() {
@@ -29,6 +30,19 @@ export function BookmakersEditor() {
   const query = new URLSearchParams({ q: search, page: String(page), ...(status && { active: status }) });
   const listing = useAdminRecords<Listing>(api + "?" + query, revision, 140), data = listing.previous;
   const item = data?.items.find(row => row.id === selected?.id) ?? selected;
+  const [country, setCountry] = useState<Country>("UG");
+  const current = data?.defaults?.find(entry => entry.country === country);
+  const selectedDefault = !!item?.manageBetCodesKey && current?.providerKey === item.manageBetCodesKey;
+  async function changeDefault() {
+    if (!item) return;
+    setBusy(true); setNotice(null); setError(null);
+    try {
+      await adminRecordAction(api, { action: "default", id: item.id, country, enabled: !selectedDefault });
+      setRevision(value => value + 1);
+      setNotice(selectedDefault ? "Automatic publication disabled for this country." : "Country default saved.");
+    } catch (issue) { setNotice(issue instanceof Error ? issue.message : "Could not save this default."); }
+    finally { setBusy(false); }
+  }
   const close = () => { setError(null); setMode(null); };
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,7 +95,19 @@ export function BookmakersEditor() {
           ? item.countries.map(code => new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code).join(", ") : "Catalog scope unavailable"}</dd></div>
           <div><dt>Booking support</dt><dd>{item.supportsBook === undefined ? "Catalog status unavailable" : item.supportsBook ? "Supported" : "Not supported"}</dd></div></>}
         <div><dt>Linked slips</dt><dd>{item.linkedSlips}</dd></div>
-      </FactList></RecordBody>
+      </FactList>
+      {item.manageBetCodesKey && <Stack>
+        <SelectInput label="Automatic Best Slips" value={country} onChange={event => setCountry(event.target.value as Country)}>
+          {countries.map(code => <option key={code} value={code}>{markets[code].name}</option>)}
+        </SelectInput>
+        <p>{current ? "Country default · " + current.providerKey : "No country default"}</p>
+        {selectedDefault && <p>{!item.active ? "Bookmaker disabled." : !item.automaticCountries?.includes(country)
+          ? "Country coverage, search, markets or booking unavailable." : current?.verified
+          ? "Regional code verified." : current?.issue ?? "Publication paused until an exact booking code is verified in this country."}</p>}
+        <Button type="button" variant="secondary" disabled={busy || !selectedDefault && (!item.active || !item.automaticCountries?.includes(country))}
+          onClick={changeDefault}>{selectedDefault ? "Disable for this country" : "Set as country default"}</Button>
+      </Stack>}
+      </RecordBody>
     </RecordScroll><RecordFooter><Button type="button" variant="secondary" onClick={() => setMode("edit")}>Edit</Button>
       <Button type="button" variant="quiet" onClick={() => setMode("delete")}>Delete or Deactivate</Button></RecordFooter></RecordCard>
       : <RecordEmpty>Select a bookmaker.</RecordEmpty>}</RecordDetails>

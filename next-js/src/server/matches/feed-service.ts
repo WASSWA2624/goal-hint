@@ -1,4 +1,5 @@
 import "server-only";
+import { availabilityRevision } from "../slips/availability-store.ts";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -74,10 +75,12 @@ function pageLink(query: FeedQuery, today: ReportingDate, number: number | null)
 export async function storedFeedVersions(tx: Prisma.TransactionClient, query: FeedQuery, today: ReportingDate,
   sourceRange: ReportingDateRange, competitionIds: readonly number[], completedOnly = false, publishedOnly = false,
   historyBefore: number | null = null, providerOdds = publicPolicy.features.providerOdds, publishedForecasts = publishedOnly,
-  predictedMatchesOnly = false, manualQuoteRevision?: string, visibility = "released", wonFirst = false, overnight = false, independentOutcomes = false, browseFixtures = false) {
+  predictedMatchesOnly = false, manualQuoteRevision?: string, visibility = "released", wonFirst = false, overnight = false, independentOutcomes = false, browseFixtures = false, asOf = Date.now()) {
   const tags = ["global:catalog", ...Array.from({ length: sourceRange.dayCount }, (_, day) => `date:${addReportingDays(sourceRange.startDate, day)}`)];
   const generations = await readPublicCacheGenerations(tx, tags);
-  const projection = { ...(overnight && { overnight }), ...(independentOutcomes && { independentOutcomes }),
+  const availability = query.availability ? await availabilityRevision(tx, query.viewerCountry,
+    new Date(addReportingDays(sourceRange.startDate, -1)), new Date(sourceRange.endDate), new Date(asOf)) : null;
+  const projection = { ...(availability && { viewerCountry: query.viewerCountry ?? null, availability }), ...(overnight && { overnight }), ...(independentOutcomes && { independentOutcomes }),
     completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, visibility,
     scope: [...competitionIds].sort((a, b) => a - b) };
   const performance = { ...projection, query: feedQueryKey(performanceFeedQuery(query, browseFixtures), today), ...(browseFixtures && { displayedForecasts: true }) };
@@ -92,7 +95,7 @@ export async function storedFeedVersions(tx: Prisma.TransactionClient, query: Fe
   };
 }
 
-export type MatchFeedReadContext = Readonly<{ locale?: string; routeDate?: string; completedOnly?: boolean; wonFirst?: boolean;
+export type MatchFeedReadContext = Readonly<{ viewerCountry?: string | null; locale?: string; routeDate?: string; completedOnly?: boolean; wonFirst?: boolean;
   publishedOnly?: boolean; publishedForecasts?: boolean; predictedMatchesOnly?: boolean; browseFixtures?: boolean; continuation?: FeedContinuationPrefix }>;
 
 /** Merge the disjoint fixture sets without changing the official choice that supplied a priced row. */
@@ -134,7 +137,8 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const publishedForecasts = context.publishedForecasts ?? publishedOnly;
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
     const forecastVisibility = forecastVisibilityPhase(asOf);
-    const parsed = parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf });
+    const inputQuery = parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf });
+    const parsed = inputQuery.availability ? { ...inputQuery, viewerCountry: context.viewerCountry ?? null } : inputQuery;
     const browseQuery = context.browseFixtures ? matchesBrowseFeedQuery(parsed) : parsed;
     const query = !context.browseFixtures && parsed.includeScheduled && parsed.result
       ? { ...browseQuery, picks: "best" as const, includeScheduled: undefined, pricedFixturesOnly: true as const } : browseQuery;
@@ -143,7 +147,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const pricedAnyFixtures = query.pricedFixturesOnly && query.picks === "all" && useDefaultFeatured;
     const browseFixtures = publishedForecasts && !publishedOnly && context.browseFixtures === true && query.picks === "all";
     const predictedMatchesOnly = context.predictedMatchesOnly === true && !pricedAnyFixtures && !query.includeScheduled;
-    const exactForecast = context.browseFixtures === true && publishedForecasts && selectsIndependentFeedOutcome(query);
+    const exactForecast = (context.browseFixtures === true || !!query.availability) && publishedForecasts && selectsIndependentFeedOutcome(query);
     const exactBest = exactForecast && query.picks === "best";
     const widerForecasts = query.picks === "forecast" && !query.result;
     const priceAfterPaging = widerForecasts && !query.odds && !query.oddsRequired && !query.pricedFixturesOnly;
@@ -165,7 +169,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const { nominal, range } = resolveMatchFeedCohort(query, today, asOf);
     const requestedManual = requestedFeedManualQuotes(listQuery, providerOdds && !priceAfterPaging, !context.completedOnly && range.window.endExclusive > asOf, exactForecast);
     // Snapshot-only exact prices can change without a legacy public-price generation change.
-    const cohortCache = requestedManual.length || range.overnight ? undefined : cache;
+    const cohortCache = query.availability || requestedManual.length || range.overnight ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
     const messages = createMessages(query.locale);
     // Provider receipts and invalidations are keyed by EAT dates, which can straddle local dates.
@@ -189,7 +193,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         // Source writes (including live clock updates) and the generations commit atomically.
         const versions = await timedRequestPhase("list-generation", () => storedFeedVersions(tx, query, today, sourceRange,
           competitionIds, context.completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, predictedMatchesOnly,
-          requestedManual.length || exactBaselines.length ? evidenceFingerprint({ manual, exactBaselines }) : undefined, forecastVisibility, context.wonFirst, !!range.overnight, exactForecast, browseFixtures));
+          requestedManual.length || exactBaselines.length ? evidenceFingerprint({ manual, exactBaselines }) : undefined, forecastVisibility, context.wonFirst, !!range.overnight, exactForecast, browseFixtures, asOf));
         const projectedSql = automatic.size || manual.length || exactBaselines.length ? feedSql(query, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly,
           historyBefore, publishedForecasts, [...automatic.values()], manual, embargoRunIds, asOf, { independent: exactForecast, baselinePicks: exactBaselines }) : cohort;
         const wonFirst = context.wonFirst === true && !query.result && !query.includeScheduled && query.status !== "scheduled" && query.status !== "live";

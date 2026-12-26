@@ -24,11 +24,11 @@ export function createPublicBestSlipRoute({ read = readPublicBestSlipDay, access
     const query = { period: "custom", from: date, to: date, status: "all", rank: publicRank, page: Math.ceil(publicRank / bestSlipsQueryRules.pageSize) } as const;
     const initial = await access();
     let result = await read(initial, query, locale), viewer = await access();
-    if (initial.tier !== viewer.tier) { result = await read(viewer, query, locale); viewer = await access(); }
+    if (initial.tier !== viewer.tier || initial.country !== viewer.country) { result = await read(viewer, query, locale); viewer = await access(); }
     const view = gateBestSlips(result, viewer).slips.find((slip) => slip.rank === publicRank);
-    if (!view) notFound();
+    if (!view || view.bookingCountry && view.bookingCountry !== "*" && view.bookingCountry !== viewer.country) notFound();
     return <PublicShell locale={locale} current="best-slips" app compact><Stack $gap="md">
-      <BestSlipCard target view={view} day={day} locale={locale} signedIn={viewer.signedIn} />
+      <BestSlipCard target view={view} codeCount={view.bookingCountry && viewer.tier === "full" ? 1 : 0} day={day} locale={locale} signedIn={viewer.signedIn} />
       <TextLink href={bestSlipsHref(locale)} contextBack prefetch={false}>{createMessages(locale).text("navigation.back")}</TextLink>
     </Stack></PublicShell>;
   };

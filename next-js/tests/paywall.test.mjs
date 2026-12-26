@@ -164,18 +164,18 @@ test('admission permits confirmed Off access and verified ownership does not byp
       } }) } }),
   });
   const read = () => resolve(name => name === 'goal-hint-member' ? 'a'.repeat(43) : undefined);
-  assert.deepEqual(await read(), { ...free, signedIn: true });
+  assert.deepEqual(await read(), { ...free, signedIn: true, country: "UG" });
   paywallMode = 'off';
-  assert.deepEqual(await read(), { ...full, signedIn: true, subscribed: false, mode: 'off' });
+  assert.deepEqual(await read(), { ...full, signedIn: true, country: "UG", subscribed: false, mode: 'off' });
   paywallMode = 'on';
   account.entitled = 1;
-  assert.deepEqual(await read(), { ...full, signedIn: true });
+  assert.deepEqual(await read(), { ...full, signedIn: true, country: "UG" });
   account.blockedAt = at;
   assert.deepEqual(await read(), { ...free, signedIn: true });
   Object.assign(account, { blockedAt: null, entitled: 0, memberAdmittedAt: null });
   assert.deepEqual(await read(), free);
   account.phoneVerifiedAt = at;
-  assert.deepEqual(await read(), { ...free, signedIn: true });
+  assert.deepEqual(await read(), { ...free, signedIn: true, country: "UG" });
 });
 
 test('an account override requires paid access only for that account and updates existing sessions', async () => {
@@ -194,16 +194,16 @@ test('an account override requires paid access only for that account and updates
       } }) } }),
   });
   const read = token => resolve(name => name === 'goal-hint-member' ? token : undefined);
-  assert.deepEqual(await read(selected), { tier: 'free', signedIn: true, mode: 'on' });
-  assert.deepEqual(await read(inherited), { tier: 'full', signedIn: true, subscribed: false, mode: 'off' });
+  assert.deepEqual(await read(selected), { tier: 'free', signedIn: true, country: "UG", mode: 'on' });
+  assert.deepEqual(await read(inherited), { tier: 'full', signedIn: true, country: "UG", subscribed: false, mode: 'off' });
   assert.deepEqual(await read(), { tier: 'free', signedIn: false, mode: 'off' });
 
   const account = accounts.get(memberTokenHash(selected));
   account.entitled = 1;
-  assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, mode: 'on' });
+  assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, country: "UG", mode: 'on' });
   account.entitled = 0;
   account.paidAccessOverride = false;
-  assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, subscribed: false, mode: 'off' });
+  assert.deepEqual(await read(selected), { tier: 'full', signedIn: true, country: "UG", subscribed: false, mode: 'off' });
 });
 
 test('free and failing resolvers never read slips and malformed gated bodies fail closed', async () => {

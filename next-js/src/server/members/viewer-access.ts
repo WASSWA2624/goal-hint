@@ -1,5 +1,6 @@
 import "server-only";
 
+import { memberCountry } from "./payment-markets.ts";
 import { cache } from "react";
 import { cookies } from "next/headers.js";
 import { effectivePaywallMode, type PaywallMode } from "../../domain/subscription-settings.ts";
@@ -14,7 +15,7 @@ import { hasMemberAdmission } from "./member-admission.ts";
 import { accessMode, settingsServiceFor, type SettingsState } from "./settings.ts";
 import { developmentMemberToken } from "../demo/member.ts";
 
-export type ViewerAccess = Readonly<{ tier: "full" | "free"; signedIn: boolean; mode: PaywallMode | "free"; subscribed?: boolean }>;
+export type ViewerAccess = Readonly<{ country?: string | null; tier: "full" | "free"; signedIn: boolean; mode: PaywallMode | "free"; subscribed?: boolean }>;
 export class ViewerAccessUnavailable extends Error {
   constructor() { super("Viewer access is temporarily unavailable."); }
 }
@@ -86,7 +87,7 @@ export function createViewerAccess({ services = getAnalyticsServices, settings, 
       if (failOnUnavailable && activeMember && !administrator && !state.settings) throw new ViewerAccessUnavailable();
       const complimentary = allowsContentWithoutSubscription(state, !!activeMember, paidAccessOverride);
       return { tier: administrator || complimentary || state.settings && entitled ? "full" : "free",
-        signedIn: !!row, ...((administrator || complimentary) && !entitled && { subscribed: false }), mode: effectivePaywallMode(mode, paidAccessOverride) };
+        ...(activeMember && { country: memberCountry(activeMember.phone) }), signedIn: !!row, ...((administrator || complimentary) && !entitled && { subscribed: false }), mode: effectivePaywallMode(mode, paidAccessOverride) };
     } catch {
       if (failOnUnavailable) throw new ViewerAccessUnavailable();
       return { tier: "free", signedIn: false, mode };

@@ -8,7 +8,7 @@ import { isMarketFamily, type MarketFamily, type MarketSource } from "../../doma
 import type { SlipMatchWatch } from "../../domain/slip-match-refresh.ts";
 import { slipCompletedStatuses, type SlipResult } from "../../domain/slip-snapshot.ts";
 import { slipBuilderRules, type BuiltSlip, type SlipSelection } from "../../domain/slip-builder.ts";
-import { additionalSlipGoalSelection, slipGoalExtensionOutcome, isSlipGoalExtensionSelection, isTotal15SlipSelection, type SlipTotal15Forecast } from "../../domain/slip-markets.ts";
+import { slipGoalExtensionOutcome, isSlipGoalExtensionSelection, isTotal15SlipSelection, type SlipTotal15Forecast } from "../../domain/slip-markets.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { timedRequestPhase } from "../http/request-timing.ts";
@@ -73,7 +73,7 @@ export function qualifiedEditorialSlipRevision(selection: SlipMatchWatch & Pick<
     || revision.publishedAt !== reference.publishedAt || revision.publishedAt > asOf) return false;
   const context = revision.candidate.context.context;
   if (context.kickoffAt !== selection.kickoffAt || context.home.teamId !== selection.homeTeam.id || context.away.teamId !== selection.awayTeam.id) return false;
-  const additional = additionalSlipGoalSelection(selection.selection);
+  const additional = slipGoalExtensionOutcome(selection.family, selection.selection);
   const family = additional ? "total-goals" : selection.family;
   if (!isMarketFamily(family)) return false;
   const market = revision.candidate.markets[family];

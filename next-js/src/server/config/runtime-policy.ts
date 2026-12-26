@@ -167,6 +167,9 @@ const environmentSchema = z.object({
   GOAL_HINT_SHULEKEEPER_API_KEY: paymentSetting.describe("Private ShuleKeeper merchant API key for this environment."),
   GOAL_HINT_SHULEKEEPER_WEBHOOK_SECRET: paymentSetting.describe("Private ShuleKeeper merchant callback key of at least 16 characters, unique to this environment."),
   GOAL_HINT_SHULEKEEPER_WEBHOOK_URL: paymentSetting.describe("The exact HTTPS ShuleKeeper merchant callback address for this environment."),
+  GOAL_HINT_BOOKING_DAILY_CREDITS: boundedCount(0, 1_000_000, 0),
+  GOAL_HINT_BOOKING_MONTHLY_CREDITS: boundedCount(0, 10_000_000, 0),
+  GOAL_HINT_BOOKING_RESERVE_CREDITS: boundedCount(2, 1_000_000, 2),
   GOAL_HINT_MANAGE_BET_CODES_API_KEY: token.describe("Private Manage Bet Codes API key; only server code may read it."),
   GOAL_HINT_FOOTBALL_ENABLED: enabled.describe("Use true or false; paid calls require approved bounded policy."),
   GOAL_HINT_AI_ENABLED: enabled.describe("Use true or false; AI calls require an approved billing policy."),
@@ -423,6 +426,8 @@ function assemble(settings: z.output<typeof environmentSchema>) {
       adminPassword: secret(settings.GOAL_HINT_ADMIN_PASSWORD),
     },
     choices: {
+      bookingBudget: { daily: settings.GOAL_HINT_BOOKING_DAILY_CREDITS, monthly: settings.GOAL_HINT_BOOKING_MONTHLY_CREDITS,
+        reserve: settings.GOAL_HINT_BOOKING_RESERVE_CREDITS },
       subscriptionIdentity: {
         contactPhone: settings.GOAL_HINT_CUSTOMER_SUPPORT_NUMBER, whatsappPhone: settings.GOAL_HINT_CUSTOMER_SUPPORT_WHATSAPP_NUMBER,
       },

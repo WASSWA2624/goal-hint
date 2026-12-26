@@ -1,5 +1,7 @@
 # Markets and display
 
+The local Bookmaker availability filter reads the visible default bookmaker's stored check for the same canonical outcome as the odds, probability and confidence filters. Match Details displays the status, checked time and available price alongside the forecast. The working cache uses the verified target, original kickoff and mapping version. Price and forecast projections stay separate.
+
 The same identifiers serve desktop, mobile, filters and stored predictions. A **family** groups related markets. A **market** fixes the period, subject, line and grading rule. A **selection** identifies one outcome. Home team Over 2.5 and match Over 2.5 are separate full-time selections. The fixed catalogue contains 784 selections across 305 goal-market definitions. The wider registry also identifies player, event and statistic families with distinct evidence and model requirements. [Market registry](../next-js/src/domain/market-registry.ts), [pick catalogue](../next-js/src/domain/prediction-pick-catalogue.ts), [prediction engine](prediction-engine.md).
 
 ## Base markets

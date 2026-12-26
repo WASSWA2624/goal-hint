@@ -39,7 +39,7 @@ export function commitNumericParameters(parameters: URLSearchParams) {
 /** Keep configured defaults explicit, unrestricted ceilings blank, and invalid submitted drafts editable. */
 export function criteriaDraft(criteria: SlipCriteria, inputs: SlipInputs = {}): SlipInputs {
   const values = serializeSlipCriteria(criteria);
-  return Object.fromEntries(slipInputFields.map((name) => {
+  return { availability: inputs.availability ?? criteria.availability ?? "", ...Object.fromEntries(slipInputFields.map((name) => {
     const initialValue = criteria.interval && isDateTimeField(name) ? criteria[name] : values.get(name);
     let value = inputs[name] ?? initialValue ?? "";
     if (!value && name !== "slips" && !isNumericRange(name)) value = initialValue || (name === "timeFrom" ? fullDayKickoffTime.from : name === "timeTo" ? fullDayKickoffTime.to : "");
@@ -54,7 +54,7 @@ export function criteriaDraft(criteria: SlipCriteria, inputs: SlipInputs = {}): 
         : value.includes(".") ? value.replace(/0+$/u, "").replace(/\.$/u, "") : value;
     }
     return [name, value];
-  }));
+  })) };
 }
 
 type CriteriaFieldsOptions = Readonly<{

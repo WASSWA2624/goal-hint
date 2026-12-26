@@ -1,5 +1,7 @@
 "use client";
 
+import { AvailabilitySelect, AvailabilityWarning } from "@/components/ui/bookmaker-availability";
+
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ComponentProps, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { trackEvent } from "@/components/analytics/tracker";
@@ -44,11 +46,11 @@ import { BuildActionLabel, BuilderFeedback, BuilderHeader, BuilderPanel, Criteri
 
 export type { SlipCriteriaIssue } from "./slip-criteria-fields";
 
-const BuilderResultCard = memo(function BuilderResultCard({ shareCriteria, ...card }: Omit<ComponentProps<typeof SlipCard>, "shareSource"> & {
-  shareCriteria: string;
+const BuilderResultCard = memo(function BuilderResultCard({ shareCriteria, useDefaultPrice, ...card }: Omit<ComponentProps<typeof SlipCard>, "shareSource"> & {
+  shareCriteria: string; useDefaultPrice: boolean;
 }) {
   const publisher = useBuilderPublisherAccess();
-  return <SlipCard {...card} footer={<GeneratedSlipActions slip={card.slip} locale={card.locale} />}
+  return <SlipCard {...card} footer={<GeneratedSlipActions slip={card.slip} locale={card.locale} useDefaultPrice={useDefaultPrice} />}
     {...(publisher ? { shareSource: { source: "builder" as const, criteria: shareCriteria, slipId: card.slip.id } } : {})} />;
 });
 
@@ -222,6 +224,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     if (!signedIn || missingKickoff) return null;
     try {
       const parameters = new URLSearchParams();
+      if (draft.availability) parameters.set("availability", draft.availability);
       for (const field of slipInputFields) parameters.set(field, draft[field] ?? "");
       if (commitNumericParameters(parameters)) return null;
       setExactKickoff(parameters, draft, kickoffZone ?? publicPolicy.reportingTimeZone);
@@ -315,7 +318,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     return fields.some((name) => isNumericRange(name)
       ? rangeValue(name, draft[name], resetCriteria) !== rangeValue(name, undefined, resetCriteria) : draft[name] !== resetDraft[name]);
   }
-  const advancedCount = Number(changed(["oddsMin", "oddsMax"])) + Number(changed(["probMin", "probMax"]))
+  const advancedCount = Number(!!draft.availability) + Number(changed(["oddsMin", "oddsMax"])) + Number(changed(["probMin", "probMax"]))
     + Number(changed(["totalProbMin", "totalProbMax"])) + Number(changed(groupFields.kickoff)) + Number(reuse) + Number(!allAutomatic)
     + Number(changed(["slips"])) + Number(changed(["totalMin", "totalMax"])) + Number(changed(["teamsMin", "teamsMax"]));
   function openDialog(group: BuilderDialog) {
@@ -367,6 +370,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   function applyDialog(group: BuilderDialog) {
     const parameters = serializeSlipCriteria(resetCriteria);
     if (group === "advanced") {
+      if (draft.availability) parameters.set("availability", draft.availability);
       for (const name of slipInputFields) parameters.set(name, draft[name] ?? "");
       setExactKickoff(parameters, draft, kickoffZone ?? publicPolicy.reportingTimeZone);
     }
@@ -494,6 +498,8 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
             <FilterDialogSection><FilterSection data-criteria-field="kickoff" aria-describedby={kickoffNoteId}>
               {kickoffContents}
             </FilterSection></FilterDialogSection>
+            <FilterDialogSection><AvailabilitySelect value={draft.availability}
+              onChange={value => setDraft(current => ({ ...current, availability: value ?? "" }))} /></FilterDialogSection>
             <FilterDialogSection>{reuseField}</FilterDialogSection>
             <FilterDialogSection hidden={!enhanced}>
               <MarketFilterControl data-criteria-trigger="markets" dialogId={marketsId} open={marketsOpen}
@@ -545,13 +551,14 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
         { requested: messages.number(criteria.slips) })}</p></BuilderFeedback>}
       {entryState === "access-unavailable" ? <BuilderFeedback role="alert"><p>{messages.text("account.unavailable")}</p></BuilderFeedback>
         : premiumOnly || pending && !generated ? null : generated ? <>
+        {!criteria.availability && <AvailabilityWarning picks={shownSlips.flatMap(slip => slip.selections)} />}
         <SlipMatchRefreshProvider slips={shownSlips} enabled={!pending} onAccessRevoked={recheckAccess} accessFallback={accessRequired}
           {...(result.matchStates ? { initialStates: result.matchStates } : {})}>
         <SlipList data-slip-list>{shownSlips.map((slip, index) => {
           const estimatedProbability = data.jointProbabilities?.[slip.id];
           return <BuilderResultCard key={slip.id} slip={slip} index={index} locale={locale} {...(result.matchStates ? { matchStates: result.matchStates } : {})}
             publishedAt={result.asOf}
-            shareCriteria={shareCriteria}
+            shareCriteria={shareCriteria} useDefaultPrice={criteria.availability === "supported"}
             {...(estimatedProbability !== undefined ? { estimatedProbability } : {})} />;
         })}</SlipList>
         </SlipMatchRefreshProvider>

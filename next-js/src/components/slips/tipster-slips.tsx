@@ -62,7 +62,7 @@ function goalHintCards(result: BestSlipsResult, locale: string): TipsterCardData
       priceUgx: 0, totalOdds: Number(view.totalOdds), averageProbability: view.averageProbability, selectionCount: view.matchCount,
       status: view.outcome ?? "pending", ...(view.status ? { displayStatus: view.status } : {}), performance, locked: !view.slip, purchaseRequired: false,
       paymentStatus: null, own: false, shareable: true, canManageCodes: false, ...(view.id ? { goalHintId: view.id } : {}),
-      goalHintRank: view.rank, publicHref: publicBestSlipPath(locale, publicationDay, view.rank),
+      ...(view.bookingCountry && { bookingCountry: view.bookingCountry }), goalHintRank: view.rank, publicHref: publicBestSlipPath(locale, publicationDay, view.rank),
       ...(view.slip ? { selections: view.slip.selections.map(selection => tipsterSelection(selection, view.matchStates)) } : {}),
       ...(view.slip ? { goalHintSlip: view.slip, matchStates: view.matchStates ?? [] } : {}),
       ...(view.preview ? { preview: view.preview } : {}) };
@@ -269,7 +269,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   }, [page?.slips]);
   const codeCounts = useGoalHintCodeCounts(codeIds, page?.bestEntitled ?? false);
   const cards = useMemo(() => (page?.slips ?? []).map(card => card.source === "goalhint" ? { ...card,
-    codeCount: card.goalHintId ? codeCounts?.counts[card.goalHintId] ?? 0 : 0, codeAdmin: codeCounts?.admin ?? false } : card), [page?.slips, codeCounts]);
+    codeCount: card.goalHintId ? codeCounts?.counts[card.goalHintId] ?? 0 : 0, codeAdmin: !card.bookingCountry && (codeCounts?.admin ?? false) } : card), [page?.slips, codeCounts]);
   const watchedSlips = useMemo(() => cards.flatMap(card => card.source === "goalhint" && card.goalHintSlip ? [card.goalHintSlip] : []), [cards]);
   const initialStates = useMemo(() => cards.flatMap(card => card.source === "goalhint" ? card.matchStates ?? [] : []), [cards]);
   const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && (period === "upcoming" || period === "today");

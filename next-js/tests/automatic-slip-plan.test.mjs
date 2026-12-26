@@ -34,55 +34,19 @@ function activate(plan, append, valid = 1) {
       assert.equal(where.id, processJobId);
       return { state: 'succeeded', finishedAt: new Date(preparedAt + 1_000) };
     } },
-    $queryRaw: async () => [{ processJobId, preparedAt: new Date(preparedAt), deadlineAt: new Date(window.deadlineAt),
+    $queryRaw: async query => query?.join?.("").includes("UTC_TIMESTAMP") ? [{ at: new Date(preparedAt + 2000) }] : [{ processJobId, preparedAt: new Date(preparedAt), deadlineAt: new Date(window.deadlineAt),
       releaseAt: new Date(window.releaseAt), planText: JSON.stringify(plan), valid }],
   }) };
   return activateBestSlipPlan({ database, verifyPublicOdds: () => true, now: () => preparedAt + 2_000,
     store: { append } }, window);
 }
 
-test('sealed daily plans preserve quality order with repeated and descending kickoff windows', async () => {
-  const plan = dailyPlan(), writes = [];
-  const result = await activate(plan, async input => {
-    writes.push(input);
-    return { status: 'published', appended: input.slips.length };
-  });
-  assert.equal(result.status, 'published');
-  assert.deepEqual(writes.map(({ oddsBand }) => oddsBand), bands);
-  assert.deepEqual(writes.map(({ slips }) => slips.length), [5, 2, 1, 1, 1]);
-  assert.deepEqual(writes[0].slips.map(({ selections }) =>
-    (selections[0].kickoffAt - window.firstKickoffAt) / bestSlipPublicationIntervalMs), [47, 47, 24, 0, 0]);
-  for (const write of writes) {
-    assert.equal(write.runId, runId);
-    assert.equal(write.stagedVersion, plan.version);
-    assert.equal(write.independentBands, true);
-    assert.equal(write.commitBefore, window.deadlineAt);
-    assert.deepEqual(write.slips, plan.batches.find(batch => batch.oddsBand === write.oddsBand).slips);
-  }
-});
-
-test('a failed middle band leaves later bands available and retries the original sealed slips', async () => {
-  const plan = dailyPlan(), committed = new Map(), attempts = [];
-  let failOnce = true;
-  const append = async ({ oddsBand, slips }) => {
-    attempts.push(oddsBand);
-    if (oddsBand === '10-20' && failOnce) {
-      failOnce = false;
-      throw new Error('Temporary publication failure');
-    }
-    if (committed.has(oddsBand)) return { status: 'already-published', appended: 0 };
-    committed.set(oddsBand, slips);
-    return { status: 'published', appended: slips.length };
-  };
-  const partial = await activate(plan, append);
-  assert.equal(partial.status, 'unavailable');
-  assert.deepEqual(attempts, bands);
-  assert.deepEqual(partial.stagedBandResults.map(({ published }) => published), [5, 2, 0, 1, 1]);
-  assert.equal(partial.stagedBandResults[2].reason, 'unavailable');
-  const retry = await activate(plan, append);
-  assert.deepEqual(retry.stagedBandResults.map(({ published }) => published), [0, 0, 1, 0, 0]);
-  assert.equal((await activate(plan, append)).newSlips, 0);
-  for (const { oddsBand, slips } of plan.batches) assert.deepEqual(committed.get(oddsBand), slips);
+test('previous sealed plans remain auditable but cannot activate new slips', async () => {
+  const plan = dailyPlan();
+  assert.deepEqual(plan.batches.map(({ oddsBand }) => oddsBand), bands);
+  assert.deepEqual(plan.batches.map(({ slips }) => slips.length), [5, 2, 1, 1, 1]);
+  const result = await activate(plan, () => assert.fail("A legacy plan cannot append."));
+  assert.equal(result.unavailableReason, 'plan-missing');
 });
 
 test('shared anchors do not permit duplicate fixtures, unordered legs or corrupt plan evidence', async () => {
@@ -118,6 +82,5 @@ test('a tight plan byte budget retains the highest-ranked slip from each band be
   assert.throws(() => fitStagedSlipPlan(plan, 1), /storage limit/u);
 
   const result = await activate(JSON.parse(text), async () => ({ status: 'published', appended: 1 }));
-  assert.equal(result.newBands, bands.length);
-  assert.equal(result.searchLimited, true);
+  assert.equal(result.unavailableReason, "plan-missing");
 });

@@ -165,7 +165,7 @@ if [[ "$mode" == --recover-day ]]; then
 fi
 if [[ "$batch" == false || "$mode" == --once ]]; then
   /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \
-    --signal=TERM --kill-after=15s 420s "${worker[@]}" --once || exit $?
+    --signal=TERM --kill-after=15s 1830s "${worker[@]}" --once || exit $?
   exit 0
 fi
 

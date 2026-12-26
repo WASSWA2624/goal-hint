@@ -26,7 +26,7 @@ function storedSlipPublicationBinding(policy: RuntimePolicy): SlipPublicationBin
   return {
     authorizeWorker: runtime => Boolean(runtime.choices.competitionIds?.length),
     verifyEvidence,
-    createPublisher: database => createDailySlipPublisher({ database, competitionIds: policy.choices.competitionIds ?? [], scheduled: true,
+    createPublisher: database => createDailySlipPublisher({ database, competitionIds: policy.choices.competitionIds ?? [],
       verifyPublicOdds: () => approvedOddsDisplay(policy.choices.odds.rightsRef, verifyEvidence) }),
   };
 }
@@ -57,7 +57,7 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
     if (await binding.authorizeWorker(policy) !== true || !approvedOddsDisplay(policy.choices.odds.rightsRef, binding.verifyEvidence)) {
       throw new SlipPublicationError("unauthorized");
     }
-    // Stored-only slip publication uses the approved database and odds receipts, with no provider calls.
+    // Discovery and strict booking also require an active verified target and a funded worker budget.
     assertOperationAllowed(policy, "database", binding.verifyEvidence);
   };
   await authorize();
@@ -83,7 +83,7 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
         windowForDate: date => preMatchBatchWindow(date, exceptionDate, batch.processReserveMinutes),
         async activate(window) {
           await authorize();
-          return activateBestSlipPlan({ database, verifyPublicOdds }, window);
+          return activateBestSlipPlan({ database, verifyPublicOdds, competitionIds: policy.choices.competitionIds ?? [] }, window);
         } });
     }
     if (recoveryDate !== undefined) throw new SlipPublicationError("unauthorized");

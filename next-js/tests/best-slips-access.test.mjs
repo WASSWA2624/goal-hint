@@ -30,7 +30,7 @@ test('canonical links read the complete original day, including higher bands and
   const service = createPublicBestSlipDayService({ providerOdds: true,
     read: async (...args) => { calls.push(args); return { ...result([low, active, high]), day: yesterday }; } });
   const view = await service(guest, { period: 'custom', from: yesterday, to: yesterday, status: 'all', page: 5 });
-  assert.deepEqual(calls[0], [yesterday, 'en', false, null]);
+  assert.deepEqual(calls[0], [yesterday, 'en', false, null, undefined, undefined]);
   assert.deepEqual(view.slips.map(slip => [slip.rank, slip.totalOdds]), [[1, '2.00'], [41, '15.00'], [101, '150.00']]);
   assert.equal(view.entitled, false);
   assert.ok(view.slips[0].slip && view.slips[2].slip);

@@ -1,4 +1,5 @@
 import "server-only";
+import { slipSelectionIdentity } from "../../domain/slip-builder.ts";
 
 import { automaticSlipMinimumProbability } from "../../domain/best-slips.ts";
 import { getPublicationDeadline, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
@@ -374,7 +375,7 @@ export async function readAutomaticSlipWinRates(database: Pick<DatabaseRuntime, 
   const history = await read(database, asOf, competitionIds, competitions);
   for (const selection of peers) {
     const rate = history.winRate(selection);
-    if (rate !== undefined) rates.set(selection.fixtureId, rate);
+    if (rate !== undefined) rates.set(selection.bookingQuote ? slipSelectionIdentity(selection) : selection.fixtureId, rate);
   }
   return rates;
 }

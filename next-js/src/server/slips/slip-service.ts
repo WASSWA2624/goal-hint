@@ -77,7 +77,7 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
         const total15 = !primaryBookmakerOnly && criteria.markets.includes("total-goals") && goals.some(isTotal15SlipSelection)
           ? extendedOnly ? "only" : "include" : undefined;
         const cohort = slipCohortSchema.parse(await options.readCohort(parameters, {
-          locale, ...(primaryBookmakerOnly ? { primaryBookmakerOnly: true } : {}), ...(total15 ? { total15 } : {}),
+          locale, ...(!primaryBookmakerOnly && criteria.availability && { criteria }), ...(primaryBookmakerOnly ? { primaryBookmakerOnly: true } : {}), ...(total15 ? { total15 } : {}),
           ...(additionalGoalKeys.length ? { additionalGoals: { keys: additionalGoalKeys, only: extendedOnly } } : {}),
         }, pinnedClock));
         readStage = "validate-cohort";

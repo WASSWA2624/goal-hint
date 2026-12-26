@@ -26,10 +26,21 @@ export function useGoalHintCodeCounts(ids: string, entitled: boolean) {
   useEffect(() => {
     if (!ids || !entitled && !admin) return;
     const request = new AbortController();
-    void fetch(api + "?" + ids, { cache: "no-store", signal: request.signal }).then(async response => {
-      if (!response.ok) return null;
-      return response.json() as Promise<{ counts: Record<string, number>; admin: boolean }>;
-    }).then(reply => { if (!request.signal.aborted) setData(reply); }).catch(() => undefined);
+    async function readCounts() {
+      const all = new URLSearchParams(ids).getAll("id");
+      const counts: Record<string, number> = {};
+      let administrator = false;
+      for (let start = 0; start < all.length; start += 100) {
+        const params = new URLSearchParams(all.slice(start, start + 100).map(id => ["id", id]));
+        const response = await fetch(api + "?" + params, { cache: "no-store", signal: request.signal });
+        if (!response.ok) return null;
+        const result = await response.json() as { counts: Record<string, number>; admin: boolean };
+        Object.assign(counts, result.counts);
+        administrator = result.admin;
+      }
+      return { counts, admin: administrator };
+    }
+    void readCounts().then(reply => { if (!request.signal.aborted) setData(reply); }).catch(() => undefined);
     return () => request.abort();
   }, [ids, entitled, admin]);
   return entitled || admin ? data : null;
@@ -39,12 +50,14 @@ export function GoalHintCodeAction({ id, locale, admin, compact = false, onParti
   onPartial?: (exclusions: readonly ManageBetCodesExclusion[]) => void }) {
   const [codes, setCodes] = useState<SlipBookmakerCodeView[] | null>(null), [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [verifiedSelections, setVerifiedSelections] = useState(false);
   async function open() {
     setLoading(true); setError(null);
     try {
       const response = await fetch(api + "?slip=" + encodeURIComponent(id), { cache: "no-store" });
       if (!response.ok) throw new Error("Booking codes are unavailable.");
-      const result = await response.json() as { codes: SlipBookmakerCodeView[] };
+      const result = await response.json() as { codes: SlipBookmakerCodeView[]; verifiedSelections?: boolean };
+      setVerifiedSelections(result.verifiedSelections === true);
       setCodes(result.codes);
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Booking codes are unavailable."); }
     finally { setLoading(false); }
@@ -52,7 +65,7 @@ export function GoalHintCodeAction({ id, locale, admin, compact = false, onParti
   return <Actions data-goal-hint-code-action={compact ? "compact" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} />
     <Button variant="secondary" type="button" aria-label={admin ? manageCodesLabel : undefined} disabled={loading} onClick={() => void open()}>
     Booking Codes</Button>{error && <small role="alert">{error}</small>}
-    {codes && <SlipBookmakerCodesDialog initial={codes} locale={locale} onClose={() => setCodes(null)} {...(onPartial && { onPartial })}
+    {codes && <SlipBookmakerCodesDialog initial={codes} verifiedSelections={verifiedSelections} locale={locale} onClose={() => setCodes(null)} {...(onPartial && { onPartial })}
       {...(admin && { onGenerate: async (bookmaker: BookmakerOption, requestId: string): Promise<GeneratedBookingCode> => {
         const response = await fetch("/api/members/tipsters", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
           body: JSON.stringify({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId, goalHintSlipId: id }) });

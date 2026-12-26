@@ -3,7 +3,7 @@ import "server-only";
 import { z } from "zod";
 import type { ManageBetCodesBooking, ManageBetCodesExclusion } from "../../domain/booking-code-generation.ts";
 
-const apiOrigin = "https://api.managebetcodes.app/v1";
+export const apiOrigin = "https://api.managebetcodes.app/v1";
 const countryByName: Readonly<Record<string, string>> = {
   botswana: "BW", ghana: "GH", kenya: "KE", malawi: "MW", mozambique: "MZ", nigeria: "NG",
   "south africa": "ZA", tanzania: "TZ", zambia: "ZM",
@@ -34,6 +34,8 @@ const bookmakerSchema = z.object({
   name: z.string().min(1).max(100),
   aliases: z.array(z.string()).default([]),
   countries: z.array(z.string().regex(/^[A-Z]{2}$/u)).default([]),
+  supports_search: z.boolean().default(false),
+  supports_resolve: z.boolean().default(false),
   supports_book: z.boolean(),
   supports_markets: z.boolean().default(false),
 });
@@ -45,6 +47,8 @@ export type ManageBetCodesBookmaker = Readonly<{
   aliases: readonly string[];
   countries: readonly string[];
   global: boolean;
+  supportsSearch: boolean;
+  supportsResolve: boolean;
   supportsBook: boolean;
   supportsMarkets: boolean;
 }>;
@@ -58,7 +62,7 @@ function countryCodes(name: string, countries: readonly string[]) {
 }
 
 export async function manageBetCodesBookmakers(): Promise<ManageBetCodesBookmaker[]> {
-  const response = await fetch(`${apiOrigin}/bookmakers`, { cache: "force-cache", next: { revalidate: 300 } });
+  const response = await fetch(`${apiOrigin}/bookmakers`, { cache: "force-cache", signal: AbortSignal.timeout(10_000), next: { revalidate: 300 } });
   if (!response.ok) throw new Error("Manage Bet Codes bookmaker catalog is unavailable.");
   const parsed = catalogSchema.safeParse(await response.json());
   if (!parsed.success) throw new Error("Manage Bet Codes bookmaker catalog is invalid.");
@@ -67,6 +71,7 @@ export async function manageBetCodesBookmakers(): Promise<ManageBetCodesBookmake
     return { key: item.key, name: item.name, aliases: item.aliases, countries,
       // The API uses an empty countries array for configurations with no regional restriction.
       global: countries.length === 0 || /(?:^|_)global$/iu.test(item.key) || /\bglobal\b/iu.test(item.name),
+      supportsSearch: item.supports_search, supportsResolve: item.supports_resolve,
       supportsBook: item.supports_book, supportsMarkets: item.supports_markets };
   })
     .sort((left, right) => left.name.localeCompare(right.name, "en"));
@@ -87,37 +92,43 @@ export type ManageBetCodesPick = Readonly<{
 function canonicalPick(pick: ManageBetCodesPick) {
   const base = { home_team: pick.homeTeam, away_team: pick.awayTeam, league: pick.competition,
     kickoff: pick.kickoffAt, odds: pick.oddsDecimal, fixture_id: pick.fixtureId };
+  const market = providerMarket(pick.marketFamily, pick.outcome);
+  return market && { ...base, ...market };
+}
+
+export function providerMarket(marketFamily: string, outcome: string) {
+  const pick = { marketFamily, outcome };
   switch (pick.marketFamily) {
     case "match-result": {
       const outcome = ({ "home-win": "home", draw: "draw", "away-win": "away" } as const)[pick.outcome as "home-win" | "draw" | "away-win"];
-      return outcome ? { ...base, key: "football:full:goals:result_3way:any", outcome } : null;
+      return outcome ? { key: "football:full:goals:result_3way:any", outcome } : null;
     }
     case "double-chance": {
       const outcome = ({ "home-or-draw": "1X", "away-or-draw": "2X", "home-or-away": "12" } as const)
         [pick.outcome as "home-or-draw" | "away-or-draw" | "home-or-away"];
-      return outcome ? { ...base, key: "football:full:goals:double_chance:any", outcome } : null;
+      return outcome ? { key: "football:full:goals:double_chance:any", outcome } : null;
     }
     case "total-goals": {
       const match = /^(over|under)-(\d+(?:\.\d+)?)$/u.exec(pick.outcome);
-      return match ? { ...base, key: "football:full:goals:total:any", outcome: match[1], line: match[2] } : null;
+      return match ? { key: "football:full:goals:total:any", outcome: match[1], line: match[2] } : null;
     }
     case "both-teams-to-score":
       return ["yes", "no"].includes(pick.outcome)
-        ? { ...base, key: "football:full:goals:yes_no_prop:any", outcome: pick.outcome } : null;
+        ? { key: "football:full:goals:yes_no_prop:any", outcome: pick.outcome } : null;
     case "team-goals": {
       const match = /^(home|away)-(over|under)-(\d+(?:\.\d+)?)$/u.exec(pick.outcome);
-      return match ? { ...base, key: `football:full:goals:team_total:${match[1]}`, outcome: match[2], line: match[3] } : null;
+      return match ? { key: `football:full:goals:team_total:${match[1]}`, outcome: match[2], line: match[3] } : null;
     }
     case "result-total-2.5": {
       const match = /^(home|draw|away)-(over|under)$/u.exec(pick.outcome);
-      return match ? { ...base, key: "football:full:goals:combo:combo=result_3way+total:any",
+      return match ? { key: "football:full:goals:combo:combo=result_3way+total:any",
         outcome: `${match[1]}_${match[2]}`, line: "2.5" } : null;
     }
     case "double-chance-total-2.5": {
       const match = /^(home-draw|draw-away|home-away)-(over|under)$/u.exec(pick.outcome);
       const outcome = match && ({ "home-draw": "1X", "draw-away": "2X", "home-away": "12" } as const)
         [match[1] as "home-draw" | "draw-away" | "home-away"];
-      return match && outcome ? { ...base, key: "football:full:goals:combo:combo=double_chance+total:any",
+      return match && outcome ? { key: "football:full:goals:combo:combo=double_chance+total:any",
         outcome: `${outcome}_${match[2]}`, line: "2.5" } : null;
     }
     default: return null;

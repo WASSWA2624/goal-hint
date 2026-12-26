@@ -1,3 +1,6 @@
+import { canonicalAvailabilityKey } from "../../domain/bookmaker-availability.ts";
+import { publicOddsEnabled } from "../odds/public-odds-policy.ts";
+import { readAvailability } from "../slips/availability-store.ts";
 import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { CalendarValidationError, getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, type InstantWindow } from "../../domain/calendar.ts";
@@ -243,7 +246,7 @@ type FixtureForPick = {
   season: { competition: { name: string | null; country: string | null } };
 };
 
-async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPublication: boolean) {
+async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPublication: boolean, viewerCountry?: string | null) {
   const ids = draft.selections.map(({ fixtureId }) => fixtureId);
   const fixtures = await tx.footballFixture.findMany({ where: { id: { in: ids } }, select: {
     id: true, kickoff: true, status: true, regulationHome: true, regulationAway: true, regulationVerifiedAt: true,
@@ -252,13 +255,21 @@ async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPubli
   } });
   const byId = new Map(fixtures.map((fixture) => [fixture.id, fixture as FixtureForPick]));
   if (fixtures.length !== ids.length) throw new TipsterError("fixture-unavailable", "One or more fixtures are no longer available.");
-  const prices = await tipsterQuotes(tx, fixtures.map(fixture => ({ fixtureId: fixture.id, kickoffAt: fixture.kickoff?.getTime() ?? null })), now.getTime());
+  const occurrences = fixtures.map(fixture => ({ fixtureId: fixture.id, kickoffAt: fixture.kickoff?.getTime() ?? null }));
+  const supported = viewerCountry !== undefined && publicOddsEnabled() && draft.selections.some(pick => pick.defaultBookmakerPrice)
+    ? await readAvailability(tx, occurrences, viewerCountry, now.getTime()) : null;
+  const prices = await tipsterQuotes(tx, occurrences, now.getTime());
   const selections = draft.selections.map((selection) => {
     const fixture = byId.get(selection.fixtureId);
     if (!fixture?.kickoff || forPublication && (fixture.status !== "scheduled" || fixture.kickoff <= now)) {
       throw new TipsterError("fixture-unavailable", "Remove fixtures that have started, ended or become unavailable.");
     }
-    const price = prices.get(fixture.id)?.get(selection.marketFamily + ":" + selection.outcome) ?? null;
+    const useDefault = selection.defaultBookmakerPrice === true && viewerCountry !== undefined;
+    const cached = supported?.byFixture.get(fixture.id)?.[canonicalAvailabilityKey(selection.marketFamily, selection.outcome)];
+    const price = useDefault ? cached?.status === "supported" ? cached.price : null
+      : prices.get(fixture.id)?.get(selection.marketFamily + ":" + selection.outcome) ?? null;
+    if (useDefault && forPublication && price === null)
+      throw new TipsterError("fixture-unavailable", "A selected default bookmaker price is no longer verified.");
     return {
       fixtureId: fixture.id, kickoffAt: fixture.kickoff, homeTeam: fixture.homeTeam.name?.trim() || "Home team",
       awayTeam: fixture.awayTeam.name?.trim() || "Away team", competition: fixture.season.competition.name?.trim() || "Competition",
@@ -266,6 +277,7 @@ async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPubli
       marketFamily: selection.marketFamily, outcome: selection.outcome,
       line: tipsterMarketCatalogue.find(entry => entry.marketFamily === selection.marketFamily && entry.outcome === selection.outcome)?.line ?? null,
       oddsDecimal: price,
+      ...(useDefault && { defaultBookmakerPrice: true as const }),
     };
   });
   return { fixtures: byId, selections };
@@ -647,7 +659,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const at = await atFromDatabase(tx), profile = await approvedProfile(tx, member.accountId, false, administrator);
       const settings = await policyFor(tx);
       if (!eligiblePrice(draft.priceUgx, settings)) throw new TipsterError("price-unavailable", "Choose a supported price increment.");
-      const { selections } = await fixturesForDraft(tx, draft, at, false);
+      const { selections } = await fixturesForDraft(tx, draft, at, false, memberCountry(member.phone));
       if (id) await tx.$queryRaw`SELECT id FROM TipsterSlip WHERE id=${id} AND profileId=${profile.id} FOR UPDATE`;
       const saved = id ? await tx.tipsterSlip.findFirst({ where: { id, profileId: profile.id, status: "draft" } }) : null;
       if (id && !saved) throw new TipsterError("not-found", "Draft not found.");
@@ -668,7 +680,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     const codes = codeInput === undefined ? undefined : validatedBookingCodes(codeInput);
     return database.transaction(async tx => {
       const at = await atFromDatabase(tx);
-      const { selections } = await fixturesForDraft(tx, parsed.data, at, false);
+      const { selections } = await fixturesForDraft(tx, parsed.data, at, false, memberCountry(member.phone));
       if (id) await tx.$queryRaw`SELECT id FROM MemberPrivateSlip WHERE id=${id} AND accountId=${member.accountId} FOR UPDATE`;
       const saved = id ? await tx.memberPrivateSlip.findFirst({ where: { id, accountId: member.accountId } }) : null;
       if (id && !saved) throw new TipsterError("not-found", "Private slip not found.");
@@ -683,7 +695,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
   }
 
-  async function privateSlips(accountId: string) {
+  async function privateSlips(accountId: string, country?: string | null) {
     return database.query(async tx => {
       const rows = await tx.memberPrivateSlip.findMany({ where: { accountId }, orderBy: [{ updatedAt: "desc" }, { id: "desc" }], take: 50,
         select: { id: true, draftJson: true, createdAt: true, updatedAt: true } });
@@ -695,7 +707,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         let selections: Awaited<ReturnType<typeof fixturesForDraft>>["selections"] = [];
         let unavailable = !parsed.success;
         if (parsed.success) {
-          try { selections = (await fixturesForDraft(tx, parsed.data, at, false)).selections; }
+          try { selections = (await fixturesForDraft(tx, parsed.data, at, false, country)).selections; }
           catch (error) {
             if (!(error instanceof TipsterError)) throw error;
             unavailable = true;
@@ -721,7 +733,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const at = await atFromDatabase(tx);
       const codes = await slipBookmakerCodes(tx, { kind: "private", id: row.id });
       try {
-        const { selections } = await fixturesForDraft(tx, parsed.data, at, false);
+        const { selections } = await fixturesForDraft(tx, parsed.data, at, false, memberCountry(member.phone));
         return { id: row.id, code: null, priceUgx: 0, updatedAt: row.updatedAt.toISOString(),
           selections: selections.map(item => ({ ...item, kickoffAt: item.kickoffAt.toISOString() })), codes };
       } catch (error) {
@@ -751,7 +763,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const parsed = tipsterDraftSchema.safeParse(row.draftJson);
       if (!parsed.success) throw new TipsterError("invalid-draft", "This draft needs to be reviewed before it can be edited.");
       const at = now();
-      const { selections } = await fixturesForDraft(tx, parsed.data, new Date(at), false);
+      const { selections } = await fixturesForDraft(tx, parsed.data, new Date(at), false, memberCountry(member.phone));
       const fixtures = includeForecasts ? await tx.footballFixture.findMany({ where: { id: { in: selections.map(selection => selection.fixtureId) } },
         select: { id: true, kickoff: true, activeCycle: { select: { id: true, state: true, currentSetId: true, lockedSetId: true } } } }) : [];
       const targets = fixtures.flatMap(({ id, kickoff, activeCycle }) => {
@@ -787,7 +799,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       if (!slip || !record(slip.draftJson)) throw new TipsterError("not-found", "Draft not found.");
       const parsed = tipsterDraftSchema.safeParse(slip.draftJson);
       if (!parsed.success || !eligiblePrice(parsed.data.priceUgx, settings)) throw new TipsterError("invalid-draft", "The draft needs to be reviewed before publishing.");
-      const { selections } = await fixturesForDraft(tx, parsed.data, at, true);
+      const { selections } = await fixturesForDraft(tx, parsed.data, at, true, memberCountry(member.phone));
       const current = includeForecasts ? await tx.footballFixture.findMany({ where: { id: { in: selections.map(selection => selection.fixtureId) } },
         select: { id: true, kickoff: true, activeCycle: { select: { id: true, currentSetId: true, state: true } } } }) : [];
       const probabilities = await tipsterForecasts(tx, current.flatMap(({ id, kickoff, activeCycle }) =>
@@ -882,7 +894,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const slip = await database.query(async tx => {
         const [row] = await tx.$queryRaw<{ snapshotJson: unknown; validIntegrity: unknown }[]>`
           SELECT snapshotJson, integrity=SHA2(CAST(snapshotJson AS CHAR),256) AS validIntegrity
-          FROM PublishedSlip WHERE id=${parsed.data.goalHintSlipId} LIMIT 1`;
+          FROM PublishedSlip WHERE id=${parsed.data.goalHintSlipId}
+          AND NOT EXISTS (SELECT 1 FROM AutomaticBooking a WHERE a.slipId=PublishedSlip.id) LIMIT 1`;
         if (!row) throw new TipsterError("not-found", "Slip not found.");
         try {
           assertHistorySeal(row.validIntegrity);

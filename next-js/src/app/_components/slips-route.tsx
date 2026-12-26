@@ -47,10 +47,12 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
     if (access?.tier === "full" && build) {
       let captured = false;
       const clock = { now: () => { if (!captured) { captured = true; return at; } return completionInstant(); } };
-      result = await read(draft.criteria, clock, draft.locale).catch(() => ({ state: "data-unavailable" as const, data: null,
+      const country = access.country ?? null;
+      result = await read(draft.criteria, clock, draft.locale, undefined, country).catch(() => ({ state: "data-unavailable" as const, data: null,
         asOf: at, examined: 0, searchLimited: false, partialCoverage: false, retryAfterSeconds: null }));
       // A build can outlive access. No selections enter the page or the Flight payload until this check completes.
       access = await boundedAccess(recheckAccess, viewerDeadlineMs);
+      if ((access?.country ?? null) !== country) result = null;
     }
     return <SlipBuilder {...draft} hideChrome result={access?.tier === "full" ? result : null}
       entryState={access ? "ready" : "access-unavailable"} premiumOnly={access?.tier === "free"} signedIn={access?.signedIn ?? false} />;

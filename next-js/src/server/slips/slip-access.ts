@@ -7,9 +7,10 @@ export async function readWithSlipAccess<T>(read: (access: ViewerAccess) => Prom
   const initial = await resolveAccess();
   let value = await read(initial);
   const final = await resolveAccess();
-  if (initial.tier !== final.tier) {
+  if (initial.tier !== final.tier || initial.country !== final.country) {
     value = await read(final);
-    if ((await resolveAccess()).tier !== final.tier) throw new Error("Slip access changed during the read.");
+    const checked = await resolveAccess();
+    if (checked.tier !== final.tier || checked.country !== final.country) throw new Error("Slip access changed during the read.");
   }
   return value;
 }

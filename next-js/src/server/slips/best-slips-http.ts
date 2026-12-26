@@ -23,13 +23,13 @@ export function createBestSlipsHandler({ snapshot = readBestSlipsBrowseSnapshot,
       let viewer = await readAccess();
       const unavailable = () => Response.json({ error: "unavailable" }, { status: 503, headers: privateMatchHeaders });
       for (let attempt = 0; attempt < 2; attempt++) {
-        const wonFirst = prefersWonFirst(viewer);
-        const result = window ? await windowSnapshot(query, window, wonFirst)
-          : { pages: [await snapshot(query, "en", wonFirst)], reusedPrefix: false };
+        const wonFirst = prefersWonFirst(viewer), country = viewer.country;
+        const result = window ? await windowSnapshot(query, window, wonFirst, country)
+          : { pages: [await snapshot(query, "en", wonFirst, country)], reusedPrefix: false };
         if (result.pages.some(page => page.state === "data-unavailable")) return unavailable();
         viewer = await readAccess();
         // If access changed, page membership must be read with the new viewer's ordering.
-        if (wonFirst !== prefersWonFirst(viewer)) continue;
+        if (country !== viewer.country || wonFirst !== prefersWonFirst(viewer)) continue;
         const pages = result.pages.map(page => gateBestSlips(page, viewer));
         if (!window) return Response.json(pages[0], { headers: privateMatchHeaders });
         const json = JSON.stringify({ ...result, pages });

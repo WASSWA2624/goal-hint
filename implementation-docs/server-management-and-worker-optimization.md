@@ -1,5 +1,7 @@
 # Server management and worker optimization
 
+The local automatic publisher uses the existing standalone and staged workers. An accepted ordinary batch seals target and forecast evidence in chunks by 02:29. Standalone and staged activation share discovery, credit admission and booking reservations. Logs report results by target and band. The database cutoff is 02:30 Kampala time. [Publication runbook](../next-js/docs/daily-slip-publications.md).
+
 ## Hosted service inventory
 
 The VPS serves production and staging through cPanel, Apache and Passenger. Both sites use the same MariaDB service with separate schemas, web profiles and database roles. Staging qualifies web artifacts with `noindex` and live provider jobs disabled. Rehearse shared Apache, MariaDB, scheduler and systemd changes on isolated Linux. [Hosted release process](deployment-and-version-control.md), [VPS audit](../next-js/docs/reports/vps-optimization-2026-11-28.md).

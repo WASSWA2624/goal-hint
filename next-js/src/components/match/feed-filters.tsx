@@ -1,5 +1,7 @@
 "use client";
 
+import { AvailabilitySelect } from "@/components/ui/bookmaker-availability";
+
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { FilterDateTimeRow, FilterDialogSection, FilterFieldRow, FiltersDialog, FilterSection } from "@/components/ui/advanced-filter-dialog";
 import { DateTimeField } from "@/components/ui/date-time-field";
@@ -194,7 +196,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     const parameters = serializeFeedQuery({ ...nativeQuery, search: "", page: 1 }, today);
     if (!fixedNativeWindow) for (const key of ["date", "when"]) parameters.delete(key);
     for (const key of ["q", "from", "to", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
-      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "includeScheduled", "oddsRequired"]) parameters.delete(key);
+      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "includeScheduled", "oddsRequired", "availability"]) parameters.delete(key);
     if (open) parameters.delete("picks");
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
@@ -279,6 +281,10 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
             }} />
           </FloatingField>
         </FilterSection></FilterDialogSection>
+        <FilterDialogSection>
+          <AvailabilitySelect value={draft.query.availability} onChange={availability =>
+            setDraft(current => ({ ...current, query: { ...current.query, availability, includeScheduled: undefined } }))} />
+        </FilterDialogSection>
         <FilterDialogSection><FilterSection data-odds-fields>
           <legend>{messages.text("feed.filters.oddsLabel")}</legend>
           <FilterFieldRow data-fields>{oddsInput("min")}{oddsInput("max")}</FilterFieldRow>

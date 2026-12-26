@@ -39,14 +39,14 @@ export function createBestSlipsService({ read = readPublicSlipBuild, model = nul
   };
 }
 
-type PublishedBestSlipsReader = (day: ReportingDate, locale: string, completedOnly: boolean, oddsBand?: BestSlipOddsBand | null, rank?: number) => Promise<BestSlipsResult | null>;
-const readPublishedDay: PublishedBestSlipsReader = async (day, _locale, completedOnly, oddsBand = defaultBestSlipOddsBand, rank) => {
+type PublishedBestSlipsReader = (day: ReportingDate, locale: string, completedOnly: boolean, oddsBand?: BestSlipOddsBand | null, rank?: number, country?: string | null) => Promise<BestSlipsResult | null>;
+const readPublishedDay: PublishedBestSlipsReader = async (day, _locale, completedOnly, oddsBand = defaultBestSlipOddsBand, rank, country) => {
   const database = getDatabase();
   if (isDevelopmentDemo()) {
     const { ensureDemoSlipDates } = await import("../demo/slips-seed.ts");
     await ensureDemoSlipDates(database, [day]);
   }
-  const store = createPublishedSlips(database);
+  const store = createPublishedSlips(database, { viewerCountry: country ?? null });
   return rank === undefined ? store.day(day, completedOnly, oddsBand ?? undefined) : store.byRank(day, rank);
 };
 
@@ -58,7 +58,7 @@ export function createPublicBestSlipDayService({ read = readPublishedDay, provid
     const empty = { day, slips: [], searchLimited: false, partialCoverage: false } as const;
     if (!(providerOdds ?? publicOddsEnabled())) return gateBestSlips({ ...empty, state: "odds-unavailable" }, access);
     try {
-      const result = rank === undefined ? await read(day, locale, false, null) : await read(day, locale, false, null, rank);
+      const result = await read(day, locale, false, null, rank, access.country);
       return gateBestSlips(result ?? { ...empty, state: "data-unavailable" }, access);
     } catch { return gateBestSlips({ ...empty, state: "data-unavailable" }, access); }
   };
@@ -75,7 +75,7 @@ export function createPublishedBestSlipsService({ read = readPublishedDay, provi
     const empty = { day, entitled: access.tier === "full", slips: [], searchLimited: false, partialCoverage: false } as const;
     if (!(providerOdds ?? publicOddsEnabled())) return { ...empty, state: "odds-unavailable" };
     try {
-      const published = await read(day, locale, false);
+      const published = await read(day, locale, false, undefined, undefined, access.country);
       return published ? gateBestSlips({ ...published, day }, access) : { ...empty, state: "model-unavailable" };
     } catch { return { ...empty, state: "data-unavailable" }; }
   };

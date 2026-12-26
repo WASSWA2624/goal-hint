@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { BookingFlag } from "@/components/ui/country-label";
 import { MatchCard } from "@/components/match/match-card";
 import { MatchCardLayoutContext } from "@/components/match/match-card-layout";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
@@ -41,20 +42,20 @@ export function BestSlipCard({ view, day, locale, signedIn = false, codeCount = 
   const preMatchExpired = useSyncExternalStore(expiry.subscribe, expiry.getSnapshot, () => false);
   const status = preMatchExpired && view.status === "not-started" ? "pending" : view.status;
   const returnTo = publicBestSlipPath(locale, publicationDay, view.rank);
-  const codeAction = view.id && (codeAdmin || codeCount > 0) ? <GoalHintCodeAction id={view.id} locale={locale} admin={codeAdmin} compact={desktop}
+  const codeAction = view.id && (codeAdmin || codeCount > 0) ? <GoalHintCodeAction id={view.id} locale={locale} admin={codeAdmin && !view.bookingCountry} compact={desktop}
     {...(view.slip ? { slip: view.slip } : {})} /> : null;
   const publication = { ...(view.publicationDay ? { publicationDay: view.publicationDay } : {}),
     ...(view.publishedAt !== undefined ? { publishedAt: view.publishedAt } : {}),
     ...(view.outcome ? { outcome: view.outcome } : {}), ...(status ? { status } : {}) };
   const card = view.slip ? <SlipCard index={view.rank - 1} locale={locale} {...publication}
-    wholeSlipProbability={view.estimatedProbability} preMatchExpired={preMatchExpired} afterMetadata={desktop ? undefined : codeAction} desktopHeaderAction={desktop ? codeAction : undefined}
+    wholeSlipProbability={view.estimatedProbability} preMatchExpired={preMatchExpired} afterMetadata={desktop ? undefined : <><BookingFlag scope={view.bookingCountry} />{codeAction}</>} desktopHeaderAction={<><BookingFlag scope={view.bookingCountry} />{desktop && codeAction}</>}
     publicShareHref={returnTo} expanded={open} onExpandedChange={setOpen}
     shareSource={{ source: "best", day: publicationDay, slipId: view.slip.id }} slip={view.slip}
     {...(view.matchStates ? { matchStates: view.matchStates } : {})} />
     : <LockedSurface data-locked-slip><SlipCardSummary locale={locale} index={view.rank - 1} {...publication} browseHeader collapsible expanded={open} onExpandedChange={setOpen}
     totalOdds={view.totalOdds} averageProbability={view.averageProbability} estimatedProbability={view.estimatedProbability} selectionCount={view.matchCount}
-    afterMetadata={<>{!desktop && codeAction}<UnlockButton locale={locale} signedIn={signedIn} returnTo={returnTo} target="slip" compact /></>}
-    desktopHeaderAction={desktop ? codeAction : undefined}
+    afterMetadata={<>{!desktop && <><BookingFlag scope={view.bookingCountry} />{codeAction}</>}<UnlockButton locale={locale} signedIn={signedIn} returnTo={returnTo} target="slip" compact /></>}
+    desktopHeaderAction={<><BookingFlag scope={view.bookingCountry} />{desktop && codeAction}</>}
     headerAction={<SlipShareAction publicHref={returnTo} locale={locale} iconOnly={!desktop} />}>
     <MatchCardLayoutContext value={desktop}>
       {open && view.preview?.map(({ fixture, pick }, index) => <MatchCard key={fixture.fixtureId} fixture={fixture} locale={locale}

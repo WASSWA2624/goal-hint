@@ -7,90 +7,21 @@ have separate workflows.
 
 ## Publication boundary
 
-Staging and production serve the compatible archive reader. Production
-activated the publisher on 26 December after the isolated staging
-qualification. The first scheduled production window opens on 27 December at
-00:00 Kampala. [Release verification](../../implementation-docs/deployment-and-version-control.md#26-december-overnight-slip-publication-release),
-[historical verification](#historical-verification).
+**Local source, pending verification.** The [26 December release](../../implementation-docs/deployment-and-version-control.md#26-december-overnight-slip-publication-release) predates automatic code verification. Its operational evidence does not cover these changes.
 
-Use the [configured reporting timezone](../src/domain/public-policy.ts),
-Africa/Kampala. The [publication clock](../src/domain/best-slip-publication-hour.ts)
-allows generation and publication for the current civil date from 00:00
-inclusive until 02:30 exclusive. That date owns kickoffs from 03:00 inclusive
-until the next 03:00 exclusive. Earlier and future dates cannot receive new
-automatic slips. Browsing may still show pending slips from a preceding date.
-
-The [publisher](../src/server/slips/daily-slip-publication.ts) pages through
-stored fixtures in kickoff order. Each leg needs a current, supported Local
-Engine pick with finite win probability from 75% through 100%, a matching
-verified bookmaker offer and at least 30 minutes of kickoff lead. Prices must
-match the fixture occurrence, market, line, side, selection and bookmaker.
-Different legs may use different bookmakers. Scheduled status, open cycle,
-forecast identity, rights, price freshness and trusted early-start evidence
-are checked again before publication. A missed deadline or insufficient lead
-at the final database check rolls the transaction back.
+In Africa/Kampala the [publication clock](../src/domain/best-slip-publication-hour.ts) admits writes from midnight through 02:30 exclusive for kickoffs from 03:00 through 03:00 the next day exclusive. The [stored cohort](../src/server/slips/automatic-cohort.ts) pages by kickoff and fixture. Each leg requires a current qualified Local Engine forecast, at least 75% win probability, a verified fresh source offer and 30 minutes of lead. Official decision checks, competition, lifecycle, schedule, price and rights checks still apply. The separate default bookmaker quote sets the actual leg price.
 
 ### Band selection
 
-The [five public bands](best-slip-odds-bands.md) use exact decimal products
-with inclusive lower bounds at 2, 5, 10, 20 and 50. A finite upper boundary
-belongs to the next band. Only the displayed total is rounded. Each band owns
-its fixture and combination reservations. Published fixtures remain reserved
-in that band across retries, including claims on adjacent dates for rescheduled
-fixtures. Different bands may reuse the same match.
-
-The previous standalone selector inherited an eight-leg limit and required
-one bookmaker per slip. With all prices at 1.20, even eight legs reached only
-4.29981696. The [current search](../src/domain/best-slips.ts) derives feasible
-lengths from exact prices. Across 48 successive half-hours, the
-[combination search](../src/domain/slip-builder.ts) carries unfinished groups
-forward and compares them with alternatives from the full day. It evaluates
-compatible batches before committing fixtures. Multiple slips can start in the
-same window. A later, stronger candidate can displace an early proposal.
-
-Individual picks rank by probability, then forecast confidence and supported
-historical win rate. The [history reader](../src/server/slips/best-slip-history.ts)
-checks distinct settled fixtures known at decision time for the same competition,
-market, selection, line, probability range and price range. It reads once
-when picks with different profiles tie on probability and confidence.
-A complete 90-day scan needs at least 30 matches in the first 60 days and
-20 in the last 30 days. The scan is limited to 2,000 decisions.
-Missing, limited or insufficient evidence leaves the forecast unadjusted.
-
-Candidate slips rank by combined win probability, fewer selections, a higher
-minimum leg probability and a narrower probability spread. Confidence and history
-break remaining quality ties, then the largest adjacent kickoff gap and total
-span favor closer matches. The batch comparison favors more slips only after
-matching quality. Search limits can leave feasible combinations unexplored.
-An empty band never lowers the 75% threshold.
-
-A verified, current [joint model](../src/server/slips/joint-model.ts) can
-account for dependence. The source binds none. The fallback ranks by the
-Fréchet lower bound, `max(0, sum of probabilities − (leg count − 1))`, which
-holds under arbitrary dependence. For zero-bound ties only, the product of
-individual probabilities provides a secondary comparison under an independence
-assumption. Neither fallback is published as a calibrated win estimate.
-The card's arithmetic mean describes the individual forecasts.
+Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity). Each slip uses one target and one outcome per fixture. Within a day, scope and band, a later slip can reuse a fixture only with a different canonical outcome. The claim includes the original kickoff. The reservation transaction checks adjacent days and older unscoped publications. A new price or default cannot reset a claim.
 
 ### Publication and diagnostics
 
-The [append transaction](../src/server/slips/published-slips.ts) locks the
-publication date and adjacent dates, fixture rows and current odds. It
-rechecks prior allocations and exact prices, then commits the publication
-record, batch, original forecasts, membership and combination identities
-together. One nonempty batch can commit per date, band and half-hour slot.
-Each slip's selections remain in kickoff order. Published ranks, quotes and
-forecast identities are immutable. Replaying a successful slot or restarting
-the worker cannot duplicate a committed batch.
+[Discovery](../src/server/slips/bookmaker-discovery.ts) searches up to 20 fixtures at a time. Events require ordered teams, league and the same instant. Only native exact outcomes qualify. Ambiguous matches and missing lines in a partial response stay unverified. Working entries expire at kickoff, with a five-minute lifetime for inconclusive evidence. Discovery leases combine concurrent work. Completed batches remain available to later slots.
 
-Inspect each band even when the overall run published some slips. The standalone
-worker logs `bandResults` and records slot outcomes in `DailyBestSlipBandRun`.
-The staged planner logs `best-slips-plan` with individual search results.
-The publisher reports `stagedBandResults` for activation. Compare rejected
-selection counts, unreachable ranges, search limits, fixture conflicts,
-selected and published counts, and eligibility rechecks. A failure in one
-band leaves the others eligible. Missing source data, incomplete coverage and
-`searchLimited` warrant separate investigation.
+[Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands. It searches bounded groups and removes claimed picks between passes. Twelve proposals per pass is a working size. The worker can continue beyond 100 results. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
+
+[Reservations](../src/server/slips/automatic-booking.ts) seal the proposal, then release locks before strict direct booking. The provider limit is the smaller of 50 and the verified leg limit. The request hash covers target, day, country and sorted event, outcome and price payload. The code must prove target, total, exact legs and prices with no failures. Any readback must also prove the same identities. An uncertain attempt stays pending for reconciliation by idempotency key and booking history. Never clear a pending claim to retry a charge. Confirmed failures release claims. The final transaction links code, verification time, scope, shared rank, immutable snapshot, legs and combination. Public cards receive no native keys.
 
 ## Schema and operation
 
@@ -110,14 +41,26 @@ original addresses. Extended ranks use numeric addresses after the reserved
 rank range. Legacy batches retain their original validation. The migration
 changes constraints and trigger definitions while preserving the sealed rows.
 
-The staged plan, longer slip and canonical controls migrations supply the
-current storage and guards. This change introduces no new migration.
-**Upgrade readers first.** New standalone version-three append batches add
-`scheduledVersion: 2` to their sealed JSON. Earlier readers reject the new
-field and apply the old eight-leg and single-bookmaker rules. Updated readers
-retain those checks on unmarked version-three batches. Keep the compatible
-reader active after any new writes, including during worker rollback. Preserve
-all archive rows and migration records.
+Apply `20261226110000_bookmaker_availability` after existing migrations. It adds country defaults, operator verification, availability and leases, usage and budgets, plan chunks, bookings and pick claims. An empty chunk ID preserves old slots. Review the [additional grants](deployment/bookmaker-availability-grants.sql).
+
+### Configuration and activation
+
+1. Use the normal reviewed staging release process. Stop the old writers. Apply the migration with the deployment owner. Deploy compatible readers first. Check legacy day/rank URLs, counts, sharing, entitlement and code permissions in both themes.
+2. Keep `GOAL_HINT_MANAGE_BET_CODES_API_KEY` private. Configure positive integer `GOAL_HINT_BOOKING_DAILY_CREDITS` and `GOAL_HINT_BOOKING_MONTHLY_CREDITS` on the workers. Both default to zero. Discovery leaves `GOAL_HINT_BOOKING_RESERVE_CREDITS` available for booking (minimum two). Confirm provider permission for multi-user use before activation.
+3. In Admin → Bookmakers synchronize the registry and verify Uganda has the active global provider configuration `betpawa`. The migration seeds the country choice. The controlled code loaded its exact selections in BetPawa Uganda without a wager. The operator keeps the private receipt and its digest. Check the allowance on the deployment key before enabling spending.
+4. The deployment owner records the reviewed `BookmakerVerification` for country `UG` and providerKey `betpawa` with the UTC verification time, private evidence digest and the admitted leg limit. Keep other countries off. A separate `*` default and verification require proof of global coverage and portability. No region shares another's cache.
+5. Start the paired football worker, check refresh or process receipts, then start the publisher. Check one slot, usage and restricted reads. Repeat the same reviewed order for live promotion only after staging qualification.
+6. To isolate a failure, disable the affected default or revoke verification. Halt writers and set budgets to zero for a wider rollback. Retain compatible readers, schema, claims, financial and code history. Restoring the old unique slot index after multiple bookings would fail. Keep the old writer off.
+
+### Usage and cost
+
+The 26 December Scale check began with 3,000 credits. Four search units found the two exact outcomes. Strict booking returned HTTP 201 and spent two credits. A text readback spent one credit and returned the same event IDs, native keys and odds of 1.70 and 2.12 with total odds of 3.60. The account then reported 2,996 credits and four search units used. The earlier free-plan booking returned HTTP 429 without a code.
+
+BetPawa Uganda loaded the two intended full-time selections from that code without a wager. It displayed 1.64 and 2.05 with total odds of 3.36. That confirms code portability and exact selection support for the sample. The owner accepted the difference between the API quote and the odds on reload. Verify the stored code against the strict booking response at publication and display a price-change notice in the code dialog.
+
+At 1,000 fixtures/day for one target the synthetic workload expects 62,000 local comparisons, 50 searches and 1,000 base units per day. At 50 units per credit this estimates 600 discovery credits over 30 days plus 60 times the daily number of codes. A 100-code daily average estimates 6,600 credits. Additional pages, market lookups, each 200-market-row block and resolution selections can affect metering. Text readbacks cost one credit. Compare usage and billing to `AutomaticUsage` grouped by footballDay, targetId, runId and category. Cost is in fiftieths of a credit. Uncertain sends retain their reservation. These projections await simulation and bill reconciliation.
+
+The current Scale subscription covers initial qualification if usage confirms sufficient balance on the configured key. At the published rates, Developer fits the discovery-only estimate and Scale fits up to 40 codes/day before overhead. For the 6,600-credit example, Scale plus one 3,000-credit pack and three 200-credit packs costs ₦27,595 including the plan. The lowest Developer basket for the same volume costs ₦32,997 including two 3,000-credit packs. Scale is the lower-cost option at that modeled volume. Measure fallback and readbacks before deciding whether to buy a pack. [Plan limits](https://managebetcodes.app/docs/limits), [Pack pricing](https://managebetcodes.app/docs/packs).
 
 Verify the publisher's read and insert grants on `DailySlipPublication`,
 `DailyBestSlipAppendBatch`, `PublishedSlip`, `PublishedSlipLeg` and
@@ -129,7 +72,7 @@ the [staged plan grants](deployment/staged-best-slip-grants.sql) for batch mode.
 Use the approved database profile, configured competition IDs, verified public
 odds rights and private approval register. Verify the reviewed release pair
 with the [hosted launcher](../scripts/run-stored-publisher.sh) using `--check`.
-The stored publisher consumes no provider quota. Run a single check from
+A verified funded target can spend provider credits. Run a single check from
 `next-js/` with the matching environment loaded.
 
 ```sh
@@ -139,10 +82,7 @@ node --conditions=react-server src/workers/slips.ts --stored --once
 With the opt-in batch disabled, use standalone starts at 00:00, 00:30,
 01:00, 01:30 and 02:00 Kampala. Continuous `--stored` can retry the current
 open slot on startup and sleeps until the next overnight run after cutoff.
-Each slot can append up to 32 slips per band using the latest eligible unused
-fixtures. The hosted launcher skips daytime starts. Its `--audit-window`
-mode reads the current date's publisher log from 02:35 onward. Compare the
-audit with the individual band results and archive reads.
+Each slot uses stored evidence, discovers missing work and resumes unresolved reservations. All retries must finish within the current slot.
 
 ## Opt-in batch launcher
 
@@ -153,24 +93,14 @@ can check every five seconds for the successful process receipt. A half-hour
 one-shot launcher can miss a receipt arriving after 02:00. The next check
 at 02:30 falls outside the publication window.
 
-The [version-four planner](../src/domain/staged-best-slips.ts) uses only
-official Best Picks from its accepted daily forecast run. Planning stops
-by 02:29 to leave time for publication. The private plan can hold up to 48
-slips per band. If serialized data exceeds the 4 MiB database limit, the
-writer takes the highest-ranked slip from each band in turn before adding
-lower-ranked choices that fit. It marks truncated batches `searchLimited`.
-Activation validates the seal, process receipt, run and fixture identities,
-then submits the original combinations for current eligibility checks.
-Older plans retain their versioned validation. A dated exception for football
-processing cannot authorize a later slip run.
+Version five seals a manifest and independently hashed chunks of up to 200 selections under the process lease. Scope, quote keys, prices and forecast references travel together. The initial plan and each new staged reservation must be sealed before 02:29. The completed process receipt and database cutoff remain mandatory. Earlier plans are read-only.
 
 ## Same-day publication recovery
 
 With batch mode enabled, use `--recover-day YYYY-MM-DD` on the private launcher
 only for the current ordinary reporting date **before 02:30 Kampala**.
 The read-only preview requires a successful original process receipt and
-intact sealed plan. It re-evaluates bands with no publications using current
-prices and the same accepted forecast run. Review the per-band results and
+intact sealed plan. The preview reads the sealed pool and existing claims locally. Apply rechecks active targets, current offers and the cutoff. Review the per-band results and
 `planHash`. To apply an approved recovery, repeat the command with
 `--apply-plan <planHash>` under the writer lock. The
 [recovery worker](../src/server/slips/recover-best-slips.ts) checks the plan,
@@ -239,12 +169,7 @@ every market of every original slip leg.
 
 ## Verification
 
-Run the focused regression suites from `next-js/` and check the new reader
-against both marked and legacy batches before enabling the updated writer.
-
-```sh
-node --conditions=react-server --test tests/automatic-slip-ranking.test.mjs tests/automatic-slip-plan.test.mjs tests/staged-best-slips.test.mjs tests/best-slip-history.test.mjs tests/best-slip-odds-bands.test.mjs tests/published-slips.test.mjs tests/recover-best-slips.test.mjs
-```
+The new suites await execution. Run `node --conditions=react-server --test tests/automatic-booking.test.mjs tests/automatic-booking.integration.mjs`, then `npm run test:publications`, the full project checks and production build. Historical reader tests seed older envelopes directly. Isolated MySQL cases cover competing appends, cross-country reads and cutoff. Verify staging recovery, expired attempts, permission changes, wallet isolation, provider errors and mobile and desktop rendering before release.
 
 ## Historical verification
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { AvailabilityText, useAvailability } from "@/components/ui/bookmaker-availability";
+import { feedMarketPickIdentity } from "@/domain/feed-market-picks";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
 import styled from "styled-components";
 import { PremiumNotice } from "@/components/members/premium-notice";
@@ -146,6 +148,8 @@ export const MarketsCard = memo(function MarketsCard({ market, marketSearch }: P
   const { data, messages } = useStableDetails();
   const id = useId();
   const headings = useRef(new Map<FeedMarketGroupId, HTMLHeadingElement>());
+  const current = data.access.tier === "full" && data.selection === "applicable" && data.fixture.status === "scheduled";
+  const availability = useAvailability(current ? [data.fixture] : []);
   const tables = useMemo(() => forecastMarketTables(data, messages), [data, messages]);
   const target = forecastMarketTarget(tables, market, marketSearch);
   useEffect(() => {
@@ -190,9 +194,11 @@ export const MarketsCard = memo(function MarketsCard({ market, marketSearch }: P
               {lines.map(({ id, total, outcomes }) => <tbody key={id}>
                 {total !== null && <tr><th scope="rowgroup" colSpan={4}>{messages.text("touchline.markets.goalLine", { line: messages.number(total) })}</th></tr>}
                 {outcomes.map(outcome => {
+                  const pick = feedMarketPickIdentity(outcome.id);
                   const oddsType = outcome.oddsKind ? messages.text(detailPriceLabels[outcome.oddsKind]) : undefined;
                   return <tr key={outcome.id} data-forecast-outcome={outcome.id}>
-                    <th scope="row">{outcome.name}</th>
+                    <th scope="row">{outcome.name}{current && pick && !availability.pending && <><br />
+                      <AvailabilityText evidence={availability.check(data.fixture, pick.marketKey, pick.selection)} /></>}</th>
                     <td><Probability>{percent(messages, outcome.probability)}</Probability>
                       <Meter aria-hidden="true"><span style={{ inlineSize: `${outcome.probability * 100}%` }} /></Meter></td>
                     <td><Score>{outcome.confidence === null ? <MissingValue label={unavailable} /> : `${messages.number(outcome.confidence)}/100`}</Score></td>

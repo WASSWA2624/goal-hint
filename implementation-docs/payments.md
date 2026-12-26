@@ -1,5 +1,7 @@
 # Payments
 
+The local automatic publisher pays Manage Bet Codes from the server API allowance, tracked separately by target and action. Member-initiated generation continues to use its existing wallet charge, refund and partial-result confirmation.
+
 ## Purpose and scope
 
 **Subscribe** shows the current duration and local price of each payable package. A purchase buys one fixed access period. Wallet top-ups and earned-day redemptions have separate flows. [Subscribe route](../next-js/src/app/_components/subscribe-route.tsx), [access periods](subscriptions.md), [wallet and referrals](wallet-and-referrals.md).

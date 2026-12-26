@@ -1,3 +1,4 @@
+import { memberCountry } from "../members/payment-markets.ts";
 import "server-only";
 
 import { prefersWonFirst } from "../../domain/paywall.ts";
@@ -94,7 +95,7 @@ export function createPrivateSlipHandlers(services: MemberServicesSource = getMe
       try {
         const id = new URL(request.url).searchParams.get("id");
         if (id) return json(await resolved.tipsters.readPrivateSlip(member!, id));
-        return json({ slips: await resolved.tipsters.privateSlips(member!.accountId) });
+        return json({ slips: await resolved.tipsters.privateSlips(member!.accountId, memberCountry(member!.phone)) });
       }
       catch (error) { return errorResponse(error); }
     }, { services, access: "account" }),

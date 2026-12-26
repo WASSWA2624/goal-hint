@@ -4,6 +4,8 @@ import { json, readLimitedBody } from "../../../../server/http/private-http.ts";
 import { BookmakerError, bookmakerLogoMaxBytes, createBookmakerRegistry } from "../../../../server/slips/bookmakers.ts";
 import { updateGoalHintSlipCodes } from "../../../../server/slips/goal-hint-bookmaker-codes.ts";
 
+import { setBookmakerDefault } from "../../../../server/slips/bookmaker-targets.ts";
+
 const idSchema = z.uuid();
 
 export const GET = adminRoute(async ({ request, services }) => {
@@ -42,6 +44,7 @@ export const POST = adminRoute(async ({ request, services, owner }) => {
       if ("refusal" in read) return read.refusal;
       body = read.body;
     }
+    if (body.action === "default") return json(await setBookmakerDefault(services.database!, owner.username, body));
     if (body.action === "goal-hint-codes") return json(await updateGoalHintSlipCodes(services.database!, owner.username, body.slipId, body.codes));
     const id = idSchema.safeParse(body.id);
     if (body.id !== undefined && !id.success) return json({ message: "Bookmaker unavailable." }, 404);
@@ -55,6 +58,7 @@ export const POST = adminRoute(async ({ request, services, owner }) => {
     return json(await registry.save(owner.username, id.data, body.bookmaker, file, body.clearLogo === true));
   } catch (error) {
     if (BookmakerError.is(error)) return json({ message: error.message }, error.status);
+    if (error instanceof z.ZodError) return json({ message: "Invalid country or bookmaker." }, 400);
     if (error instanceof RangeError) return json({ message: error.message }, 400);
     if (error instanceof SyntaxError) return json({ message: "Send valid bookmaker details." }, 400);
     if (typeof error === "object" && error && "code" in error && (error.code === "P2002" || error.code === "conflict"))

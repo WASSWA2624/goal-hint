@@ -12,6 +12,7 @@ export function officialFixtureFeedQuery(query: FeedQuery): FeedQuery {
   delete scope.marketPicks;
   delete scope.minimumConfidence;
   delete scope.oddsRequired;
+  delete scope.availability;
   if (scope.sort.by === "probability") scope.sort = { by: "kickoff", direction: "asc" };
   return scope;
 }

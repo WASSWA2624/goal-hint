@@ -12,6 +12,9 @@ import { imageInputFormat } from "../images/image-format.ts";
 import { resizeBadge } from "../images/provider-badge.ts";
 import { manageBetCodesBookmakers, manageBetCodesLogoUrl, type ManageBetCodesBookmaker } from "./manage-bet-codes.ts";
 
+import { bookingTargets, targetSupported } from "./bookmaker-targets.ts";
+import { countries } from "../../domain/payment-markets.ts";
+
 const logoFormat = /^[a-f0-9-]{36}\.webp$/u;
 export const bookmakerLogoMaxBytes = 2 * 1024 * 1024;
 const storedLogoMaxBytes = 128 * 1024;
@@ -173,12 +176,15 @@ export function createBookmakerRegistry(database: DatabaseRuntime) {
       const where: Prisma.BookmakerWhereInput = { ...(active !== undefined && { active }),
         ...(key && { OR: [{ names: { some: { nameKey: { contains: key } } } }, { manageBetCodesKey: { contains: search.trim() } }] }) };
       return database.transaction(async tx => {
-        const [rows, count] = await Promise.all([
+        const [rows, count, defaults, targets] = await Promise.all([
           tx.bookmaker.findMany({ where, orderBy: [{ name: "asc" }, { id: "asc" }], skip: (page - 1) * pageSize, take: pageSize,
             include: { _count: { select: { tipsterCodes: true, goalHintCodes: true, privateCodes: true } } } }),
-          tx.bookmaker.count({ where }),
+          tx.bookmaker.count({ where }), tx.bookmakerDefault.findMany({ where: { enabled: true } }), bookingTargets(tx),
         ]);
-        return { items: rows.map(row => ({ ...bookmakerOption(row),
+        return { defaults: defaults.map(({ country, providerKey, issue }) => ({ country, providerKey, issue,
+          verified: targets.some(target => target.country === country && target.providerKey === providerKey) })),
+          items: rows.map(row => ({ ...bookmakerOption(row),
+          automaticCountries: countries.filter(country => targetSupported(configurations.get(row.manageBetCodesKey ?? ""), country)),
           ...(row.manageBetCodesKey && configurations.has(row.manageBetCodesKey) ? {
             countries: configurations.get(row.manageBetCodesKey)!.countries,
             global: configurations.get(row.manageBetCodesKey)!.global,

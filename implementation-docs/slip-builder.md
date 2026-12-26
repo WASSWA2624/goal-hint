@@ -1,5 +1,7 @@
 # Slip Builder
 
+The local availability filter is available in Auto Build and Manual Build. It defaults to All and reads stored checks for the viewer's default bookmaker. Auto Build applies the market, probability and quote limits to the same selection before admitting the fixture to its bounded search. Supported-only selections take their odds from the default's quote. The manual picker follows the selected availability state. In All mode builders can use otherwise eligible picks and show warnings for unsupported or unverified selections. [Automatic availability](automatic-slips.md#generation-and-eligibility).
+
 On desktop, Manual Build places the fixture browser beside the current slip, with
 independent scrolling for each match list. A theme-aware divider, inline spacing
 and a muted slip-panel surface make the two work areas distinct. Search and

@@ -17,12 +17,13 @@ export function createStoredSlipBuild({ database, competitionIds, consume, joint
   jointModel?: SlipJointModelBinding | (() => SlipJointModelBinding | null) | null;
   oddsEnabled?: () => boolean;
 }>) {
-  return function readStoredSlipBuild(criteria: SlipCriteria, clock?: Clock, locale = "en", build: typeof buildSlips = buildSlips) {
+  return function readStoredSlipBuild(criteria: SlipCriteria, clock?: Clock, locale = "en", build: typeof buildSlips = buildSlips, viewerCountry: string | null = null) {
     const providerOdds = oddsEnabled();
     return createSlipBuildService({ ...(clock ? { clock } : {}), ...(build !== buildSlips ? { build } : {
-      recheck: (slips, asOf) => currentSlipFixtures(database(), slips, asOf),
+      recheck: (slips, asOf) => currentSlipFixtures(database(), slips, asOf,
+        criteria.availability ? { state: criteria.availability, country: viewerCountry } : undefined),
     }), jointModel, providerOdds,
-      readCohort: createStoredSlipCohort({ database, competitionIds, providerOdds }),
+      readCohort: createStoredSlipCohort({ database, competitionIds, providerOdds, viewerCountry }),
       consume: consume ?? (() => createMysqlPublicSearchLimiter(database()).consume()),
     }).query(criteria, locale);
   };
