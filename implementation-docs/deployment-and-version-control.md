@@ -1976,3 +1976,14 @@ the 1440×900 hosted Chrome gate with zero page errors. Staging had empty Matche
 and Best Slips summaries. Production returned 85 pending fixtures and 10 pending
 slips; Load More reached all 85 fixtures. This follow-up updated release metadata
 and documentation only; the application bundle and migrations did not change.
+
+
+## 27 December BetPawa Uganda rollout
+
+Staging and production activated commit `29ede76fcc96d5ebd3d7501de7107142c77aaafe`, Next build `-wuAmvL8GhIODuu9BrYaz`, from the 53,710,524-byte web ZIP with SHA-256 `b1742ebe63899122e350ff59e2f980670efc1998565c152f305716d3b0fb1f6c`. Both MariaDB ledgers verified 117 migrations. Both hosted Chrome checks passed with zero page errors. Production served 137 distinct fixtures across the Matches pagination check. The initial production attempt rolled back after an HTTPS timeout. The retry passed after the runtime grants were in place.
+
+Production verified the updated publisher paired with football release `af805963695cb3254a3309368b19c949ef6c9267` and restored its half-hour and daily cron entries. Production uses the Scale credential with an 80-credit daily cap, a 2,400-credit monthly cap and a 20-credit booking reserve. Staging provider spending remains disabled. Uganda resolves the global `betpawa` registry entry under the `UG` scope. A separate real booking loaded both exact selections in BetPawa Uganda. Its displayed total changed from 3.60 to 3.36 on reload.
+
+The first 27 December slot checked 2,914 outcomes on 47 discovery-eligible fixtures. It verified 45 outcomes on three fixtures. The other 2,869 stayed unverified because event matching or market evidence was incomplete. All checked fixtures fell inside the operational kickoff window. The worker found 27 automatic-eligible offers across three fixtures and recorded zero combinations, bookings and published slips across all five bands. This is a first-slot audit. The scheduled publisher can consider fresh evidence in later eligible slots.
+
+The focused publication suite passed all 129 tests, including both MySQL 8.4.13 integrations and exact odds band boundaries. Typecheck, ESLint for the touched integration tests and the hosted publisher launcher tests passed. The broader local suite reported 57 failures and one skip.

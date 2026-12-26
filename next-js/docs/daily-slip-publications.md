@@ -7,7 +7,7 @@ have separate workflows.
 
 ## Publication boundary
 
-**Local source, pending verification.** The [26 December release](../../implementation-docs/deployment-and-version-control.md#26-december-overnight-slip-publication-release) predates automatic code verification. Its operational evidence does not cover these changes.
+Automatic booking is deployed. The first Uganda slot on 27 December Kampala time evaluated all five bands and found no qualifying combination. [Rollout and fixture audit](../../implementation-docs/deployment-and-version-control.md#27-december-betpawa-uganda-rollout).
 
 In Africa/Kampala the [publication clock](../src/domain/best-slip-publication-hour.ts) admits writes from midnight through 02:30 exclusive for kickoffs from 03:00 through 03:00 the next day exclusive. The [stored cohort](../src/server/slips/automatic-cohort.ts) pages by kickoff and fixture. Each leg requires a current qualified Local Engine forecast, at least 75% win probability, a verified fresh source offer and 30 minutes of lead. Official decision checks, competition, lifecycle, schedule, price and rights checks still apply. The separate default bookmaker quote sets the actual leg price.
 
