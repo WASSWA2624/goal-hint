@@ -26,10 +26,104 @@ export type DiscoveryFixture = Readonly<{ fixtureId: string; kickoffAt: number; 
 export type Finding = { status: Availability; reason: string; price: string | null; eventKey: string | null; outcomeKey: string | null };
 const unknown = (reason: string): Finding => ({ status: "unverified", reason, price: null, eventKey: null, outcomeKey: null });
 
-export function matchedEvent(fixture: DiscoveryFixture, events: Event[]) {
-  const matches = events.filter(e => normalizeDiscoveryName(fixture.home) === normalizeDiscoveryName(e.home) && normalizeDiscoveryName(fixture.away) === normalizeDiscoveryName(e.away)
-    && normalizeDiscoveryName(fixture.league) === normalizeDiscoveryName(e.league) && /(?:Z|[+-]\d\d:\d\d)$/u.test(e.kickoff)
-    && Date.parse(e.kickoff) === fixture.kickoffAt);
+// Only accept reviewed provider spellings within the source competition.
+const names = new Map<string, Map<string, string>>();
+function competition(name: string, providerName: string, teams: Record<string, string>) {
+  names.set(normalizeDiscoveryName(name), new Map(Object.entries({ ...teams, "": providerName })
+    .map(([key, value]) => [normalizeDiscoveryName(key), normalizeDiscoveryName(value)] as const)));
+}
+competition("Primera Divisi\u00f3n", "Primera Division, Apertura", {
+  "LD Alajuelense": "Liga Deportiva Alajuelense"
+});
+competition("A-League Women", "A-League, Women", {
+  "Melbourne City W": "Melbourne City FC Women",
+  "Sydney FC W": "Sydney FC Women"
+});
+competition("A-League", "A-League", {
+  "Melbourne City": "Melbourne City FC",
+  "Auckland": "Auckland FC",
+  "Adelaide United": "Adelaide United FC"
+});
+competition("Segunda Liga", "Liga Portugal 2", {
+  "Chaves": "GD Chaves",
+  "Torreense": "SCU Torreense",
+  "Felgueiras 1932": "FC Felgueiras 1932",
+  "Academica": "Academica de Coimbra",
+  "Farense": "SC Farense",
+  "Portimonense": "Portimonense SAD"
+});
+competition("C-League", "Cambodian Premier League", {
+  "Phnom Penh Crown": "Phnom Penh Crown FC",
+  "Angkor Tiger": "Angkor Tiger FC"
+});
+competition("Premiership", "Premiership", {
+  "Heart Of Midlothian": "Heart of Midlothian FC",
+  "Hibernian": "Hibernian FC"
+});
+competition("Premier League", "Premier League", {
+  "Fasil Ketema": "Fasil Kenema SC",
+  "Coventry": "Coventry City",
+  "Chelsea": "Chelsea FC",
+  "Enppi": "Al Sharqiya Enppi",
+  "National Bank of Egypt": "National Bank of Egypt SC",
+  "Sidama Bunna": "Sidama Bunna SC",
+  "Kedus Giorgis": "Saint George SC",
+  "Muharraq": "Al-Muharraq SC",
+  "Al-Hidd": "Al Hidd",
+  "Khalidiya": "AL-Khaldiya SC",
+  "Sitra": "Sitra Club",
+  "Arsenal": "Arsenal FC"
+});
+competition("Jupiler Pro League", "Pro League", {
+  "Anderlecht": "RSC Anderlecht",
+  "St. Truiden": "St. Truidense VV",
+  "Genk": "KRC Genk",
+  "Lommel United": "Lommel SK",
+  "Gent": "KAA Gent",
+  "Antwerp": "Royal Antwerp FC",
+  "KV Mechelen": "Yellow-Red KV Mechelen",
+  "Zulte Waregem": "SV Zulte Waregem"
+});
+competition("Ligue 1", "Ligue 1", {
+  "Club Africain": "Africain",
+  "CS Hammam-Lif": "Club S Hammam-Lif"
+});
+competition("Super League", "Super League", {
+  "Melaka": "Melaka FC"
+});
+competition("FAW Championship", "Cymru Championship South", {
+  "Caerphilly Athletic": "Caerphilly Athletic FC"
+});
+competition("Championship", "Championship", {
+  "Dundela": "Dundela FC",
+  "H&W Welders": "Harland And Wolff Welders"
+});
+competition("Primeira Liga", "Liga Portugal", {
+  "Santa Clara": "Santa Clara Azores",
+  "Estrela": "Estrela Amadora"
+});
+competition("Botola Pro", "Botola", {
+  "Amal Tiznit": "Union Sportif Amal Tiznit",
+  "Raja Casablanca": "Raja Casablanca Athletic",
+  "Widad T\u00e9mara": "Wydad Temara",
+  "Hassania Agadir": "Hassania Union Sport Agadir",
+  "Difaa EL Jadida": "Difaa Hassani d'el-Jadida",
+  "Renaissance Berkane": "Rs Berkane"
+});
+
+export function sameEvent(fixture: Pick<DiscoveryFixture, "home" | "away" | "league" | "kickoffAt">,
+  event: Pick<Event, "home" | "away" | "league" | "kickoff">, bookmaker: string) {
+  const aliases = bookmaker === "betpawa" ? names.get(normalizeDiscoveryName(fixture.league)) : undefined;
+  const matches = (source: string, received: string, league = false) => {
+    const name = normalizeDiscoveryName(source), actual = normalizeDiscoveryName(received);
+    return !!name && (name === actual || aliases?.get(league ? "" : name) === actual);
+  };
+  return matches(fixture.home, event.home) && matches(fixture.away, event.away) && matches(fixture.league, event.league, true)
+    && /(?:Z|[+-]\d\d:\d\d)$/u.test(event.kickoff) && Date.parse(event.kickoff) === fixture.kickoffAt;
+}
+
+export function matchedEvent(fixture: DiscoveryFixture, events: Event[], bookmaker = "") {
+  const matches = events.filter(event => sameEvent(fixture, event, bookmaker));
   return matches.length === 1 && !matches[0]!.live ? matches[0] : undefined;
 }
 
@@ -78,7 +172,7 @@ function filters(keys: readonly string[]) {
   return [...new Set(keys.flatMap(key => mapping.get(key)?.key ?? []))];
 }
 
-async function fillPriorityGaps(call: ProviderCall, bookmaker: string, event: Event, keys: string[], found: Map<string, Finding>, resolve: boolean) {
+async function fillMarketGaps(call: ProviderCall, bookmaker: string, event: Event, keys: string[], found: Map<string, Finding>, priority: ReadonlySet<string>, resolve: boolean) {
   const params = new URLSearchParams({ bookmaker, sport: "football" });
   for (const name of filters(keys)) params.append("market", name);
   const data = await call("markets", "/events/" + encodeURIComponent(event.event_id) + "/markets?" + params, 1);
@@ -88,7 +182,7 @@ async function fillPriorityGaps(call: ProviderCall, bookmaker: string, event: Ev
   const extra = matchMarkets({ ...event, ...parsed.data, markets_complete: parsed.data.markets_complete === true }, keys);
   for (const [key, value] of extra) if (value.status !== "unverified") found.set(key, value);
   if (!resolve) return;
-  const gaps = keys.filter(key => found.get(key)?.status === "unverified" && mapping.has(key));
+  const gaps = keys.filter(key => priority.has(key) && found.get(key)?.status === "unverified" && mapping.has(key));
   for (let index = 0; index < gaps.length; index += 50) {
     const slice = gaps.slice(index, index + 50);
     const picks = slice.map(key => ({ event_id: event.event_id, ...mapping.get(key) }));
@@ -116,7 +210,7 @@ async function fillPriorityGaps(call: ProviderCall, bookmaker: string, event: Ev
 export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtures: readonly DiscoveryFixture[], resolve = false) {
   if (!fixtures.length || fixtures.length > 20) throw new RangeError("Invalid discovery batch");
   const market_filter = filters(fixtures.flatMap(f => f.keys));
-  const queries = fixtures.map(f => ({ q: f.home + " vs " + f.away, league: f.league,
+  const queries = fixtures.map(f => ({ q: f.home + " vs " + f.away, ...(bookmaker !== "betpawa" && { league: f.league }),
     from: new Date(f.kickoffAt).toISOString().slice(0, 10), to: new Date(f.kickoffAt + 86_400_000).toISOString().slice(0, 10), limit: 10 }));
   const search = async (batch: typeof queries) => {
     const result = searchSchema.safeParse(await call("discovery", "/events/search", batch.length,
@@ -129,8 +223,6 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
   const pages = await search(queries);
   const results = new Map<string, Map<string, Finding>>();
   let fallbackStop: ProviderStop | undefined;
-  // Spend fallback units selectively so a single batch cannot consume the discovery window.
-  let fallbackFixtures = 1;
   for (const [index, fixture] of fixtures.entries()) {
     let page = pages[index]!, offset = 0;
     const events = [...page.events], snapshot = page.snapshot, total = page.total;
@@ -142,13 +234,12 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
       page = next;
       events.push(...next.events);
     }
-    const event = page.has_more || total !== undefined && total !== events.length ? undefined : matchedEvent(fixture, events);
+    const event = page.has_more || total !== undefined && total !== events.length ? undefined : matchedEvent(fixture, events, bookmaker);
     const found = matchMarkets(event, fixture.keys);
     results.set(fixture.fixtureId, found);
-    const gaps = fixture.keys.filter(key => fixture.priority.has(key) && found.get(key)?.status === "unverified");
-    if (!fallbackStop && fallbackFixtures > 0 && gaps.length && event?.bookable) {
-      fallbackFixtures--;
-      try { await fillPriorityGaps(call, bookmaker, event, gaps, found, resolve); }
+    const gaps = fixture.keys.filter(key => found.get(key)?.status === "unverified");
+    if (!fallbackStop && gaps.length && event?.bookable) {
+      try { await fillMarketGaps(call, bookmaker, event, gaps, found, fixture.priority, resolve); }
       catch (error) {
         if (!(error instanceof ProviderStop)) throw error;
         if (error.reason !== "inconclusive") fallbackStop = error;

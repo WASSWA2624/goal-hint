@@ -103,6 +103,8 @@ The current [publication clock](../next-js/src/domain/best-slip-publication-hour
 
 ## Combination search and publication
 
+BetPawa searches omit the remote league filter. Discovery and booking verification compare ordered teams, competition and kickoff locally using explicit competition-specific spellings. Ambiguous events stay unverified. Each matched bookable event with missing markets can receive a filtered lookup within budget. Only remaining priority picks use resolution.
+
 Admin assigns one active default per country. Uganda uses the global provider key `betpawa` and publishes under country scope UG after exact regional verification. The schema migration inserts the global bookmaker registry row only when the provider key is absent, allowing the seeded Uganda default to resolve while preserving an operator-synchronized record. The cache keys checks by scope, fixture occurrence, football day, canonical selection and mapping version. Absent or ambiguous evidence stays unverified. Matches and Builder read the cache without paid requests.
 
 1. The five independent [bands](../next-js/src/domain/best-slip-odds-bands.ts) are **[2,5)**, **[5,10)**, **[10,20)**, **[20,50)** and **[50,∞)**. Classification uses exact products before display rounding. The first and final storage IDs remain `1.5-5` and `50-100`. Historical `100-200` fixtures and combinations count toward the final band.

@@ -239,3 +239,23 @@ test("country visibility, half-open Kampala deadlines and stored filter round tr
   }
   assert.throws(() => parseFeedQuery(new URLSearchParams({ availability: "supported", viewerCountry: "KE" }), { today: day }));
 });
+test("BetPawa validates aliases locally and fills missing markets for every exact event", async () => {
+  const fixtures = [{ ...fixture(1), home: "Melbourne City", away: "Auckland", league: "A-League" }, fixture(2)];
+  const first = { ...event(fixtures[0]), home: "Melbourne City FC", away: "Auckland FC" };
+  assert.equal(matchedEvent(fixtures[0], [first], "other"), undefined);
+  assert.equal(matchedEvent(fixtures[0], [first, event(fixtures[0])], "betpawa"), undefined);
+  assert.equal(matchedEvent(fixtures[0], [{ ...first, away: "Auckland FC Youth" }], "betpawa"), undefined);
+  const events = [first, event(fixtures[1])];
+  let lookups = 0;
+  const { results } = await discoverBatch(async (action, path, units, body) => {
+    if (action === "discovery") {
+      assert.ok(body.queries.every(query => !("league" in query)));
+      return { results: events.map(item => ({ has_more: false, events: [{ ...item, markets: [] }] })) };
+    }
+    assert.equal(action, "markets");
+    lookups++;
+    return events.find(item => path.includes(item.event_id));
+  }, "betpawa", fixtures);
+  assert.equal(lookups, 2);
+  for (const rows of results.values()) assert.equal([...rows.values()].filter(row => row.status === "supported").length, 62);
+});

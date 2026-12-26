@@ -15,7 +15,7 @@ import { evidenceFingerprint, evidenceSerialize } from "../evidence/evidence-inp
 import { Prisma } from "../generated/prisma/client.ts";
 import { confirmAvailability, selectionKey } from "./availability-store.ts";
 import { ProviderStop, type ProviderCall } from "./automatic-provider.ts";
-import { normalizeDiscoveryName, normalizeProviderOutcome } from "./bookmaker-discovery.ts";
+import { sameEvent, normalizeProviderOutcome } from "./bookmaker-discovery.ts";
 import { providerMarket } from "./manage-bet-codes.ts";
 import { verifyFeaturedSlipOffers } from "./best-slip-recommendations.ts";
 import { bindSlipForecasts } from "./slip-forecast.ts";
@@ -69,15 +69,13 @@ function matchesTotal(total: number | string, slip: BuiltSlip) {
   const [whole, fraction = ""] = text.split(".");
   return BigInt(whole + fraction.padEnd(2, "0")) === (product * scale * 2n + denominator) / (2n * denominator);
 }
-function matchesResolvedMarket(result: z.infer<typeof resolvedPick>, selection: SlipSelection) {
+function matchesResolvedMarket(result: z.infer<typeof resolvedPick>, selection: SlipSelection, bookmaker: string) {
   const { event, market, outcome } = result;
   const binding = providerMarket(selection.family, selection.selection);
   if (!binding || !selection.homeTeam.name || !selection.awayTeam.name || !selection.competition.name) return false;
   const line = "line" in binding ? binding.line : undefined;
-  return normalizeDiscoveryName(event.home) === normalizeDiscoveryName(selection.homeTeam.name)
-    && normalizeDiscoveryName(event.away) === normalizeDiscoveryName(selection.awayTeam.name)
-    && normalizeDiscoveryName(event.league) === normalizeDiscoveryName(selection.competition.name)
-    && /(?:Z|[+-]\d\d:\d\d)$/u.test(event.kickoff) && Date.parse(event.kickoff) === selection.kickoffAt
+  return sameEvent({ home: selection.homeTeam.name, away: selection.awayTeam.name,
+    league: selection.competition.name, kickoffAt: selection.kickoffAt }, event, bookmaker)
     && market.key === binding.key && market.kind === binding.key.split(":")[3] && market.subject === binding.key.split(":").at(-1)
     && (line === undefined ? market.line == null : market.line != null && Number(market.line) === Number(line))
     && !!binding.outcome && normalizeProviderOutcome(outcome.canonical) === normalizeProviderOutcome(binding.outcome);
@@ -92,7 +90,7 @@ function exactPicks(picks: unknown[], request: BookingRequest, slip: BuiltSlip) 
     const id = native?.event_id ?? resolved?.event.id;
     const match = id && expected.get(id), selection = id && selections.get(id);
     if (!id || !match || !selection) return false;
-    if (native ? native.key !== match.key : !resolved || !matchesResolvedMarket(resolved, selection)) return false;
+    if (native ? native.key !== match.key : !resolved || !matchesResolvedMarket(resolved, selection, request.body.bookmaker)) return false;
     if (parseDecimalOdds(match.odds)?.scaled !== parseDecimalOdds(String(native?.odds ?? resolved?.outcome.odds))?.scaled) return false;
     expected.delete(id);
   }

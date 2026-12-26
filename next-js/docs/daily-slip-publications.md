@@ -17,6 +17,8 @@ Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity).
 
 ### Publication and diagnostics
 
+BetPawa searches omit the remote league filter. Discovery and booking verification compare ordered teams, competition and kickoff locally using explicit competition-specific spellings. Ambiguous events stay unverified. Each matched bookable event with missing markets can receive a filtered lookup within budget. Only remaining priority picks use resolution.
+
 [Discovery](../src/server/slips/bookmaker-discovery.ts) searches up to 20 fixtures at a time. Events require ordered teams, league and the same instant. Only native exact outcomes qualify. Ambiguous matches and missing lines in a partial response stay unverified. Working entries expire at kickoff, with a five-minute lifetime for inconclusive evidence. Discovery leases combine concurrent work. Completed batches remain available to later slots.
 
 [Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands. It searches bounded groups and removes claimed picks between passes. Twelve proposals per pass is a working size. The worker can continue beyond 100 results. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
