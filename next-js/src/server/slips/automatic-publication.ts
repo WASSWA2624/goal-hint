@@ -2,11 +2,11 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
-import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationHour, bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticSelectionPrice, bestSlipCombinationIdentity, buildHourlyBestSlips, type AutomaticSlipEvidence } from "../../domain/best-slips.ts";
 import { targetSchema } from "../../domain/bookmaker-availability.ts";
 import { parseReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
-import { slipBuilderRules, type BuiltSlip, type SlipSelection } from "../../domain/slip-builder.ts";
+import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
 import { slipSelectionSnapshotSchema } from "../../domain/slip-snapshot.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint, evidenceSerialize } from "../evidence/evidence-input.ts";
@@ -71,17 +71,25 @@ export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: n
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(day);
   const eligible = pool.selections.filter(pick => automaticSelectionPrice(pick, at, startInclusive, endExclusive) !== null)
     .sort((a, b) => b.probability - a.probability || (b.confidence ?? 0) - (a.confidence ?? 0) || a.kickoffAt - b.kickoffAt);
-  const size = slipBuilderRules.maximumCandidates;
+  const interval = bestSlipPublicationIntervalMs, windows = new Set<number>();
+  for (const pick of eligible) windows.add(startInclusive + Math.floor((pick.kickoffAt - startInclusive) / interval) * interval);
+  const identities = new Set(excluded), slips: BuiltSlip[] = [];
   let limited = false;
-  for (let offset = 0; offset < eligible.length && hasTime(); offset += size - 50) {
-    const selections = eligible.length > size ? eligible.slice(offset, offset + size) : eligible;
+  for (const start of [...windows].sort((a, b) => a - b)) {
+    if (!hasTime()) break;
+    const selections = eligible.filter(pick => pick.kickoffAt >= start && pick.kickoffAt < start + interval * 2);
     const found = buildHourlyBestSlips(day, band, 12, at, { ...evidence, selections, byPick: true,
-      legLimit: pool.target.legLimit, shouldContinue: hasTime }, excluded, undefined, { scheduled: true });
+      legLimit: pool.target.legLimit, shouldContinue: hasTime }, identities, undefined, { scheduled: true });
     limited ||= found.searchLimited;
-    if (found.slips.length) return { slips: [...found.slips], limited };
-    if (offset + size >= eligible.length) break;
+    for (const slip of found.slips) {
+      const identity = bestSlipCombinationIdentity(slip.selections);
+      if (identities.has(identity)) continue;
+      identities.add(identity);
+      slips.push(slip);
+      if (slips.length >= 12) return { slips, limited };
+    }
   }
-  return { slips: [] as BuiltSlip[], limited };
+  return { slips, limited };
 }
 
 async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestSlipOddsBand, evidence: AutomaticSlipEvidence) {

@@ -182,6 +182,28 @@ test("the automatic selector and strict booking agree at every odds band boundar
   assert.equal(automaticChunk(day, "1.5-5", at, tooMany, {}, new Set(), () => true).slips.length, 0);
 });
 
+test("automatic slips stay within adjacent kickoff windows and can qualify every odds band", () => {
+  const minute = 60_000;
+  const timed = (index, minutes) => {
+    const selection = pick(index, "2.00");
+    const kickoff = kickoffAt + minutes * minute;
+    return { ...selection, kickoffAt: kickoff, bookingQuote: { ...selection.bookingQuote, expiresAt: kickoff } };
+  };
+  const pool = { target, partialCoverage: false, selections: [
+    ...Array.from({ length: 7 }, (_, index) => timed(index + 1, 240 + index * 5)),
+    ...Array.from({ length: 7 }, (_, index) => timed(index + 101, 900 + index * 5)),
+  ] };
+  for (const { id: band } of automaticBestSlipOddsBands) {
+    const { slips } = automaticChunk(day, band, at, pool, {}, new Set(), () => true);
+    assert.ok(slips.length, band);
+    for (const built of slips) {
+      const kicks = built.selections.map(({ kickoffAt }) => kickoffAt);
+      assert.ok(Math.max(...kicks) - Math.min(...kicks) < 60 * minute, band);
+      assert.deepEqual(kicks, [...kicks].sort((a, b) => a - b), band);
+    }
+  }
+});
+
 test("chunked allocation reuses different outcomes on one fixture and continues beyond 100 slips", async () => {
   const pool = { target, partialCoverage: false, selections: Array.from({ length: 110 }, (_, i) =>
     [pick(i, "3.00"), pick(i, "3.00", "draw")]).flat() };
