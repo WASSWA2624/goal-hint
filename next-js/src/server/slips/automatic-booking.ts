@@ -34,7 +34,7 @@ const resolvedPick = z.object({ status: z.literal("resolved"), bookable: z.liter
     kind: z.string(), subject: z.string(), line: z.union([z.string(), z.number()]).nullish() }),
   outcome: z.object({ canonical: z.string(), odds: oddsValue }),
 });
-const envelope = z.object({ bookmaker: z.object({ key: z.string() }).optional(), target: z.string().optional(),
+const envelope = z.object({ bookmaker: z.object({ key: z.string() }).optional(), target: z.union([z.string(), z.object({ key: z.string() }).transform(value => value.key)]).optional(),
   code: bookmakerBookingCode, total_odds: oddsValue });
 const booked = envelope.extend({ success: z.literal(true), verified: z.literal(true), failures: z.array(z.unknown()).length(0),
   partial: z.literal(false).optional(), original_count: z.number().int().nonnegative().optional(),
@@ -74,14 +74,17 @@ function matchesResolvedMarket(result: z.infer<typeof resolvedPick>, selection: 
   const binding = providerMarket(selection.family, selection.selection);
   if (!binding || !selection.homeTeam.name || !selection.awayTeam.name || !selection.competition.name) return false;
   const line = "line" in binding ? binding.line : undefined;
-  return sameEvent({ home: selection.homeTeam.name, away: selection.awayTeam.name,
-    league: selection.competition.name, kickoffAt: selection.kickoffAt }, event, bookmaker)
+  // Direct event-ID bookings can omit all descriptive event fields. exactPicks
+  // has already bound the ID to a unique, verified discovery occurrence.
+  const idOnly = [event.home, event.away, event.league, event.kickoff].every(value => value === "");
+  return (idOnly || sameEvent({ home: selection.homeTeam.name, away: selection.awayTeam.name,
+    league: selection.competition.name, kickoffAt: selection.kickoffAt }, event, bookmaker))
     && market.key === binding.key && market.kind === binding.key.split(":")[3] && market.subject === binding.key.split(":").at(-1)
-    && (line === undefined ? market.line == null : market.line != null && Number(market.line) === Number(line))
+    && (line === undefined ? market.line == null || market.line === "" : market.line != null && Number(market.line) === Number(line))
     && !!binding.outcome && normalizeProviderOutcome(outcome.canonical) === normalizeProviderOutcome(binding.outcome);
 }
 
-function exactPicks(picks: unknown[], request: BookingRequest, slip: BuiltSlip) {
+function exactPicks(picks: unknown[], request: BookingRequest, slip: BuiltSlip, readback = false) {
   const expected = new Map(request.body.picks.map(pick => [pick.event_id, pick]));
   const selections = new Map(slip.selections.map(pick => [pick.bookingQuote?.eventKey, pick]));
   if (expected.size !== picks.length) return false;
@@ -91,7 +94,7 @@ function exactPicks(picks: unknown[], request: BookingRequest, slip: BuiltSlip) 
     const match = id && expected.get(id), selection = id && selections.get(id);
     if (!id || !match || !selection) return false;
     if (native ? native.key !== match.key : !resolved || !matchesResolvedMarket(resolved, selection, request.body.bookmaker)) return false;
-    if (parseDecimalOdds(match.odds)?.scaled !== parseDecimalOdds(String(native?.odds ?? resolved?.outcome.odds))?.scaled) return false;
+    if (!readback && parseDecimalOdds(match.odds)?.scaled !== parseDecimalOdds(String(native?.odds ?? resolved?.outcome.odds))?.scaled) return false;
     expected.delete(id);
   }
   return expected.size === 0;
@@ -122,26 +125,47 @@ async function proveContents(raw: unknown, request: BookingRequest, slip: BuiltS
       requestPick.safeParse(pick).success || resolvedPick.safeParse(pick).success))
       return exactPicks(result.picks, request, slip) ? result.code : null;
   }
-  const params = new URLSearchParams({ bookmaker: request.body.bookmaker, code: result.code });
-  const read = envelope.extend({ selections: z.array(z.unknown()), has_unknown: z.literal(false).optional() })
-    .safeParse(await call("readback", "/view?" + params, 0)).data;
-  return read?.code === result.code && matchesBookmaker(read, request.body.bookmaker) && matchesTotal(read.total_odds, slip)
-    && exactPicks(read.selections, request, slip) ? result.code : null;
+  return verifyReadback(result.code, request, slip, call);
 }
 
-export async function reconcile(call: ProviderCall, request: BookingRequest, slip: BuiltSlip) {
+async function verifyReadback(code: string, request: BookingRequest, slip: BuiltSlip, call: ProviderCall) {
+  const params = new URLSearchParams({ bookmaker: request.body.bookmaker, code });
+  const read = envelope.extend({ selections: z.array(requestPick), has_unknown: z.literal(false).optional(),
+    partial: z.literal(false).optional(), original_count: z.literal(request.body.picks.length).nullish(),
+    dropped: z.union([z.literal(0), z.array(z.unknown()).length(0)]).nullish() })
+    .safeParse(await call("readback", "/view?" + params, 0)).data;
+  // Reload prices move independently of the original verified publication quote.
+  return read?.code === code && matchesBookmaker(read, request.body.bookmaker)
+    && exactPicks(read.selections, request, slip, true) ? code : null;
+}
+
+async function bookingOperation(call: ProviderCall, request: BookingRequest) {
   const response = await call("history", "/operations?action=book&idempotency_key=" + request.id, 0);
-  const operations = z.object({ operations: z.array(z.object({ status: z.string(), target: z.object({ key: z.string() }),
-    destination_code: z.string().nullish() })).length(1) }).safeParse(response).data?.operations;
+  const list = z.array(z.object({ status: z.string(), target: z.object({ key: z.string() }),
+    destination_code: bookmakerBookingCode.nullish() })).length(1);
+  const page = z.object({ items: list.optional(), operations: list.optional(), total: z.literal(1).optional() }).safeParse(response).data;
+  const operations = page?.items ?? page?.operations;
   const op = operations?.[0];
   if (!op || op.target.key !== request.body.bookmaker) throw new ProviderStop("inconclusive");
   if (op.status === "failed") throw new ProviderStop("book_failed");
   if (op.status !== "succeeded" || !op.destination_code) throw new ProviderStop("inconclusive");
+  return { code: op.destination_code, direct: !!page?.items };
+}
+
+export async function reconcile(call: ProviderCall, request: BookingRequest, slip: BuiltSlip) {
+  const op = await bookingOperation(call, request);
+  if (op.direct) {
+    const history = z.object({ items: z.array(z.unknown()) }).safeParse(await call("history", "/books?limit=50&offset=0", 0)).data;
+    const receipt = z.object({ code: z.literal(op.code), success: z.literal(true), verified: z.literal(true),
+      bookmaker: z.object({ key: z.literal(request.body.bookmaker) }), picks_count: z.literal(request.body.picks.length) });
+    if (!history?.items.some(item => receipt.safeParse(item).success)) throw new ProviderStop("inconclusive");
+    return verifyReadback(op.code, request, slip, call);
+  }
   let offset = 0;
   for (;;) {
     const history = z.object({ books: z.array(z.unknown()), next_offset: z.number().int().nullish() })
       .safeParse(await call("history", "/books?limit=50&offset=" + offset, 0)).data;
-    const result = history?.books.find(item => booked.safeParse(item).data?.code === op.destination_code);
+    const result = history?.books.find(item => booked.safeParse(item).data?.code === op.code);
     if (result) return proveContents(result, request, slip, call);
     if (!history?.next_offset || history.next_offset <= offset) throw new ProviderStop("inconclusive");
     offset = history.next_offset;
@@ -150,7 +174,7 @@ export async function reconcile(call: ProviderCall, request: BookingRequest, sli
 
 /** The fixture locks serialize overlapping scopes and schedule changes.
  * Claims omit price, slot, configuration and mapping version by design. */
-async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: BuiltSlip, id: string, deadline: number) {
+async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: BuiltSlip, id: string, deadline: number, recoveredCode?: string) {
   const { day, band, target, runId, staged } = scope;
   return database.transaction(async tx => {
     const ids = slip.selections.map(p => p.fixtureId).sort(), country = target.country;
@@ -163,7 +187,10 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
     if (!clock || !bestSlipGenerationOpen(day, +clock.at) || +clock.at >= deadline) return "closed";
     const existing = await tx.automaticBooking.findUnique({ where: { id } });
     const proposal = evidenceSerialize({ scope, slip }), seal = evidenceFingerprint({ id, proposal });
-    if (existing) {
+    const recovering = existing?.state === "failed" && recoveredCode && existing.country === country &&
+      existing.targetId === target.id && existing.oddsBand === band && !existing.slipId;
+    if (recoveredCode && !recovering) return "conflict";
+    if (existing && !recovering) {
       if (existing.state === "failed") return "failed";
       if (existing.seal !== seal || existing.proposal !== proposal) return "conflict";
       if (existing.state === "verified" || existing.state === "pending") return existing.state;
@@ -172,7 +199,7 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
     if (!await confirmAvailability(tx, target, slip.selections, +clock.at) ||
       !await bindSlipForecasts(tx, slip, +clock.at) ||
       !await verifyFeaturedSlipOffers(tx, slip.selections, +clock.at, undefined, undefined, staged, staged ? runId : undefined)) return "stale";
-    if (existing) {
+    if (existing && !recovering) {
       const held = await tx.automaticPickClaim.count({ where: { bookingId: id, footballDay: new Date(day), country, oddsBand: band,
         identity: { in: slip.selections.map(claimIdentity) } } });
       return held === ids.length ? "reserved" : "conflict";
@@ -192,17 +219,30 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
     const [sealedAt] = await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`;
     if (!sealedAt || +sealedAt.at >= deadline || !bestSlipGenerationOpen(day, +sealedAt.at)
       || staged && +sealedAt.at >= preMatchBatchSlipPlanDeadline(preMatchBatchWindow(day))) return "closed";
-    await tx.automaticBooking.create({ data: { id, country, footballDay, targetId: target.id, oddsBand: band,
+    if (recovering) {
+      await tx.automaticBooking.update({ where: { id }, data: { state: "verified", code: recoveredCode!,
+        verifiedAt: sealedAt.at, proposal, seal, runId } });
+    } else await tx.automaticBooking.create({ data: { id, country, footballDay, targetId: target.id, oddsBand: band,
       state: "reserved", createdAt: sealedAt.at, proposal, seal, runId } });
     await tx.automaticPickClaim.createMany({ data: claims });
-    return "new";
+    return recovering ? "verified" : "new";
   }, { isolationLevel: "ReadCommitted", timeout: 30_000 });
 }
 
 export async function bookCandidate(database: DatabaseRuntime, scope: BookingScope, slip: BuiltSlip,
   call: ProviderCall, deadline: number, resume = false) {
   const request = bookingRequest(scope, slip), { id } = request;
-  const status = await reserve(database, scope, slip, id, deadline);
+  let status = await reserve(database, scope, slip, id, deadline);
+  if (status === "failed") {
+    // Earlier parsers discarded some successful responses. Never POST a failed
+    // identity again. Reclaim it only after history and native readback agree.
+    try {
+      const recovered = await reconcile(call, request, slip);
+      if (recovered) status = await reserve(database, scope, slip, id, deadline, recovered);
+    } catch (error) {
+      if (!(error instanceof ProviderStop) || !["book_failed", "inconclusive"].includes(error.reason)) throw error;
+    }
+  }
   if (status === "verified") return { status, id } as const;
   if (status !== "new" && !(resume && (status === "pending" || status === "reserved")))
     return { status, id } as const;

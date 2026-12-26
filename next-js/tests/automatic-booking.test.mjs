@@ -115,6 +115,15 @@ test("one booking identity, immutable claims and no acceptance of partial, dupli
         kind: "result_3way", subject: "any", line: null },
       outcome: { canonical: "home", odds: selection.odds } })) };
   assert.equal(verifiedCode(live, request, s), success.code);
+  const direct = { ...live, target: { key: "betpawa" }, picks: live.picks.map(p => ({ ...p,
+    event: { id: p.event.id, home: "", away: "", league: "", kickoff: "" } })) };
+  assert.equal(verifiedCode(direct, request, s), success.code);
+  assert.equal(verifiedCode({ ...direct, target: { key: "other" } }, request, s), null);
+  const restored = await reconcile(async (action, path) => path.startsWith("/operations")
+    ? { items: [{ status: "succeeded", target: success.bookmaker, destination_code: success.code }], total: 1 }
+    : action === "history" ? { items: [{ ...success, picks_count: 2 }] }
+    : { ...success, original_count: null, dropped: [], total_odds: "3.80", selections: [{ ...a, odds: "1.90" }, b] }, request, s);
+  assert.equal(restored, success.code);
   assert.equal(verifiedCode({ ...live, target: "different" }, request, s), null);
   assert.equal(verifiedCode({ ...live, selections_count: 1 }, request, s), null);
   const right = live.picks[1];
