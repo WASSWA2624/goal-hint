@@ -72,6 +72,7 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   await root.query(controls.replace(/ALTER TABLE `TipsterProfile`[^;]+;/u, ''));
   await root.query(await migration('20261225120000_manage_bet_codes_bookmakers'));
   await root.query(await migration('20261226110000_bookmaker_availability'));
+  await root.query(await migration('20261226120000_global_betpawa_registry'));
   assert.deepEqual(await root.query('SELECT bodyJson,integrity FROM DailySlipPublication'),before);
   assert.equal((await root.query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('SavedSlip','SavedSlipFixture')")).length,0);
   assert.equal(await database.query(tx=>tx.slipConfiguration.count()),1);
@@ -105,10 +106,11 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   assert.equal((await pendingStore.browse(todayQuery, day)).slips.length, 0);
   for(const table of ['DailySlipPublication','PublishedSlip','PublishedSlipLeg','SharedSlip']) await assert.rejects(root.query(`DELETE FROM ${table}`),/append-only|permanent/);
 
-  const runId = randomUUID(), bookmakerId = randomUUID();
+  const runId = randomUUID();
+  const [bookmaker] = await root.query("SELECT id FROM Bookmaker WHERE manageBetCodesKey='betpawa' AND active=TRUE");
+  assert.ok(bookmaker, 'The country default needs its registered global bookmaker.');
+  const bookmakerId = bookmaker.id;
   const target = { id: 1, country: 'UG', name: 'BetPawa', providerKey: 'betpawa', legLimit: 50, bookmakerId, evidence: 'b'.repeat(64) };
-  await root.query(`INSERT INTO Bookmaker (id,name,shortName,active,createdAt,updatedAt,manageBetCodesKey)
-    VALUES (?, 'BetPawa', 'BetPawa', TRUE, ?, ?, 'betpawa')`, [bookmakerId,new Date(at),new Date(at)]);
   await root.query(`UPDATE BookmakerVerification SET verifiedAt=?,evidence=?,legLimit=50,active=TRUE
     WHERE country='UG' AND providerKey='betpawa'`, [new Date(at),target.evidence]);
   for (const table of ['Bookmaker','BookmakerDefault','BookmakerVerification','BookmakerAvailability','AutomaticPickClaim'])

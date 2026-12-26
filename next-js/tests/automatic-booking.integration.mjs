@@ -20,9 +20,13 @@ test("isolated MySQL combines discovery, preserves old slots and scopes warmed p
       publicationId CHAR(64) NOT NULL, hourAt DATETIME(3) NOT NULL,
       UNIQUE INDEX DailyBestSlipAppendBatch_publicationId_hourAt_key(publicationId,hourAt));
     INSERT INTO DailyBestSlipAppendBatch VALUES ('old','2026-12-25 21:00:00');
-    CREATE TABLE Bookmaker (id CHAR(36) PRIMARY KEY, name VARCHAR(100), manageBetCodesKey VARCHAR(64) UNIQUE, active BOOLEAN);`);
+    CREATE TABLE Bookmaker (
+      id CHAR(36) PRIMARY KEY, name VARCHAR(100) NOT NULL, shortName VARCHAR(32) NULL,
+      logoKey VARCHAR(48) NULL UNIQUE, manageBetCodesKey VARCHAR(64) NULL UNIQUE,
+      active BOOLEAN NOT NULL DEFAULT TRUE, createdAt DATETIME(3) NOT NULL, updatedAt DATETIME(3) NOT NULL
+    );`);
   await root.query(await readFile(new URL("../prisma/migrations/20261226110000_bookmaker_availability/migration.sql", import.meta.url), "utf8"));
-  await root.query("INSERT INTO Bookmaker VALUES (?, 'BetPawa', 'betpawa', TRUE)", [editorialFixtureId(99)]);
+  await root.query(await readFile(new URL("../prisma/migrations/20261226120000_global_betpawa_registry/migration.sql", import.meta.url), "utf8"));
   for (const table of ["Bookmaker", "BookmakerDefault", "BookmakerVerification", "BookmakerAvailability", "BookmakerDiscoveryLease", "AutomaticBudget"])
     await root.query("GRANT SELECT, INSERT, UPDATE, DELETE ON " + instance.databaseName + "." + table + " TO 'paid_application'@'127.0.0.1'");
   assert.equal((await root.query("SELECT chunkId FROM DailyBestSlipAppendBatch"))[0].chunkId, "");
