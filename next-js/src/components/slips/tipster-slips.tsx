@@ -297,7 +297,8 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   useMobileScreenRefresh({ refresh, blocked: pending || appending });
   const searchBar = <SearchBar label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)}
     submitLabel="Search" onSearch={() => { if (query === search) refresh(); else setSearch(query); }}
-    filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true }} />;
+    filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true,
+      mobileIconOnly: !identity && page?.signedIn !== true }} />;
   return <SlipStack data-unified-slips data-best-slips-page aria-busy={pending || appending || undefined}>
     <AppBrandBar locale={locale} />
     <AppLoading active={pending || appending} />

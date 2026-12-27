@@ -3,6 +3,7 @@
 import styled from "styled-components";
 import { slipDisclosureIndicator, slipHeaderActionMetrics } from "../slip-disclosure-styles";
 import { joinedSlipSelections } from "../joined-slip-styles";
+import { media } from "@/styles/theme";
 
 /** A full-row link leaves the compact content with one generous, predictable analysis target. */
 export const MatchRow = styled.div`
@@ -46,6 +47,12 @@ export const CompactCard = styled.article`
   border-radius: ${({ theme }) => theme.radius.surface};
   outline: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.mutedText};
   container: compact-slip / inline-size;
+  ${media.desktop} {
+    &[data-guest-slip] [data-row-unlock] > [data-unlock-button] {
+      min-block-size: var(--gh-size-6); padding-block: var(--gh-spacing-0_75);
+      line-height: var(--gh-leading-control);
+    }
+  }
   &&&[data-ordinary-tipster] {
     [data-slip-selections] > [data-slip-selection]:has(+ [data-slip-selection]) > [data-mobile-match-card] { padding-block-end: var(--gh-spacing-1); }
   }
@@ -294,6 +301,34 @@ export const TipsterSlipHeader = styled.header`
   [data-tipster-odds], [data-tipster-count] { display: inline-flex; align-items: baseline; gap: var(--gh-spacing-0_5); white-space: nowrap; }
   [data-tipster-odds] strong, [data-tipster-count] strong {
     color: ${({ theme }) => theme.color.accent.blue.text}; font-weight: ${({ theme }) => theme.typography.weight.bold};
+  }
+  &[data-guest-header] {
+    [data-tipster-controls] { padding: var(--gh-spacing-0_5); }
+    [data-slip-card-actions] > button, [data-tipster-controls] > [data-share-slip] {
+      padding: var(--gh-spacing-1);
+    }
+  }
+  ${media.desktop} {
+    &[data-guest-header] {
+      grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+      align-items: center; gap: var(--gh-spacing-2);
+      [data-tipster-header-top], [data-tipster-metadata] { display: contents; }
+      [data-tipster-profile] { grid-column: 1; grid-row: 1; }
+      [data-tipster-date] { grid-column: 2; grid-row: 1; }
+      [data-tipster-odds] { grid-column: 3; grid-row: 1; }
+      [data-tipster-count] { grid-column: 4; grid-row: 1; }
+      [data-tipster-controls] { grid-column: 5; grid-row: 1; }
+      [data-tipster-controls] > div { padding: 0; }
+      [data-tipster-controls] [data-slip-login] {
+        inline-size: auto; min-inline-size: max-content; min-block-size: var(--slip-header-action-size); block-size: var(--slip-header-action-size); box-sizing: border-box;
+        white-space: nowrap; padding: var(--gh-spacing-0_75) var(--gh-spacing-1_5);
+      }
+      [data-slip-card-actions] > button, [data-tipster-controls] [data-share-slip] {
+        min-block-size: var(--slip-header-action-size); block-size: var(--slip-header-action-size); box-sizing: border-box;
+        border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+      }
+      [data-tipster-controls] [data-share-slip] { padding-inline: var(--gh-spacing-2_25); }
+    }
   }
   @container compact-slip (max-width: ${({ theme }) => theme.viewport[18]}) {
     padding-inline: var(--gh-spacing-1_5);

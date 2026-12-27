@@ -6,6 +6,6 @@ export default function AutoTipsterFooterFixture() {
   const slip = syntheticBuild(criteria).data?.slips[0];
   if (!slip) throw new Error("The synthetic builder fixture must produce a slip.");
   return <BuilderAccess manualSelected={false}>
-    <SlipCard slip={slip} index={0} locale="en" footer={<GeneratedSlipActions slip={slip} locale="en" />} />
+    <SlipCard slip={slip} index={0} locale="en" footer={<GeneratedSlipActions slip={slip} locale="en" useDefaultPrice={false} />} />
   </BuilderAccess>;
 }

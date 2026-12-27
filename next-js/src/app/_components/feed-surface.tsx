@@ -291,7 +291,7 @@ function FeedSurfaceContent({ query, today, result: initial, access, controls, p
     : displayed ? searchAnnouncement(displayed.data, displayed.query) : messages.text("feed.state.data-unavailable"));
   return <FeedStack $gap="sm" data-matches-feed data-phone-matches-cards={phoneMatchesCards || undefined}>
     <StableFeedHeader query={query} today={today} showAccount={showAccount} />
-    <LoadingTheme><FeedFilters scope={`${href}:${today}`} premiumOnly={premiumOnly} providerOdds={providerOdds} query={filterQuery} today={today}
+    <LoadingTheme><FeedFilters scope={`${href}:${today}`} guest={!access.signedIn} premiumOnly={premiumOnly} providerOdds={providerOdds} query={filterQuery} today={today}
       dateQuery={displayed?.query ?? query} dateToday={dateToday} leagues={leagues} onApply={apply} onApplyLeagues={applyLeagues} pending={pending} {...markets}
       searchText={text} onSearchChange={onSearchChange} onSearchSubmit={onSearchSubmit}
       performance={displayed && performanceData && <PerformanceSection data-feed-performance-section>

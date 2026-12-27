@@ -276,7 +276,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     ? <Actions>{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   return <>
     <AppLoading active={loading || busy} />
-    <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
+    <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} guestHeader={!signedIn} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
       selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
       status={status} outcome={outcome} showRank={false} showNumber={false}
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
@@ -289,7 +289,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
           <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>
           <span data-tipster-nickname title={card.tipsterNickname}>{card.tipsterNickname}</span>
         </TipsterIdentity>}
-        {!desktop && performanceMetrics}
+        {!desktop && (signedIn || !systemGenerated) && performanceMetrics}
       </Header>}
       afterMetadata={desktop ? desktopAfterMetadata : mobileAfterMetadata}>
       {expanded && !card.locked && (systemGenerated ? slip.selections : detail?.selections) && <ol data-slip-selections aria-label="Slip selections">

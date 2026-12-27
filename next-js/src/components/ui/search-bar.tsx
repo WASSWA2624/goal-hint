@@ -40,6 +40,7 @@ export type SearchBarProps = Omit<ComponentPropsWithRef<"input">, "type" | "chil
     onOpen: () => void;
     count?: number;
     showLabel?: boolean;
+    mobileIconOnly?: boolean;
   };
 };
 
@@ -55,6 +56,9 @@ const Row = styled.div`
     }
   }
   &[data-search-filter-label] > [data-search-filters] > :is(span, b) { display: inline; }
+  ${media.belowDesktop} {
+    &[data-search-filter-mobile-icon] > [data-search-filters] > :is(span, b) { display: none; }
+  }
 `;
 const Field = styled.div`
   container: search-field / inline-size;
@@ -137,7 +141,8 @@ export function SearchBar({ label, submitLabel, submitDisabled, onSearch, action
   const actionLabel = submitLabel ?? "Search";
   const submitForm = !!submitLabel && !onSearch;
   const blocked = input.disabled || submitDisabled;
-  return <Row className={className} data-search-bar data-control-field data-search-filter-label={filters?.showLabel ? "" : undefined}>
+  return <Row className={className} data-search-bar data-control-field data-search-filter-label={filters?.showLabel ? "" : undefined}
+    data-search-filter-mobile-icon={filters?.mobileIconOnly ? "" : undefined}>
     <Field data-feed-search data-floating-control data-text-field-frame data-search-action>
       <label htmlFor={id} title={label}>{label}</label><FloatingOutline label={label} />
       <input {...input} id={id} type="search" placeholder={placeholder || " "} aria-label={accessibleLabel ?? label} enterKeyHint="search" onKeyDown={event => {
