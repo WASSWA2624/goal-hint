@@ -1,5 +1,27 @@
 # Deployment and version control
 
+## 27 December complete evidence gate
+
+Staging and production activated commit `e7fb85d854cc73464566ef4bcfb9a2618ee7f6ea`,
+Next build `gt7_5OD4Lred4idXY6dLm`. The same ZIP had SHA-256
+`3d0125e211915ca2dedf63d5f3d1f2b9c1504ff437292ead073b1a23aa3008c7`.
+Both hosts verified the unchanged 117 migration ledger and passed Chrome checks.
+Production selected the matching football and publisher packages. The worker
+reported ready with the result and detail pollers attached and history imports off.
+
+The new gate requires a successful linked forecast, a current prediction from
+the run and an attached stored price for every selected fixture before discovery.
+A read-only check against an earlier production run found 39 of 249 fixtures ready.
+That run would have been held. The 27 December publication window had closed,
+and no slips were published for that date. The next ordinary window begins
+28 December at midnight Kampala. Its completion remains unverified.
+
+Lint, typecheck, the focused batch tests and the isolated MySQL readiness test
+passed. Publication tests passed 127 cases with two skipped MySQL cases when
+run without a server binary. The separate isolated booking integration passed
+earlier in the release. The default local ZIP replacement failed, so deployment
+used the verified commit specific archive.
+
 ## 27 December daily batch release
 
 Staging and production serve commit `a9f80f176d096e5331eedf43003a9a12e5811156`,
