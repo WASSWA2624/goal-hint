@@ -308,6 +308,14 @@ export const TipsterSlipHeader = styled.header`
       padding: var(--gh-spacing-1);
     }
   }
+  &[data-subscriber-header] [data-slip-card-actions] > button,
+  &[data-subscriber-header] [data-slip-card-actions] [data-goal-hint-code-action] > button {
+    border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
+  }
+  ${media.desktop} {
+    &[data-subscriber-header] [data-slip-card-actions] > button:not([aria-expanded]),
+    &[data-subscriber-header] [data-slip-card-actions] [data-goal-hint-code-action] > button { padding-inline: var(--gh-spacing-2_25); }
+  }
   ${media.desktop} {
     &[data-guest-header] {
       grid-template-columns: minmax(0, 1fr) auto auto auto auto;

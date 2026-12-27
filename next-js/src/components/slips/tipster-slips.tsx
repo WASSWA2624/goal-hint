@@ -123,6 +123,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const { ordinary, noTipsterProfile } = useSlipViewerRole();
   const subscription = useSyncExternalStore(subscribeMemberSession, getSubscriptionSnapshot, getServerSubscriptionSnapshot);
   const unsubscribedOrdinary = ordinary && noTipsterProfile && subscription !== null && !subscription.activeUntil;
+  const subscribedOrdinary = ordinary && noTipsterProfile && subscription !== null && !!subscription.activeUntil;
   const page = result?.identity === identity ? result.data : null;
   const shared = sharedResult?.identity === identity && sharedResult.code === initialCode ? sharedResult.data : null;
   const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all")
@@ -321,7 +322,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
       <SlipList data-slip-list>{visible.map(slip =>
         <div key={identity + "/" + slip.code + (target === slip.code ? "/target" : "")} data-slip-key={slip.code}
           {...(target === slip.code && { tabIndex: -1, ref: focusTarget })}>
-          <TipsterSlipCard slip={slip} locale={locale} ordinary={ordinary} signedIn={!!identity || page?.signedIn === true} unsubscribedOrdinary={unsubscribedOrdinary} onRefresh={refresh}
+          <TipsterSlipCard slip={slip} locale={locale} ordinary={ordinary} signedIn={!!identity || page?.signedIn === true} unsubscribedOrdinary={unsubscribedOrdinary} subscribedOrdinary={subscribedOrdinary} onRefresh={refresh}
             target={target === slip.code} restoreOpen={expanded.has(slip.code)} onToggle={(code, open) => setExpanded(current => {
               const next = new Set(current);
               if (open) next.add(code); else next.delete(code);

@@ -85,14 +85,14 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 export function CompactSlipDisclosure({ totalOdds, averageProbability, averageProbabilityText, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
   initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt,
   fullProbabilityLabel = false, showProbability = true, showNumber = true, hasHeaderAction = false, action, children,
-  leadingContent, afterMetadata, metadataContent, expanded, onExpandedChange, ordinaryTipster = false, browseHeader = false, tipsterHeader = false, guestHeader = false, selectionCountLabel }: {
+  leadingContent, afterMetadata, metadataContent, expanded, onExpandedChange, ordinaryTipster = false, browseHeader = false, tipsterHeader = false, guestHeader = false, subscriberHeader = false, selectionCountLabel }: {
   totalOdds: string; averageProbability: number | null; averageProbabilityText?: string; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
   selectionCountLabel?: string;
   statusLabel?: string;
   variant?: CompactSlipVariant; initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; slipId?: string; headingId?: string; showProbability?: boolean;
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; fullProbabilityLabel?: boolean; hasHeaderAction?: boolean; action?: ReactNode; children: ReactNode;
   showNumber?: boolean; leadingContent?: ReactNode; afterMetadata?: ReactNode; metadataContent?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
-  ordinaryTipster?: boolean; browseHeader?: boolean; tipsterHeader?: boolean; guestHeader?: boolean;
+  ordinaryTipster?: boolean; browseHeader?: boolean; tipsterHeader?: boolean; guestHeader?: boolean; subscriberHeader?: boolean;
 } & SlipHeaderPublication) {
   const messages = createMessages(locale), id = useId();
   const hasWholeSlipEstimate = estimatedProbability !== undefined;
@@ -126,7 +126,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
   </>;
   const tipsterCardHeader = tipsterHeader && !!leadingContent;
   const guestDesktopHeader = guestHeader && variant === "inline-ledger" && tipsterCardHeader;
-  const header = tipsterCardHeader ? <TipsterSlipHeader data-tipster-slip-header data-guest-header={guestHeader ? "" : undefined} id={headingId ?? `${id}-heading`}>
+  const header = tipsterCardHeader ? <TipsterSlipHeader data-tipster-slip-header data-guest-header={guestHeader ? "" : undefined} data-subscriber-header={subscriberHeader ? "" : undefined} id={headingId ?? `${id}-heading`}>
     <div data-tipster-header-top>
       <div data-tipster-profile>{leadingContent}{guestDesktopHeader && metadataContent}</div>
       <div data-tipster-controls>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
 import styled from "styled-components";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { Button } from "@/components/ui/controls";
@@ -11,6 +11,7 @@ import { media } from "@/styles/theme";
 import type { BookmakerOption } from "@/domain/bookmaker-codes";
 import type { ManageBetCodesAiEditorBookmaker } from "@/domain/manage-bet-codes-ai-editor";
 import { BookmakerLogo } from "./slip-bookmaker-codes";
+import { getAdminSessionSnapshot, getServerAdminSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
 
 type BookmakerChoice = BookmakerOption & ManageBetCodesAiEditorBookmaker & { countries: readonly string[]; global: boolean };
 const Choices = styled.ul`
@@ -46,11 +47,12 @@ export function SlipAiEditorCopyButton({ getJson, compactMobile = false }: {
   const [options, setOptions] = useState<BookmakerChoice[]>([]), [selected, setSelected] = useState(""), [search, setSearch] = useState("");
   const [copied, setCopied] = useState(false), [error, setError] = useState("");
   const copyLock = useRef(false), id = useId();
+  const administrator = useSyncExternalStore(subscribeMemberSession, getAdminSessionSnapshot, getServerAdminSessionSnapshot);
   const shown = options.filter(item => `${item.name} ${item.key} ${item.countries.join(" ")}`.toLocaleLowerCase("en").includes(search.trim().toLocaleLowerCase("en")));
   const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
 
   async function openDialog() {
-    if (loading || busy) return;
+    if (!getAdminSessionSnapshot() || loading || busy) return;
     setError(""); setCopied(false); setOpen(true);
     if (options.length) return;
     setLoading(true);
@@ -68,12 +70,16 @@ export function SlipAiEditorCopyButton({ getJson, compactMobile = false }: {
   }
 
   async function copy() {
-    if (copyLock.current || loading) return;
+    if (!getAdminSessionSnapshot() || copyLock.current || loading) return;
     const bookmaker = options.find(item => item.id === selected);
     if (!bookmaker?.key) { setError("Select a bookmaker."); return; }
     copyLock.current = true; setBusy(true); setError("");
     try {
+      const authorization = await fetch("/api/bookmakers/options?purpose=slip-copy", { cache: "no-store" });
+      if (!authorization.ok) throw new Error(authorization.status === 401 || authorization.status === 403
+        ? "Administrator access is required to copy a slip." : "Unable to verify administrator access. Try again.");
       const json = await getJson({ key: bookmaker.key, name: bookmaker.name });
+      if (!getAdminSessionSnapshot()) throw new Error("Administrator access is required.");
       if (!json || !navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
       await navigator.clipboard.writeText(json);
       setCopied(true); setOpen(false);
@@ -81,6 +87,7 @@ export function SlipAiEditorCopyButton({ getJson, compactMobile = false }: {
     finally { copyLock.current = false; setBusy(false); }
   }
 
+  if (!administrator) return null;
   return <>
     <CopyAction type="button" variant="secondary" disabled={busy || loading} title="Copy this slip for the Manage Bet Codes AI Editor"
       aria-label={busy || loading ? "Loading bookmakers" : copied ? "Slip copied" : "Copy Slip"}

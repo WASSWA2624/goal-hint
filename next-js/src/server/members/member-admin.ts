@@ -21,6 +21,11 @@ export const memberAdminPhones = (environment: NodeJS.ProcessEnv = process.env):
 export const isMemberAdminPhone = (phone: unknown, environment: NodeJS.ProcessEnv = process.env): boolean =>
   typeof phone === "string" && isCanonicalPhone(phone) && memberAdminPhones(environment).includes(phone);
 
+/** Copy Slip requires both a verified administrator session and the current allowlist. */
+export const canCopySlipForAiEditor = (member: { administrator?: boolean; blocked: boolean; phone: string } | null | undefined,
+  environment: NodeJS.ProcessEnv = process.env): boolean =>
+  !!member && !member.blocked && member.administrator === true && isMemberAdminPhone(member.phone, environment);
+
 /** One private environment credential for configured administrator numbers; never a member-chosen password. */
 export function memberAdminCredential(environment: NodeJS.ProcessEnv = process.env): string | null {
   const password = environment.GOAL_HINT_ADMIN_PASSWORD;

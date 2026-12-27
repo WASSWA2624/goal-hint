@@ -10,9 +10,18 @@ import { createMemberAuthHandler, createPasswordRecoveryHandler } from "../src/s
 import { getMemberAuthServices } from "../src/server/members/member-http.ts";
 import { createMemberTrialHandler } from "../src/server/members/member-trial-http.ts";
 import { issueMemberSession, memberTokenHash } from "../src/server/members/member-sessions.ts";
-import { isMemberAdminPhone, memberAdminCredential, parseMemberAdminPhones, verifyMemberAdminCredential } from "../src/server/members/member-admin.ts";
+import { canCopySlipForAiEditor, isMemberAdminPhone, memberAdminCredential, parseMemberAdminPhones, verifyMemberAdminCredential } from "../src/server/members/member-admin.ts";
 import { passwordRecoveryRules } from "../src/server/members/password-recovery.ts";
 import { createMemberRateLimit } from "../src/server/members/rate-limit.ts";
+
+test("AI Editor slip copying requires an unblocked verified and currently allowlisted administrator", () => {
+  const phone = "256700000001", environment = { GOAL_HINT_ADMIN_PHONES: JSON.stringify([phone]) };
+  assert.equal(canCopySlipForAiEditor({ phone, administrator: true, blocked: false }, environment), true);
+  assert.equal(canCopySlipForAiEditor({ phone, administrator: false, blocked: false }, environment), false);
+  assert.equal(canCopySlipForAiEditor({ phone, administrator: true, blocked: true }, environment), false);
+  assert.equal(canCopySlipForAiEditor({ phone, administrator: true, blocked: false }, {}), false);
+  assert.equal(canCopySlipForAiEditor(null, environment), false);
+});
 
 const phone = "256700000001", replacement = "256700000002", password = "correct horse 47";
 const browser = () => ({ member: null });

@@ -24,7 +24,7 @@ export type DesktopSlipDisclosureProps = {
   outcome?: SlipResultView["outcome"]; status?: SlipStatus; showNumber?: boolean;
   leadingContent?: ReactNode; afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
   metadataContent?: ReactNode;
-  ordinaryTipster?: boolean; browseHeader?: boolean; tipsterHeader?: boolean; guestHeader?: boolean;
+  ordinaryTipster?: boolean; browseHeader?: boolean; tipsterHeader?: boolean; guestHeader?: boolean; subscriberHeader?: boolean;
 } & SlipHeaderPublication;
 
 /** Public aggregate previews and full desktop slips use the same selected native disclosure. */

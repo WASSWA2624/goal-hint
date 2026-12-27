@@ -34,6 +34,16 @@ const Row = styled.li`
   > :is(img, span, button) { flex-shrink: 0; }
 `;
 const List = styled.ul`list-style: none; padding: 0; margin: 0;`;
+const BookingDialog = styled(CriteriaDialog)`
+  white-space: normal;
+  [data-criteria-dialog-body] { background: ${({ theme }) => theme.dialog.headerBackground}; overflow-wrap: anywhere; }
+`;
+const BookingEntry = styled.div`
+  display: flex; align-items: baseline; min-inline-size: 0;
+  > code { flex: 0 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
+  > span { flex: none; white-space: pre; }
+  > strong { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`;
 const InputRow = styled(Inline)`
   inline-size: 100%; min-inline-size: 0; flex-wrap: wrap; align-items: end;
   > [data-control-field] { flex: 1 1 var(--gh-size-40); min-inline-size: 0; }
@@ -161,7 +171,7 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
     catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to save codes."); }
     finally { setSaving(false); }
   }
-  return <CriteriaDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Booking Code" : "Add Booking Code"
+  return <BookingDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Booking Code" : "Add Booking Code"
     : onSave ? manageCodesLabel : "Booking Codes"} closeLabel="Close" onCancel={close} busy={generating || saving}
     footer={editing ? <Button type="button" variant="quiet" disabled={generating || saving} onClick={reset}>Cancel</Button>
       : <><Button type="button" variant="quiet" disabled={generating || saving} onClick={close}>{onSave ? "Cancel" : "Close"}</Button>
@@ -210,7 +220,7 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
         {verifiedSelections && <small>The selections were verified when the code was created. The bookmaker may show different odds.</small>}
         {!onSave && values.length > 4 && <SearchBar label="Search bookmakers" value={search} onChange={event => setSearch(event.target.value)} />}
         <List>{shown.map(entry => <Row key={entry.id}><BookmakerLogo bookmaker={entry} />
-          <div><strong>{entry.name}</strong><br /><code>{entry.code}</code></div>
+          <BookingEntry data-booking-entry><code>{entry.code}</code><span aria-hidden="true"> - </span><strong title={entry.name}>{entry.name}</strong></BookingEntry>
           {onSave ? <><Button variant="secondary" type="button" onClick={() => choose(entry, entry.code)}>Edit</Button>
             <Button variant="quiet" type="button" aria-label={`Remove ${entry.name} booking code`}
               onClick={() => {
@@ -225,5 +235,5 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
       </>}
       {error && <p role="alert">{error}</p>}
     </Stack>
-  </CriteriaDialog>;
+  </BookingDialog>;
 }
