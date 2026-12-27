@@ -19,18 +19,26 @@ export function availabilityScope(country: string | null | undefined) {
   return Prisma.sql`(SELECT v.id ${activeTargetSql} AND d.country IN (${country ?? ""},'*') ORDER BY (d.country=${country ?? ""}) DESC LIMIT 1)`;
 }
 
-export function availabilityJoin(country: string | null | undefined, fixture: Prisma.Sql, market: Prisma.Sql, pick: Prisma.Sql, at: Date) {
-  return Prisma.sql`LEFT JOIN BookmakerAvailability av ON av.targetId=${availabilityScope(country)}
+function targetPredicate(country: string | null | undefined, bookmakers: readonly string[]) {
+  return bookmakers.length ? Prisma.sql`IN (SELECT v.id FROM BookmakerVerification v
+    JOIN Bookmaker b ON b.manageBetCodesKey=v.providerKey AND b.active=TRUE
+    WHERE v.active=TRUE AND v.legLimit>0 AND v.country IN (${country ?? ""},'*') AND b.id IN (${Prisma.join([...bookmakers])}))`
+    : Prisma.sql`=${availabilityScope(country)}`;
+}
+
+export function availabilityJoin(country: string | null | undefined, fixture: Prisma.Sql, market: Prisma.Sql, pick: Prisma.Sql, at: Date,
+  bookmakers: readonly string[] = []) {
+  return Prisma.sql`LEFT JOIN BookmakerAvailability av ON av.targetId ${targetPredicate(country, bookmakers)}
     AND av.fixtureId=${fixture}.id AND av.kickoff=${fixture}.kickoff AND av.version=${availabilityVersion}
     AND av.marketKey=CONVERT(${market} USING utf8mb4) COLLATE utf8mb4_bin
     AND av.pickKey=CONVERT(${pick} USING utf8mb4) COLLATE utf8mb4_bin AND av.footballDay=DATE(${fixture}.kickoff)
     AND av.checkedAt<=${at} AND av.expiresAt>${at}`;
 }
 export async function availabilityRevision(tx: Prisma.TransactionClient, country: string | null | undefined,
-  from: Date, to: Date, at: Date) {
+  from: Date, to: Date, at: Date, bookmakers: readonly string[] = []) {
   const [row] = await tx.$queryRaw<{ targetId: number | null; checkAt: Date | null; entries: bigint }[]>`
-    SELECT ${availabilityScope(country)} AS targetId,MAX(checkedAt) AS checkAt,COUNT(*) AS entries
-    FROM BookmakerAvailability WHERE targetId=${availabilityScope(country)} AND version=${availabilityVersion}
+    SELECT ${bookmakers.length ? Prisma.sql`MAX(targetId)` : availabilityScope(country)} AS targetId,MAX(checkedAt) AS checkAt,COUNT(*) AS entries
+    FROM BookmakerAvailability WHERE targetId ${targetPredicate(country, bookmakers)} AND version=${availabilityVersion}
       AND footballDay BETWEEN ${from} AND ${to} AND checkedAt<=${at} AND expiresAt>${at}`;
   return { targetId: row?.targetId ?? null, checkedAt: row?.checkAt?.getTime() ?? null, entries: Number(row?.entries ?? 0) };
 }

@@ -71,7 +71,11 @@ function goalHintCards(result: BestSlipsResult, locale: string): TipsterCardData
 
 function bestSlipsParameters(period: BestSlipsPeriod, dates: { from: ReportingDate; to: ReportingDate } | null | undefined, status: TipsterFeedStatus,
   filters: TipsterFilters, oddsBand: BestSlipsBrowseFilterBand, page = 1) {
-  const params = new URLSearchParams({ period, status, oddsBand, page: String(page) });
+  const params = new URLSearchParams({ period, status, oddsBand: filters.oddsBands?.length ? "all" : oddsBand, page: String(page) });
+  if (filters.oddsBands?.length) params.set("oddsBands", filters.oddsBands.join(","));
+  if (filters.bookmakers?.length) params.set("bookmakers", filters.bookmakers.join(","));
+  if (filters.countries?.length) params.set("countries", filters.countries.join(","));
+  if (filters.leagues?.length) params.set("leagues", filters.leagues.join(","));
   if (period === "custom" && dates) { params.set("from", dates.from); params.set("to", dates.to); }
   if (filters.probabilityMin !== undefined) params.set("probMin", String(filters.probabilityMin));
   if (filters.probabilityMax !== undefined) params.set("probMax", String(filters.probabilityMax));
@@ -110,7 +114,8 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const loaded = useRef({ parameters: "", tipsterCount: 0, bestPage: 0 });
   const [sort, setSort] = useState<TipsterFeedSort>(initial.sort), [status, setStatus] = useState<TipsterFeedStatus>(initial.status);
-  const [filters, setFilters] = useState<TipsterFilters>(initial.filters), [filterOpen, setFilterOpen] = useState(false);
+  const [filters, setFilters] = useState<TipsterFilters>(() => initial.filters.oddsBands?.length || initialBand === "all"
+    ? initial.filters : { ...initial.filters, oddsBands: [initialBand] }), [filterOpen, setFilterOpen] = useState(false);
   const [result, setResult] = useState<{ identity: string; data: Result } | null>(null);
   const [sharedResult, setShared] = useState<{ identity: string; code: string; data: TipsterCardData } | null>(null);
   const [pending, setPending] = useState(true), [appending, setAppending] = useState(false);
@@ -306,7 +311,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
     <AppBrandBar locale={locale} />
     <AppLoading active={pending || appending} />
     <FiltersPanel aria-label="Tipster slips filters">
-      <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false} slipBrowseRates={ordinary}
+      <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false} slipBrowseRates
         showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
         onResult={result => setStatus(result ?? "all")} />
       {searchBar}

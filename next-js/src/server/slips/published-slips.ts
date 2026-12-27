@@ -581,7 +581,8 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           ? orderedCursor.phase === "rest" && orderedCursor.day === today ? Prisma.empty
             : Prisma.sql`AND eatDate<${publicationDate(orderedCursor.day)}`
           : cursor ? Prisma.sql`AND eatDate<=${publicationDate(cursor.anchor ?? cursor.day)}` : Prisma.empty;
-        const sourceBands = bestSlipBrowsePublicationBands(query.oddsBand ?? defaultBestSlipsBrowseFilterBand);
+        const requestedBands = query.oddsBands?.length ? query.oddsBands : [query.oddsBand ?? defaultBestSlipsBrowseFilterBand];
+        const sourceBands = [...new Set(requestedBands.flatMap(band => bestSlipBrowsePublicationBands(band)))];
         const earlier = rolling ? await earlierSlipCandidates(tx, sourceBands, rolling.startInclusive) : null;
         const scope = allDates ? archiveDay : earlier ? earlier.scope
           : Prisma.sql`AND eatDate>=${publicationDate(fixtureWindow ? addReportingDays(dates.from!, -1) : dates.from!)} AND eatDate<=${publicationDate(dates.to!)}`;
@@ -610,7 +611,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           selected = selected.filter(row => row.eatDate.getTime() !== incompleteDay);
         }
         const parents = new Map(selected.map((row) => [row.id, publication(row)]));
-        const requestedBand = query.oddsBand ?? defaultBestSlipsBrowseFilterBand;
+        const requestedBand = query.oddsBands?.length ? "all" : query.oddsBand ?? defaultBestSlipsBrowseFilterBand;
         const batches = await timedRequestPhase("archive-append-batches", () => readAppendBatches(tx, parents, asOf));
         const dailyPublication = dailyView ? [...parents].find(([, parent]) => parent.day === dates.from && parent.version >= 3
           && bestSlipBrowseStorageBands(requestedBand).includes(parent.oddsBand!)) : undefined;
@@ -630,8 +631,16 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             const throughDay = parseReportingDate(entries.at(-1)!.parent.day);
             if (scannedThrough === null || throughDay < scannedThrough) scannedThrough = throughDay;
           }
-          const ordered = entries.filter(({ row, snapshot, publishedAt, appendBatch }) => {
+          const matchingBooks = query.bookmakers?.length ? new Set((await tx.publishedSlipBookmakerCode.findMany({
+            where: { slipId: { in: entries.map(({ row }) => row.id) }, bookmakerId: { in: [...query.bookmakers] } }, select: { slipId: true },
+          })).map(item => item.slipId)) : null;
+          const ordered = entries.filter(({ row, parent, snapshot, publishedAt, appendBatch }) => {
             if (!visible(appendBatch)) return false;
+            if (matchingBooks && !matchingBooks.has(row.id)) return false;
+            if ((query.countries?.length || query.leagues?.length) && !snapshot.slip.selections.some(selection =>
+              (!query.countries?.length || !!selection.competition.country && query.countries.includes(selection.competition.country))
+              && (!query.leagues?.length || !!selection.competition.id && query.leagues.includes(selection.competition.id)))) return false;
+            if (query.oddsBands?.length && !query.oddsBands.some(band => belongsToBrowseBand(parent, snapshot.slip, band, publishedAt, appendBatch))) return false;
             if (earlier && publishedAt < earlier.start && !earlier.ids.has(row.id)) return false;
             if (seen.has(row.id)) return false;
             seen.add(row.id);

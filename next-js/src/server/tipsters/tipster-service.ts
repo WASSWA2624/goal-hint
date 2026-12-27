@@ -5,6 +5,7 @@ import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { CalendarValidationError, getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, type InstantWindow } from "../../domain/calendar.ts";
 import { tipsterPerformanceDateWindow } from "../../domain/tipster-performance-window.ts";
+import { bestSlipsBrowseBands } from "../../domain/best-slip-odds-bands.ts";
 import { nextTipsterId } from "../../domain/tipster-id.ts";
 import { settleTipsterSlip as summarizeSlip, tipsterDraftSchema, tipsterApplicationSchema,
   tipsterSaleShares, eligiblePrice, totalTipsterOdds, canTransitionTipsterPayout,
@@ -1023,7 +1024,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     const searchTerm = search.trim().slice(0, 100).toLocaleLowerCase("en");
     const identityTerm = filters.identity?.toLocaleLowerCase("en");
     const hasLocationFilters = !!(filters.countries?.length || filters.leagues?.length || filters.league || filters.team);
-    const hasMatchFilters = !!(hasLocationFilters || filters.bookmaker || filters.codes);
+    const hasMatchFilters = !!(hasLocationFilters || filters.bookmaker || filters.bookmakers?.length || filters.codes);
     const joinedSince = filters.joinedSince ? new Date(getReportingDayBounds(parseReportingDate(filters.joinedSince)).startInclusive) : undefined;
     const membershipCutoff = filters.membershipDays === undefined ? undefined : new Date(at - filters.membershipDays * 86_400_000);
     const like = (value: string, term: string | undefined) => !term || value.toLocaleLowerCase("en").includes(term.toLocaleLowerCase("en"));
@@ -1114,12 +1115,17 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
               && (like(match.homeTeam, filters.team) || like(match.awayTeam, filters.team));
           })) continue;
           if (filters.bookmaker && !slipCodes.some(code => code.bookmakerId === filters.bookmaker)
+            || filters.bookmakers?.length && !slipCodes.some(code => filters.bookmakers!.includes(code.bookmakerId))
             || filters.codes && (filters.codes === "available") !== (slipCodes.length > 0)) continue;
           const { status: outcome, progress } = settlement.get(row.id)!;
           if (ranks.has(row.code)) continue;
           ranks.set(row.code, { ...progress, id: row.code });
           const totalOdds = odds.total(pub.totalOdds, slipMatches, pub.selectionCount);
           if (!withinTipsterBounds(totalOdds, filters.oddsMin, filters.oddsMax)) continue;
+          if (filters.oddsBands?.length && (totalOdds === null || !filters.oddsBands.some(id => {
+            const band = bestSlipsBrowseBands.find(item => item.id === id)!;
+            return totalOdds >= band.minimumTotal / 100 && (band.maximumTotal === null || totalOdds < band.maximumTotal / 100);
+          }))) continue;
           if (searchTerm && ![row.code, tipsterNickname, tipsterCode, outcome, totalOdds === null ? "" : displayMarketOddsPrice(String(totalOdds))].some(value => like(value, searchTerm))
             && !slipMatches.some(match => [match.competition, match.fixture.season.competition.country ?? "", match.homeTeam, match.awayTeam].some(value => like(value, searchTerm)))) continue;
           totals.total++;

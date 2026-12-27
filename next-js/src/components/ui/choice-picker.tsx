@@ -29,7 +29,7 @@ const Root = styled.details`
     --anchored-panel-gap: var(--gh-spacing-0_75);
     inline-size: var(--anchored-panel-trigger-width, 100%); z-index: var(--gh-layer-picker);
     margin: 0; padding: var(--gh-spacing-1); min-inline-size: 0; max-block-size: min(var(--gh-size-80), 60dvh, var(--anchored-panel-space, 100dvh)); overflow-y: auto;
-    border: 0;
+    border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.controlBorder};
     border-radius: ${({ theme }) => theme.radius.overlay};
     background: ${({ theme }) => theme.color.surface}; box-shadow: ${({ theme }) => theme.shadow.popover};
     > label, > button { display: flex; align-items: center; gap: var(--gh-spacing-1_5); min-block-size: var(--form-control-height); padding: var(--gh-spacing-1); border-radius: ${({ theme }) => theme.radius.small}; font-size: var(--gh-font-secondary); cursor: pointer; }

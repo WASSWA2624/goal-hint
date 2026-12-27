@@ -265,15 +265,15 @@ export function feedSelectedPickJoin(query: FeedQuery, displayedSet: Prisma.Sql,
   const source = Prisma.join(sources, " UNION ALL ");
   const hasManualQuotes = providerOdds && manualQuotes.length > 0;
   const manualPrice = hasManualQuotes ? Prisma.sql`manualQuote.priceHundredths,` : Prisma.empty;
-  const useTargetQuote = query.availability === "supported" && query.futureOnly && providerOdds;
+  const useTargetQuote = query.availability === "supported" && !query.bookmakers?.length && query.futureOnly && providerOdds;
   const price = useTargetQuote ? Prisma.sql`ROUND(CAST(av.price AS DECIMAL(10,4)) * 100)` : providerOdds ? Prisma.sql`COALESCE(pick.replayPrice,${manualPrice}quote.displayHundredths)` : Prisma.sql`NULL`;
   const decimal = hasManualQuotes ? Prisma.sql`COALESCE(manualQuote.priceDecimal, quote.priceDecimal)` : Prisma.sql`quote.priceDecimal`;
   const exactPrice = useTargetQuote ? Prisma.sql`av.price` : providerOdds
     ? Prisma.sql`CASE WHEN pick.replayPrice IS NULL THEN CAST(${decimal} AS CHAR) END`
     : Prisma.sql`NULL`;
   const comparablePrice = Prisma.sql`COALESCE(CAST(${exactPrice} AS DECIMAL(10,4)) * 100, ${price})`;
-  const availability = query.availability ? availabilityJoin(query.viewerCountry, Prisma.sql`priceFixture`,
-    Prisma.sql`pick.marketKey`, Prisma.sql`pick.selection`, new Date(quoteAsOf ?? Date.now())) : Prisma.empty;
+  const availability = query.availability ? availabilityJoin(query.bookmakerCountry ?? query.viewerCountry, Prisma.sql`priceFixture`,
+    Prisma.sql`pick.marketKey`, Prisma.sql`pick.selection`, new Date(quoteAsOf ?? Date.now()), query.bookmakers) : Prisma.empty;
   const quoteFixture = quoteAsOf === undefined && !query.availability ? Prisma.empty : Prisma.sql`JOIN FeedPickScope priceFixture ON priceFixture.id=pick.fixtureId`;
   const verifiedPrice = verifiedProjectedOdds(Prisma.sql`quote`, Prisma.sql`priceFixture`, quoteAsOf);
   const quoteJoin = providerOdds ? Prisma.sql`LEFT JOIN FixtureOddsPrice quote ON quote.fixtureId=pick.fixtureId

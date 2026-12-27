@@ -210,7 +210,7 @@ const CountryMenu = styled.div`
   inline-size: max(var(--anchored-panel-trigger-width, 100%), ${({ theme }) => theme.ui.countryMenu.minWidth}px);
   max-block-size: min(${({ theme }) => theme.ui.countryMenu.maxHeight}px, var(--anchored-panel-space, 100dvh));
   z-index: var(--gh-layer-modal); display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--gh-spacing-2); box-sizing: border-box; padding: var(--gh-spacing-2_5);
-  border: 0; border-radius: ${({ theme }) => theme.radius.overlay}; overflow: hidden;
+  border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.controlBorder}; border-radius: ${({ theme }) => theme.radius.overlay}; overflow: hidden;
   color: ${({ theme }) => theme.color.text}; ${dialogHeaderSurface}
   box-shadow: ${({ theme }) => theme.shadow.popover};
 `;

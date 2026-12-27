@@ -37,6 +37,9 @@ export function createBestSlipsRoute({ policy = getDiscoveryPolicy } = {}) {
         }
         initialBestPage = query.page;
         if (values.oddsBand !== undefined) initialBand = query.oddsBand ?? initialBand;
+        if (query.oddsBands?.length || query.bookmakers?.length || query.countries?.length || query.leagues?.length) initial = { ...initial, filters: { ...initial.filters,
+          ...(query.oddsBands?.length && { oddsBands: [...query.oddsBands] }), ...(query.bookmakers?.length && { bookmakers: [...query.bookmakers] }),
+          ...(query.countries?.length && { countries: [...query.countries] }), ...(query.leagues?.length && { leagues: [...query.leagues] }) } };
       } catch { /* Invalid legacy archive criteria keep the unified feed on today. */ }
       return <PublicShell locale={locale} today={today} current="best-slips" app compact>
         <TipsterSlips key={JSON.stringify([initial, initialBestPage, initialBand, initialPeriod, tipsterId, code])} initial={initial}

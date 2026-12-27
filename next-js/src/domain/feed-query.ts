@@ -81,6 +81,9 @@ export type FeedQuery = Readonly<{
    * filter. Accepted when the caller permits provider odds (052). */
   odds: OddsRange | null;
   availability?: Availability | undefined;
+  /** Selected verified bookmaker IDs and their country; empty retains all fixtures. */
+  bookmakers?: string[] | undefined;
+  bookmakerCountry?: string | undefined;
   /** Server-only scope, never parsed from request parameters. */
   viewerCountry?: string | null;
   oddsRequired?: true | undefined;
@@ -150,7 +153,7 @@ export function normalizeFeedSearch(value: string): string {
   if (value.length > feedQueryRules.maximumSearchLength || /[\u0000-\u001f\u007f]/u.test(value)) fail();
   return value.normalize("NFC").trim().replace(/\s+/gu, " ");
 }
-const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "matchWindow", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "availability", "priced", "picks", "includeScheduled", "futureOnly", "sort", "dir", "page", "pageSize"]);
+const keys = new Set(["result", "summary", "date", "from", "to", "when", "start", "end", "matchWindow", "timeFrom", "timeTo", "tz", "q", "league", "country", "status", "market", "marketAuto", "marketAll", "marketOff", "marketPick", "prob", "confidence", "odds", "oddsRequired", "availability", "bookmakers", "bookmakerCountry", "priced", "picks", "includeScheduled", "futureOnly", "sort", "dir", "page", "pageSize"]);
 export const feedQueryKeys: ReadonlySet<string> = keys;
 const leaguePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u;
 const countryPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'()&-]{0,127}$/u;
@@ -362,6 +365,10 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
   const providerOdds = context.providerOdds ?? publicPolicy.features.providerOdds;
   const availability = availabilityFilter.optional().safeParse(get("availability") || undefined);
   if (!availability.success) fail();
+  const bookmakers = list(get("bookmakers"), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu, 50);
+  const bookmakerCountry = get("bookmakerCountry");
+  if (bookmakers.length && (!bookmakerCountry || !/^[A-Z]{2}$/u.test(bookmakerCountry) || availability.data !== "supported")
+    || !bookmakers.length && bookmakerCountry !== undefined) fail();
   const confidence = get("confidence"), oddsRequired = get("oddsRequired"), priced = get("priced");
   const includeScheduled = get("includeScheduled"), futureOnly = get("futureOnly");
   if (oddsRequired !== undefined && oddsRequired !== "1") fail();
@@ -377,6 +384,7 @@ export function parseFeedQuery(input: FeedParameters, context: { today: Reportin
     probability: probabilityRange(get("prob")), odds: oddsRange(get("odds"), providerOdds), picks,
     ...(confidence === undefined ? {} : { minimumConfidence: parseProbabilityValue(confidence) ?? fail() }),
     ...(availability.data && { availability: availability.data }),
+    ...(bookmakers.length && { bookmakers, bookmakerCountry }),
     ...(oddsRequired === undefined ? {} : { oddsRequired: true }),
     ...(priced === undefined ? {} : { pricedFixturesOnly: true }),
     ...(includeScheduled === undefined ? {} : { includeScheduled: true }),
@@ -506,6 +514,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
   const odds = isAnyOdds(requested) ? null : requested;
   if (odds !== null) result.set("odds", formatOddsRange(odds));
   if (query.availability) result.set("availability", query.availability);
+  if (query.bookmakers?.length) { result.set("bookmakers", [...query.bookmakers].sort().join(",")); result.set("bookmakerCountry", query.bookmakerCountry ?? ""); }
   if (query.oddsRequired === true) result.set("oddsRequired", "1");
   if (query.pricedFixturesOnly === true) result.set("priced", "1");
   if (query.includeScheduled === true) result.set("includeScheduled", "1");
@@ -525,7 +534,7 @@ export function serializeFeedQuery(query: FeedQuery, today: ReportingDate): URLS
       !sameList(checked.marketAll ?? [], marketAll) || !sameList(checked.marketExcluded ?? [], marketExcluded) ||
       checked.probability.min !== query.probability.min || checked.probability.max !== query.probability.max ||
       checked.probability.minExclusive !== query.probability.minExclusive ||
-      checked.availability !== query.availability || checked.minimumConfidence !== query.minimumConfidence || checked.oddsRequired !== query.oddsRequired ||
+      checked.availability !== query.availability || !sameList(checked.bookmakers ?? [], [...(query.bookmakers ?? [])].sort()) || checked.bookmakerCountry !== query.bookmakerCountry || checked.minimumConfidence !== query.minimumConfidence || checked.oddsRequired !== query.oddsRequired ||
       checked.pricedFixturesOnly !== query.pricedFixturesOnly || checked.includeScheduled !== query.includeScheduled || checked.futureOnly !== query.futureOnly || checked.matchWindow !== query.matchWindow ||
       checked.odds?.min !== odds?.min || checked.odds?.max !== odds?.max || checked.picks !== query.picks ||
       checked.zone !== (query.zone ?? query.time?.zone)) fail();
