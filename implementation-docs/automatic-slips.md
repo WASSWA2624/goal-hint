@@ -109,10 +109,10 @@ BetPawa searches omit the remote league filter. Discovery and booking verificati
 Admin assigns one active default per country. Uganda uses the global provider key `betpawa` and publishes under country scope UG after exact regional verification. The schema migration inserts the global bookmaker registry row only when the provider key is absent, allowing the seeded Uganda default to resolve while preserving an operator-synchronized record. The cache keys checks by scope, fixture occurrence, football day, canonical selection and mapping version. Absent or ambiguous evidence stays unverified. Matches and Builder read the cache without paid requests.
 
 1. The five independent [bands](../next-js/src/domain/best-slip-odds-bands.ts) are **[2,5)**, **[5,10)**, **[10,20)**, **[20,50)** and **[50,∞)**. Classification uses exact products before display rounding. The first and final storage IDs remain `1.5-5` and `50-100`. Historical `100-200` fixtures and combinations count toward the final band.
-2. The selector computes feasible lengths with the lower of the target's leg limit and 50. It uses one bookmaker and at most one outcome from each fixture in a slip. Across slips the same canonical outcome cannot recur in a band for the day and scope. Adjacent-day checks protect rescheduled fixtures. The search rotates through bounded passes and continues while combinations, time and credit remain. [Selector](../next-js/src/domain/best-slips.ts).
-   Automatic publication searches actual kickoff times in order. For each earliest eligible anchor it adds later kickoffs only as far as needed to find a qualifying slip. There is no fixed maximum kickoff span. Selected canonical picks are reserved independently within each band. [Automatic selector](../next-js/src/server/slips/automatic-publication.ts).
-3. A current approved joint estimator can account for dependencies. None is currently bound. The fallback uses the Fréchet lower bound, valid under arbitrary dependence. A product assuming independence distinguishes zero-bound ties only. Neither fallback is published as a calibrated estimate. The card's mean is a display statistic. Fewer selections, higher minimum probability, narrower probability spread, confidence, supported historical win rate, smaller maximum kickoff gap and shorter span resolve quality ties. Exact price and stable identifiers can order otherwise equivalent choices.
-4. The [history reader](../next-js/src/server/slips/best-slip-history.ts) compares different profiles tied on probability and confidence using competition, outcome, line, side, probability and price range. Only verified results available at decision time count. It requires at least 30 settled fixtures in the earlier 60 days and 20 in the latest 30 days. An incomplete scan, more than 2,000 decisions or insufficient evidence leaves the original forecast unadjusted.
+2. The selector uses one bookmaker and at most one outcome from each fixture in a slip. Across slips the same canonical outcome cannot recur in a band for the day and scope. Adjacent-day checks protect rescheduled fixtures. The source implementation limits new automatic publications to 20 per public band per day, counting both historical storage families for Above 50. Existing publications above the limit remain readable. [Selector](../next-js/src/domain/best-slips.ts).
+   The automatic selector starts with the highest-probability feasible pick, uses higher exact odds to break probability ties, and expands to nearby kickoffs as needed. It sorts the resulting batch by first kickoff. There is no fixed maximum kickoff span. Search is bounded and may report limited coverage. The reservation and append transactions enforce the daily limit. [Automatic selector](../next-js/src/server/slips/automatic-publication.ts).
+3. The automatic selector uses individual forecast probability, exact price and kickoff proximity. It does not infer a combined win probability. The card's mean is a display statistic. The separate ranked search retains its approved joint-model and Fréchet-bound handling for callers that use it.
+4. The [history reader](../next-js/src/server/slips/best-slip-history.ts) can compare different profiles tied on probability and confidence using competition, outcome, line, side, probability and price range. The current automatic selector does not use that history adjustment.
 5. Claims and a sealed proposal precede strict booking. The writer requires a verified code with the exact target, event and outcome keys and all intended sections present. It accepts returned price changes while preserving the generated odds snapshot and band. Commit rechecks forecast, quote, rights, scope, claims and cutoff. It links the code with the immutable snapshot and shared day rank in one transaction. [Booking](../next-js/src/server/slips/automatic-booking.ts), [archive](../next-js/src/server/slips/published-slips.ts).
 6. The standalone and staged workers record availability, stop reasons and trial or paid usage. The recovery preview reads the sealed pool and reservations locally. Apply reconciles uncertain operations by idempotency key and rechecks publication authority. [Recovery](../next-js/src/server/slips/recover-best-slips.ts).
 
@@ -231,3 +231,29 @@ and widens only as far as the next qualifying combination requires. Further
 publication needs sufficient booking credits.
 
 The subsequent unrestricted run published 58 more slips across all five bands, for 78 total. Daily usage reached 274.26 credits under the approved 300 ceiling. A post-run preview found no further candidates within the bounded search. Published ranks remain immutable; four rank transitions differed from kickoff order across the two runs. The Uganda browse reader returned all 78 in kickoff order with zero inversions.
+
+### 27 December stored-data replacement
+
+The owner authorized a process-only ceiling of 500 daily credits for new
+booking and verification, with the monthly ceiling unchanged at 2,400. The
+[one-time replacement](../next-js/scripts/replace-stored-slips-20261227.mjs)
+used stored forecasts, odds and BetPawa Uganda section support. It performed
+no odds refresh or bookmaker discovery. Rejected bookings were excluded from
+publication. All replacement codes were verified before the old archive was
+backed up and replaced in a transaction. The five immutable-delete triggers
+were restored afterward. The backup and plan are private on the production
+host. This maintenance operation is restricted to the specified date and root.
+
+The replacement removed 78 slips and published 74. Counts were 20 in 2–5,
+20 in 5–10, 15 in 10–20, 11 in 20–50 and eight in Above 50. The Uganda
+archive reader returned all 74 with zero band, fixture, pick or kickoff-order
+errors. Daily usage reached 422.26 credits. The persisted daily ceiling remains
+80. No guarantee is made that 20 verifiable slips exist in every band.
+
+The [automatic selector](../next-js/src/domain/automatic-slip-selector.ts)
+starts with the highest-probability feasible pick, breaks ties by exact odds,
+and expands to nearby kickoff times. The [publisher](../next-js/src/server/slips/automatic-publication.ts)
+sorts generated slips by first kickoff and gives each band a turn. Reservation
+and append both enforce the 20-per-public-band daily maximum, including older
+Above 50 storage families. Search remains bounded and may leave a band below
+its limit. No fixed kickoff span or joint win-probability estimate is imposed.

@@ -25,7 +25,7 @@ In Africa/Kampala the [publication clock](../src/domain/best-slip-publication-ho
 
 ### Band selection
 
-Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity). Each slip uses one target and one outcome per fixture. Within a day, scope and band, a later slip can reuse a fixture only with a different canonical outcome. The claim includes the original kickoff. The reservation transaction checks adjacent days and older unscoped publications. A new price or default cannot reset a claim.
+Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity). The source limits new automatic publications to 20 per public band per day, including historical Above 50 storage families in the count. Older publications remain readable. Each slip uses one target and one outcome per fixture. Within a day, scope and band, a later slip can reuse a fixture only with a different canonical outcome. The claim includes the original kickoff. The reservation transaction checks adjacent days and older unscoped publications. A new price or default cannot reset a claim.
 
 ### Publication and diagnostics
 
@@ -33,7 +33,7 @@ BetPawa searches omit the remote league filter. Discovery and booking verificati
 
 [Discovery](../src/server/slips/bookmaker-discovery.ts) searches up to 20 fixtures at a time. Events require ordered teams, league and the same instant. Only native exact outcomes qualify. Ambiguous matches and missing lines in a partial response stay unverified. Working entries expire at kickoff, with a five-minute lifetime for inconclusive evidence. Discovery leases combine concurrent work. Completed batches remain available to later slots.
 
-[Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands, searching actual kickoff times in order and widening only until a qualifying slip is found. There is no fixed maximum span. It searches bounded groups and removes claimed picks between passes. Twelve proposals per pass is a working size. The worker can continue beyond 100 results. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
+[Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands. It starts with the highest-probability feasible pick, breaks probability ties by exact odds and expands by proximity to the seed kickoff. The resulting batch is ordered by first kickoff. There is no fixed maximum span. Search is bounded and may report limited coverage. Claimed picks are removed independently per band. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
 
 [Reservations](../src/server/slips/automatic-booking.ts) seal the proposal, then release locks before strict direct booking. The provider limit is the smaller of 50 and the verified leg limit. The request hash covers target, day, country and sorted event, outcome and price payload. Booking accepts a changed price; verification requires the same bookmaker and exact supported sections, with no failed or dropped legs. A readback proves those same identities. An uncertain attempt stays pending for reconciliation by idempotency key and booking history. Never clear a pending claim to retry a charge. Confirmed failures release claims. The final transaction links code, verification time, scope, shared rank, immutable snapshot, legs and combination. Public cards receive no native keys.
 
@@ -393,3 +393,20 @@ daily credits used. The current source removes the span limit. A further
 booking requires two credits and the approved daily ceiling is 160.
 
 The owner then approved 300 credits for 27 December. The unrestricted run published 58 additional slips, bringing the total to 78 across all five bands. Daily usage was 274.26. A post-run preview found no further candidates within the search limits. Four historical rank transitions differ from kickoff order across the two append runs; the browse reader orders pending slips by kickoff and progress. Original rank links remain unchanged.
+
+### 27 December stored-data replacement
+
+The owner-authorized [maintenance script](../scripts/replace-stored-slips-20261227.mjs)
+used stored forecasts, prices and BetPawa Uganda section support. It staged
+and verified new booking codes before backing up and replacing the old
+publication. The approved process-only daily ceiling was 500 and the monthly
+ceiling remained 2,400. Actual daily usage was 422.26. The persistent daily
+ceiling remains 80. The reader verified 74 published slips across all five
+bands, with zero band, fixture, pick or kickoff-order errors. The script is
+root-only and fixed to this date. It must not be used for routine publication.
+
+The automatic selector limits each public band to 20 new daily slips. It
+prioritizes individual forecast probability and exact odds, then expands to
+nearby kickoff times without a fixed span. Stored evidence and successful
+booking verification remain required. Search and available credits may limit
+the number published.

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { availabilityVersion, targetSchema, type BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { bookmakerBookingCode } from "../../domain/bookmaker-codes.ts";
 import { bestSlipPublicationOpen } from "../../domain/best-slip-publication-hour.ts";
-import { bestSlipBrowseBandForExactTotal, scheduledBestSlipBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
+import { automaticBestSlipBandLimit, bestSlipBrowseBandForExactTotal, scheduledBestSlipBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipExactTotal } from "../../domain/best-slips.ts";
 import { addReportingDays, type ReportingDate } from "../../domain/calendar.ts";
 import { preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from "../../domain/pre-match-batch.ts";
@@ -19,6 +19,7 @@ import { sameEvent, normalizeProviderOutcome } from "./bookmaker-discovery.ts";
 import { providerMarket } from "./manage-bet-codes.ts";
 import { verifyFeaturedSlipOffers } from "./best-slip-recommendations.ts";
 import { bindSlipForecasts } from "./slip-forecast.ts";
+import { automaticBandPublishedCount } from "./automatic-band-capacity.ts";
 
 export const bookingProof = z.strictObject({ target: targetSchema, requestId: z.string().regex(/^[a-f0-9]{64}$/u),
   verifiedAt: z.number().int().positive(), runId: z.string().max(64), staged: z.boolean() });
@@ -106,7 +107,7 @@ export function verifiedCode(raw: unknown, request: BookingRequest, slip: BuiltS
   return result && bookingMatches(result, request) && result.picks && exactPicks(result.picks, request, slip) ? result.code : null;
 }
 
-async function proveContents(raw: unknown, request: BookingRequest, slip: BuiltSlip, call: ProviderCall) {
+export async function proveContents(raw: unknown, request: BookingRequest, slip: BuiltSlip, call: ProviderCall) {
   const result = booked.safeParse(raw).data;
   if (!result) {
     // A lost or malformed acknowledgement may still represent a paid operation.
@@ -187,6 +188,11 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
       if (existing.state === "verified" || existing.state === "pending") return existing.state;
       if (existing.state !== "reserved") return "conflict";
     } else if (staged && +clock.at >= preMatchBatchSlipPlanDeadline(preMatchBatchWindow(day))) return "closed";
+    // Count in-flight reservations before publications so a concurrent append
+    // cannot make a transition invisible to this capacity check.
+    const heldCount = await tx.automaticBooking.count({ where: { footballDay: new Date(day), oddsBand: band,
+      state: { in: ["reserved", "pending", "verified"] }, id: { not: id } } });
+    if (heldCount + await automaticBandPublishedCount(tx, day, band) >= automaticBestSlipBandLimit) return "full";
     if (!await confirmAvailability(tx, target, slip.selections, +clock.at) ||
       !await bindSlipForecasts(tx, slip, +clock.at) ||
       !await verifyFeaturedSlipOffers(tx, slip.selections, +clock.at, undefined, undefined, staged, staged ? runId : undefined)) return "stale";

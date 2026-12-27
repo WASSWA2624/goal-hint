@@ -1,12 +1,12 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
+import { automaticBestSlipBandLimit, automaticBestSlipOddsBands, scheduledBestSlipRange, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
-import { scheduledBestSlipRange } from "../../domain/best-slip-odds-bands.ts";
-import { automaticSelectionPrice, bestSlipCombinationIdentity, buildHourlyBestSlips, type AutomaticSlipEvidence } from "../../domain/best-slips.ts";
+import { automaticSelectionPrice, bestSlipCombinationIdentity } from "../../domain/best-slips.ts";
+import { compareAutomaticPickPriority, selectAutomaticSlip } from "../../domain/automatic-slip-selector.ts";
 import { targetSchema } from "../../domain/bookmaker-availability.ts";
-import { parseReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
+import { parseReportingDate, type ReportingDate } from "../../domain/calendar.ts";
 import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
 import { slipSelectionSnapshotSchema } from "../../domain/slip-snapshot.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
@@ -14,18 +14,10 @@ import { evidenceFingerprint, evidenceSerialize } from "../evidence/evidence-inp
 import { bookCandidate, bookingRequest, claimIdentity, proposalSchema, type BookingScope } from "./automatic-booking.ts";
 import { discoverPools, type AutomaticContext, type TargetPool } from "./automatic-cohort.ts";
 import { automaticProvider, ProviderStop } from "./automatic-provider.ts";
-import { readAutomaticSlipWinRates } from "./best-slip-history.ts";
-import { approvedSlipJointModel, boundJointSlipModel } from "./joint-model.ts";
 import { createPublishedSlips } from "./published-slips.ts";
 import { recordScheduledBandRun } from "./scheduled-band-run.ts";
+import { automaticBandPublishedCount, automaticBandRemaining } from "./automatic-band-capacity.ts";
 import type { DailySlipPublicationResult } from "./daily-slip-publication.ts";
-
-export async function publicationRanking(database: DatabaseRuntime, asOf: ReturnType<typeof utcInstantFromEpochMilliseconds>,
-  competitionIds: readonly number[], selections: readonly SlipSelection[]) {
-  const historicalWinRates = await readAutomaticSlipWinRates(database, asOf, competitionIds, selections);
-  const binding = boundJointSlipModel();
-  return { historicalWinRates, ...(binding && approvedSlipJointModel(binding, asOf) && { jointModel: binding.model }) };
-}
 
 const chunkSchema = z.object({ target: targetSchema, partialCoverage: z.boolean(),
   selections: z.array(slipSelectionSnapshotSchema).max(200) });
@@ -65,50 +57,36 @@ export async function readPools(database: DatabaseRuntime, plan: { runId: string
   return [...pools.values()];
 }
 
-/** Search actual kickoff times in order, widening only until the first legal
- * slip is found. Each chosen pick is reserved for this band in the batch. */
+/** Select the highest-probability feasible pick first. Slip legs retain kickoff order. */
 export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: number, pool: TargetPool,
-  evidence: AutomaticSlipEvidence, excluded: ReadonlySet<string>, hasTime: () => boolean) {
+  excluded: ReadonlySet<string>, hasTime: () => boolean, limit = automaticBestSlipBandLimit) {
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(day);
   const eligible = pool.selections.filter(pick => automaticSelectionPrice(pick, at, startInclusive, endExclusive) !== null)
-    .sort((a, b) => a.kickoffAt - b.kickoffAt || b.probability - a.probability || claimIdentity(a).localeCompare(claimIdentity(b)));
-  const minimum = scheduledBestSlipRange(band).minimum / 100;
+    .sort(compareAutomaticPickPriority);
   const identities = new Set(excluded), slips: BuiltSlip[] = [];
   const used = new Set<string>();
+  const minimum = scheduledBestSlipRange(band).minimum / 100;
   let limited = false;
-  while (slips.length < 12 && hasTime()) {
+  while (slips.length < Math.min(limit, automaticBestSlipBandLimit) && hasTime()) {
     const available = eligible.filter(pick => !used.has(claimIdentity(pick)));
-    const times = [...new Set(available.map(pick => pick.kickoffAt))];
-    let selected: BuiltSlip | undefined;
-    for (const start of times) {
-      if (!hasTime()) break;
-      const window = available.filter(pick => pick.kickoffAt >= start);
-      // An optimistic product bound avoids searching windows that cannot reach the band.
-      const maxima = new Map<string, number>();
-      for (const pick of window) maxima.set(pick.fixtureId, Math.max(maxima.get(pick.fixtureId) ?? 1, Number(pick.odds)));
-      const maximum = [...maxima.values()].sort((a, b) => b - a).slice(0, Math.min(50, pool.target.legLimit))
-        .reduce((product, price) => product * price, 1);
-      if (maximum * (1 + 1e-12) < minimum) continue;
-      for (const end of [...new Set(window.map(pick => pick.kickoffAt))]) {
-        if (!hasTime()) break;
-        const selections = window.filter(pick => pick.kickoffAt <= end);
-        const found = buildHourlyBestSlips(day, band, 1, at, { ...evidence, selections, byPick: true,
-          legLimit: pool.target.legLimit, shouldContinue: hasTime }, identities, start - at, { scheduled: true });
-        limited ||= found.searchLimited;
-        selected = found.slips[0];
-        if (selected) break;
-      }
-      if (selected) break;
-    }
+    const maxima = new Map<string, number>();
+    for (const pick of available) maxima.set(pick.fixtureId, Math.max(maxima.get(pick.fixtureId) ?? 1, Number(pick.odds)));
+    const maximum = [...maxima.values()].sort((a, b) => b - a).slice(0, pool.target.legLimit).reduce((a, b) => a * b, 1);
+    if (maximum * (1 + 1e-12) < minimum) break;
+    const found = selectAutomaticSlip(band, available, pool.target.legLimit, identities, hasTime);
+    limited ||= found.limited;
+    const selected = found.slip;
     if (!selected) break;
     identities.add(bestSlipCombinationIdentity(selected.selections));
     selected.selections.forEach(pick => used.add(claimIdentity(pick)));
     slips.push(selected);
   }
+  slips.sort((a, b) => a.selections[0]!.kickoffAt - b.selections[0]!.kickoffAt
+    || compareAutomaticPickPriority(a.selections[0]!, b.selections[0]!));
   return { slips, limited };
 }
 
-async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestSlipOddsBand, evidence: AutomaticSlipEvidence) {
+async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestSlipOddsBand) {
   const { day, database, runId } = context;
   const scope: BookingScope = { day, target: pool.target, band, runId, staged: !!context.staged };
   const where = { footballDay: new Date(day), country: pool.target.country, oddsBand: band };
@@ -128,20 +106,21 @@ async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestS
     const original = { ...saved.scope, day };
     return bookingRequest(original, slip).id === row.id ? [{ scope: original, slip, resume: true }] : [];
   });
-  return { pool: remaining, evidence, scope, recovery, excluded: new Set<string>(), proposals: [] as BuiltSlip[],
+  return { pool: remaining, scope, recovery, excluded: new Set<string>(), proposals: [] as BuiltSlip[],
     stats: { band, country: pool.target.country, eligible: pool.selections.length, generated: 0, published: 0,
       failures: 0, pending: 0, searchLimited: false, reason: "" } };
 }
 
 export async function publishVerified(context: AutomaticContext, pools: TargetPool[], preview = false): Promise<DailySlipPublicationResult> {
-  const { database, competitionIds, day, runId, deadline, now, verifyPublicOdds } = context;
+  const { database, day, runId, deadline, now, verifyPublicOdds } = context;
   const slot = bestSlipPublicationHour(now()), store = createPublishedSlips(database);
   const hasTime = () => now() < deadline && bestSlipPublicationOpen(day, now()) && verifyPublicOdds();
   const client = preview ? null : automaticProvider(database, day, runId, deadline, { now });
   const queues: Awaited<ReturnType<typeof queueFor>>[] = [];
+  const capacity = new Map(await database.query(tx => Promise.all(automaticBestSlipOddsBands.map(async ({ id }) =>
+    [id, automaticBandRemaining(await automaticBandPublishedCount(tx, day, id))] as const))));
   for (const pool of pools) {
-    const ranking = await publicationRanking(database, utcInstantFromEpochMilliseconds(now()), competitionIds, pool.selections);
-    for (const { id } of automaticBestSlipOddsBands) queues.push(await queueFor(context, pool, id, ranking));
+    for (const { id } of automaticBestSlipOddsBands) queues.push(await queueFor(context, pool, id));
   }
   // Give each target one attempt before starting a second band for any target.
   const bands = automaticBestSlipOddsBands.map(band => band.id);
@@ -151,13 +130,15 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
     for (const queue of queues) {
       const { pool, stats, excluded, proposals } = queue;
       if (stats.reason || !hasTime()) continue;
+      const remaining = capacity.get(stats.band) ?? 0;
+      if (!remaining) { stats.reason = "band-limit"; continue; }
       const { target } = pool;
       const blocked = halted.get(target.id);
       if (blocked) { stats.reason = blocked; continue; }
       try {
         const saved = queue.recovery.shift();
         if (!saved && !proposals.length) {
-          const chunk = automaticChunk(day, stats.band, now(), pool, queue.evidence, excluded, hasTime);
+          const chunk = automaticChunk(day, stats.band, now(), pool, excluded, hasTime, remaining);
           proposals.push(...chunk.slips);
           stats.searchLimited ||= chunk.limited;
         }
@@ -179,7 +160,9 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
               verifyPublicOdds, searchLimited: stats.searchLimited, partialCoverage: pool.partialCoverage, commitBefore: deadline,
               booking: { target, requestId: result.id, runId: scope.runId, staged: scope.staged, verifiedAt: +row.verifiedAt } });
             stats.published += append.appended;
+            if (append.appended) capacity.set(stats.band, remaining - append.appended);
             if (!append.appended) stats.failures++;
+            if (append.status === "full") stats.reason = "band-limit";
           } else if (result.status === "pending") stats.pending++;
           else if (result.status === "closed") stats.reason = "deadline";
           else {
@@ -200,7 +183,7 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
   const stagedBandResults = automaticBestSlipOddsBands.map(({ id: band }) => {
     const rows = reports.filter(report => report.band === band);
     const planned = rows.reduce((sum, row) => sum + row.generated, 0), published = rows.reduce((sum, row) => sum + row.published, 0);
-    const failed = rows.some(row => row.pending || row.failures || !["exhausted", "no-combination", "search-limited"].includes(row.reason));
+    const failed = rows.some(row => row.pending || row.failures || !["exhausted", "no-combination", "search-limited", "band-limit"].includes(row.reason));
     return { band, planned, published, searchLimited: rows.some(row => row.searchLimited),
       reason: published ? published === planned ? "published" : "partially-published" : failed ? "unavailable" : "no-planned-slip" } as const;
   });

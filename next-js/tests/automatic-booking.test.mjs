@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { availabilityVersion, outcomeByKey, visibleBookingScope } from "../src/domain/bookmaker-availability.ts";
-import { automaticBestSlipOddsBands } from "../src/domain/best-slip-odds-bands.ts";
+import { automaticBestSlipBandLimit, automaticBestSlipOddsBands } from "../src/domain/best-slip-odds-bands.ts";
+import { compareAutomaticPickPriority } from "../src/domain/automatic-slip-selector.ts";
 import { bestSlipFixtureWindow, bestSlipGenerationOpen } from "../src/domain/best-slip-publication-hour.ts";
 import { preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from "../src/domain/pre-match-batch.ts";
 import { parseFeedQuery, serializeFeedQuery } from "../src/domain/feed-query.ts";
@@ -91,6 +92,35 @@ function pick(index, odds = "2.00", selection = "home-win") {
 }
 const slip = selections => ({ selections, id: "test", totalOdds: "4.00", averageProbability: 0.75, oddsBasis: "bookmaker" });
 
+test("automatic selection prioritizes probability and price and caps each band at 20", () => {
+  const selections = Array.from({ length: 25 }, (_, index) => ({
+    ...pick(index + 1, "3.00"), probability: 0.75 + index / 100,
+    kickoffAt: kickoffAt + index * 60_000,
+    bookingQuote: { ...pick(index + 1, "3.00").bookingQuote, expiresAt: kickoffAt + 2 * 3_600_000 },
+  }));
+  assert.ok(compareAutomaticPickPriority({ ...selections[0], probability: 0.9 },
+    { ...selections[1], probability: 0.8 }) < 0);
+  assert.ok(compareAutomaticPickPriority({ ...selections[0], probability: 0.9, odds: "3.00" },
+    { ...selections[1], probability: 0.9, odds: "2.00" }) < 0);
+  const { slips } = automaticChunk(day, "1.5-5", at, { target, selections, partialCoverage: false }, new Set(), () => true, 100);
+  assert.equal(slips.length, automaticBestSlipBandLimit);
+  assert.deepEqual(new Set(slips.flatMap(s => s.selections.map(p => p.fixtureId))),
+    new Set(selections.slice(5).map(p => p.fixtureId)));
+  assert.deepEqual(slips.map(s => s.selections[0].kickoffAt),
+    [...slips].map(s => s.selections[0].kickoffAt).sort((a, b) => a - b));
+});
+
+test("each band can independently use the same stored picks up to its cap", () => {
+  const selections = Array.from({ length: 180 }, (_, index) => pick(index + 1, "1.80"));
+  for (const { id: band } of automaticBestSlipOddsBands) {
+    const { slips } = automaticChunk(day, band, at, { target, selections, partialCoverage: false }, new Set(), () => true);
+    assert.equal(slips.length, automaticBestSlipBandLimit, band);
+    const picks = slips.flatMap(s => s.selections.map(claimIdentity));
+    assert.equal(new Set(picks).size, picks.length, band);
+    assert.ok(slips.every(s => new Set(s.selections.map(p => p.fixtureId)).size === s.selections.length), band);
+  }
+});
+
 test("a booking rejects two outcomes from the same fixture", () => {
   assert.throws(() => bookingRequest({ ...scope, band: "5-10" }, slip([pick(1), pick(1, "2.00", "draw")])));
   assert.equal(claimIdentity(pick(1)), claimIdentity(pick(1, "2.50")));
@@ -175,20 +205,20 @@ test("the automatic selector and strict booking agree at every odds band boundar
   for (const [price, expected] of cases) {
     const pool = { target, partialCoverage: false, selections: [pick(1, price)] };
     for (const { id: band } of automaticBestSlipOddsBands) {
-      const { slips } = automaticChunk(day, band, at, pool, {}, new Set(), () => true);
+      const { slips } = automaticChunk(day, band, at, pool, new Set(), () => true);
       assert.equal(slips.length, Number(band === expected), price + " in " + band);
       if (slips.length) assert.equal(bookingRequest({ ...scope, band }, slips[0]).body.picks[0].odds, price);
     }
   }
   const multi = { target, partialCoverage: false, selections: [pick(1, "2.50"), pick(2, "2.50")] };
-  const first = automaticChunk(day, "1.5-5", at, multi, {}, new Set(), () => true);
-  const second = automaticChunk(day, "5-10", at, multi, {}, new Set(), () => true);
+  const first = automaticChunk(day, "1.5-5", at, multi, new Set(), () => true);
+  const second = automaticChunk(day, "5-10", at, multi, new Set(), () => true);
   assert.equal(first.slips.length, 2);
   assert.equal(second.slips[0].selections.length, 2);
   assert.equal(second.slips[0].totalOdds, "6.25");
   const tooMany = { target, partialCoverage: false,
     selections: Array.from({ length: 51 }, (_, index) => pick(index, "1.0138")) };
-  assert.equal(automaticChunk(day, "1.5-5", at, tooMany, {}, new Set(), () => true).slips.length, 0);
+  assert.equal(automaticChunk(day, "1.5-5", at, tooMany, new Set(), () => true).slips.length, 0);
 });
 
 test("automatic slips follow kickoff order and can qualify every odds band", () => {
@@ -203,7 +233,7 @@ test("automatic slips follow kickoff order and can qualify every odds band", () 
     ...Array.from({ length: 7 }, (_, index) => timed(index + 101, 900 + index * 5)),
   ] };
   for (const { id: band } of automaticBestSlipOddsBands) {
-    const { slips } = automaticChunk(day, band, at, pool, {}, new Set(), () => true);
+    const { slips } = automaticChunk(day, band, at, pool, new Set(), () => true);
     assert.ok(slips.length, band);
     for (const built of slips) {
       const kicks = built.selections.map(({ kickoffAt }) => kickoffAt);
@@ -219,7 +249,7 @@ test("sparse kickoffs can span more than an hour when the band requires it", () 
     const kickoff = kickoffAt + offset * minute;
     return { ...selection, kickoffAt: kickoff, bookingQuote: { ...selection.bookingQuote, expiresAt: kickoff } };
   });
-  const { slips } = automaticChunk(day, "5-10", at, { target, partialCoverage: false, selections }, {}, new Set(), () => true);
+  const { slips } = automaticChunk(day, "5-10", at, { target, partialCoverage: false, selections }, new Set(), () => true);
   assert.equal(slips.length, 1);
   assert.equal(slips[0].selections.at(-1).kickoffAt - slips[0].selections[0].kickoffAt, 270 * minute);
 });
@@ -231,7 +261,7 @@ test("closest actual kickoffs can cross three half-hour boundaries without reusi
     const kickoff = kickoffAt + offset * minute;
     return { ...selection, kickoffAt: kickoff, bookingQuote: { ...selection.bookingQuote, expiresAt: kickoff } };
   });
-  const { slips } = automaticChunk(day, "5-10", at, { target, partialCoverage: false, selections }, {}, new Set(), () => true);
+  const { slips } = automaticChunk(day, "5-10", at, { target, partialCoverage: false, selections }, new Set(), () => true);
   assert.equal(slips.length, 1);
   assert.equal(slips[0].selections.length, 4);
   assert.equal(slips[0].selections.at(-1).kickoffAt - slips[0].selections[0].kickoffAt, 55 * minute);
@@ -252,7 +282,7 @@ test("chunked allocation reuses different outcomes on one fixture and continues 
   await assert.rejects(readPools(database, plan), /seal/u);
   const used = new Set();
   while (pool.selections.length) {
-    const { slips } = automaticChunk(day, scope.band, at, pool, {}, new Set(), () => true);
+    const { slips } = automaticChunk(day, scope.band, at, pool, new Set(), () => true);
     assert.ok(slips.length);
     for (const result of slips) {
       assert.equal(result.selections.length, 1);

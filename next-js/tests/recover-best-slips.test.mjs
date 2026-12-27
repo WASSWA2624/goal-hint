@@ -10,7 +10,8 @@ const at = window.startAt + 30 * 60_000;
 const plan = { day, runId: '4a67bb42-813a-4015-af2a-cf35fe6a52e5', version: 5, preparedAt: at, batches: [], chunks: [] };
 function harness({ databaseAt = at, completed = plan, verifyPublicOdds = () => true } = {}) {
   return {
-    database: { query: run => run({ $queryRaw: async () => [{ at: new Date(databaseAt) }] }) },
+    database: { query: run => run({ $queryRaw: async () => [{ at: new Date(databaseAt) }],
+      publishedSlip: { count: async () => 0 } }) },
     competitionIds: [],
     verifyPublicOdds,
     readCompletedPlan: async () => completed,

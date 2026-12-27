@@ -42,6 +42,8 @@ import { addReportingDays } from "../../domain/calendar.ts";
 import { bindSlipForecasts, readSlipForecastResults } from "./slip-forecast.ts";
 import { readWithSlipAccess } from "./slip-access.ts";
 import { lockFeaturedSlipOdds, verifyFeaturedSlipOffers } from "./best-slip-recommendations.ts";
+import { automaticBestSlipBandLimit } from "../../domain/best-slip-odds-bands.ts";
+import { automaticBandPublishedCount } from "./automatic-band-capacity.ts";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u), instant = z.number().int().positive();
 const modelSchema = z.strictObject({ id: hash, calibrationReference: z.string().trim().min(1).max(512),
@@ -403,7 +405,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const state = await bookedAppendState(tx, publicationId, oddsBand, batchId, input.hourAt);
           const parent = state.parents.get(publicationId), count = state.counts.get(oddsBand) ?? 0;
           if (state.publishedHours.get(oddsBand)?.has(input.hourAt)) return emptyAppend("already-published");
-          if (state.closed.has(oddsBand)) return emptyAppend("full");
+          if (state.closed.has(oddsBand) || await automaticBandPublishedCount(tx, day, oddsBand) >= automaticBestSlipBandLimit) return emptyAppend("full");
           const bound = await bindForecasts(tx, proposed, now);
           const at = await databaseTime(tx);
           if (!authorized(at)) return emptyAppend("stale");
