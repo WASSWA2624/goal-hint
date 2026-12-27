@@ -1,5 +1,11 @@
 # Deployment and version control
 
+## 27 December subscriber slips
+
+Staging and production serve web commit `f91474d5fcfa00dd9353716903da7d1062e0242b`, Next build `t67cuEW76xnnCVAVW9oc8`, from the same archive (SHA-256 `a20a273c17c6316520cdce81355ebe06e326eb7dde5e3675cec6c2403e947a6a`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate without page errors. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips and completed pagination.
+
+Local and hosted browser checks exercised the slip audience matrix and booking-code dialog at mobile and desktop sizes in both themes using synthetic session and feed responses. They covered administrator and non-administrator Copy Slip visibility, booking-code copying, long-name truncation and dialog focus restoration. Anonymous requests to the slip-copy options endpoint returned 403 in both environments. Real authenticated hosted member and administrator workflows were not exercised. Locally, the slip suite passed 220 tests and focused copy-policy tests passed; unrelated existing failures remain in broader member-auth and tipster-slips tests.
+
 ## 27 December shared feed controls
 
 Staging and production serve web commit `d027b0cfa57e2b7083585938fe79e18979acf012`, Next build `8UE3zQrci6-ENLZTp02Nf`, from the same archive (SHA-256 `2bbcefdcdea4a4276d547168ae2cbf02c3809d89cb1b584ca742f637adc3afcf`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips, completed pagination and reported no page errors. The first staging attempt missed the Chrome Matches readiness deadline and rolled back; the documented recovery and retry succeeded. Both sites' Matches toolbar was checked at phone and desktop widths in both themes. Synthetic session and feed responses exercised the deployed unsubscribed ordinary-member Slips layout, subscription label and retained tipster performance in both themes at those widths. The full audience matrix was verified locally. Real authenticated hosted accounts were not exercised.
