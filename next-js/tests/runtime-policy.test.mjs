@@ -183,11 +183,13 @@ test("the complete documented environment example parses safely without approval
     "GOAL_HINT_DEPLOYMENT_ENVIRONMENT", "GOAL_HINT_TRUSTED_PROXY_CIDRS",
     "GOAL_HINT_ANDROID_APP_LINK_SHA256", "GOAL_HINT_IOS_APP_LINK_TEAM_ID",
     "GOAL_HINT_APP_DOWNLOADS_ROOT", "GOAL_HINT_ANDROID_PLAY_STORE_URL", "GOAL_HINT_ANDROID_PLAY_STORE_VERSION", "GOAL_HINT_ANDROID_PLAY_STORE_BUILD",
+    "GOAL_HINT_BOOKING_DAILY_CREDITS", "GOAL_HINT_BOOKING_MONTHLY_CREDITS", "GOAL_HINT_BOOKING_RESERVE_CREDITS",
     "GOAL_HINT_IOS_DISTRIBUTION_URL", "GOAL_HINT_IOS_DISTRIBUTION_VERSION", "GOAL_HINT_IOS_DISTRIBUTION_BUILD",
-    "GOAL_HINT_FOOTBALL_EXISTING_PREPAID", "GOAL_HINT_ODDS_IMPORT_ENABLED", "GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED", "GOAL_HINT_ODDS_BOOKMAKER_ID",
+    "GOAL_HINT_FOOTBALL_EXISTING_PREPAID", "GOAL_HINT_ODDS_IMPORT_ENABLED", "GOAL_HINT_ODDS_BOOKMAKER_ID",
     "GOAL_HINT_ODDS_BOOKMAKER_FALLBACK_IDS", "GOAL_HINT_ODDS_BOOKMAKER_SCOPE", "GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF",
     "GOAL_HINT_TEAM_CODES_IMPORT_ENABLED", "GOAL_HINT_LIVE_DETAILS_ENABLED", "GOAL_HINT_HISTORY_IMPORT_ENABLED",
     "GOAL_HINT_FOOTBALL_RESPONSE_ARCHIVE_ENABLED", "GOAL_HINT_COORDINATED_FOOTBALL_ENABLED", "GOAL_HINT_FOOTBALL_FORECAST_CONCURRENCY", "GOAL_HINT_AI_BILLING_MODE",
+    "GOAL_HINT_MANAGE_BET_CODES_API_KEY",
     "GOAL_HINT_PRE_MATCH_BATCH_ENABLED", "GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE", "GOAL_HINT_PRE_MATCH_BATCH_PROCESS_RESERVE_MINUTES",
     "GOAL_HINT_FOOTBALL_REQUESTS_PER_SECOND", "GOAL_HINT_FOOTBALL_REQUESTS_PER_MINUTE",
     "GOAL_HINT_FOOTBALL_ACTIVE_POLL_SECONDS", "GOAL_HINT_FOOTBALL_APPROACH_POLL_SECONDS", "GOAL_HINT_FOOTBALL_IDLE_POLL_SECONDS",
@@ -220,7 +222,7 @@ test("the complete documented environment example parses safely without approval
       assert.equal(value, null);
     }
   }
-  const { database, probabilitySumTolerance, consistencyTolerance, odds, teamCodes, liveDetails, historyImport,
+  const { database, probabilitySumTolerance, consistencyTolerance, bookingBudget, odds, teamCodes, liveDetails, historyImport,
     footballResponseArchive, coordinatedFootball, preMatchBatch, officialBestPick, footballScheduler, budgets, analytics, forecasts, football,
     ...unresolvedChoices } = policy.choices;
   assert.deepEqual(forecasts, { sourceOrder: "ai-first", apiFallbackEnabled: false, aiPromotionRef: null, sparsePriorCohorts: [] });
@@ -235,11 +237,12 @@ test("the complete documented environment example parses safely without approval
   assert.deepEqual(analytics, { enabled: true, adminUsername: null, retentionDays: null, geoSource: "timezone" });
   const { aiBillingMode, ...unresolvedBudgets } = budgets;
   assert.equal(aiBillingMode, "capped");
+  assert.deepEqual(bookingBudget, { daily: 0, monthly: 0, reserve: 2 });
   const { existingPrepaid, ...unresolvedFootball } = football;
   assert.equal(existingPrepaid, false);
   assertUnresolved({ ...unresolvedChoices, budgets: unresolvedBudgets, football: unresolvedFootball });
   // Odds imports default off, with no bookmaker or display-rights reference assumed (052).
-  assert.deepEqual(odds, { enabled: false, slipRefreshEnabled: false, bookmakerId: null, fallbackBookmakerIds: [], bookmakerScope: "primary", rightsRef: null });
+  assert.deepEqual(odds, { enabled: false, bookmakerId: null, fallbackBookmakerIds: [], bookmakerScope: "primary", rightsRef: null });
   // Team codes are on by default; the live runner's spare-quota gate still keeps them off on Free and slow plans.
   assert.deepEqual(teamCodes, { enabled: true });
   assert.deepEqual(liveDetails, { enabled: false });
@@ -409,15 +412,13 @@ test("odds imports default off, need one documented bookmaker and never assume d
   policyError(() => parseRuntimePolicy({ GOAL_HINT_ODDS_IMPORT_ENABLED: "true" }), ["GOAL_HINT_ODDS_BOOKMAKER_ID"]);
   for (const value of ["0", "-1", "1.5", "eight"]) policyError(() => parseRuntimePolicy({ GOAL_HINT_ODDS_BOOKMAKER_ID: value }), ["GOAL_HINT_ODDS_BOOKMAKER_ID"]);
   policyError(() => parseRuntimePolicy({ GOAL_HINT_ODDS_IMPORT_ENABLED: "yes" }), ["GOAL_HINT_ODDS_IMPORT_ENABLED"]);
-  policyError(() => parseRuntimePolicy({ GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED: "yes" }), ["GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED"]);
-  assert.equal(parseRuntimePolicy({ GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED: "true" }).choices.odds.slipRefreshEnabled, true);
   policyError(() => parseRuntimePolicy({ GOAL_HINT_ODDS_BOOKMAKER_SCOPE: "any" }), ["GOAL_HINT_ODDS_BOOKMAKER_SCOPE"]);
   policyError(() => parseRuntimePolicy({ GOAL_HINT_ODDS_IMPORT_ENABLED: "true", GOAL_HINT_ODDS_BOOKMAKER_SCOPE: "all" }), ["GOAL_HINT_ODDS_BOOKMAKER_ID"]);
   const enabled = parseRuntimePolicy({ GOAL_HINT_ODDS_IMPORT_ENABLED: "true", GOAL_HINT_ODDS_BOOKMAKER_ID: "8",
     GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF: "synthetic-odds-rights" });
-  assert.deepEqual(enabled.choices.odds, { enabled: true, slipRefreshEnabled: false, bookmakerId: 8, fallbackBookmakerIds: [], bookmakerScope: "primary", rightsRef: "synthetic-odds-rights" });
+  assert.deepEqual(enabled.choices.odds, { enabled: true, bookmakerId: 8, fallbackBookmakerIds: [], bookmakerScope: "primary", rightsRef: "synthetic-odds-rights" });
   assert.deepEqual(parseRuntimePolicy({ GOAL_HINT_ODDS_BOOKMAKER_SCOPE: "all" }).choices.odds,
-    { enabled: false, slipRefreshEnabled: false, bookmakerId: null, fallbackBookmakerIds: [], bookmakerScope: "all", rightsRef: null });
+    { enabled: false, bookmakerId: null, fallbackBookmakerIds: [], bookmakerScope: "all", rightsRef: null });
   assert.deepEqual(parseRuntimePolicy({ GOAL_HINT_ODDS_BOOKMAKER_FALLBACK_IDS: "9,2,17" }).choices.odds.fallbackBookmakerIds, [9, 2, 17]);
   for (const value of ["0,2", "2,2", "2,", "4294967296", "9007199254740993"]) {
     policyError(() => parseRuntimePolicy({ GOAL_HINT_ODDS_BOOKMAKER_FALLBACK_IDS: value }), ["GOAL_HINT_ODDS_BOOKMAKER_FALLBACK_IDS"]);

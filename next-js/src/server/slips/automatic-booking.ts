@@ -44,6 +44,10 @@ function matchesBookmaker(result: { bookmaker?: { key: string } | undefined; tar
   return (result.target ?? result.bookmaker?.key) === key && (!result.bookmaker || result.bookmaker.key === key);
 }
 
+type CountedBookingEnvelope = z.infer<typeof envelope> & {
+  original_count?: number | null | undefined; selections_count?: number | null | undefined;
+};
+
 export function bookingRequest({ day, target, band }: BookingScope, slip: BuiltSlip, historical = false) {
   const { product, denominator } = bestSlipExactTotal(slip.selections);
   if (!slip.selections.length || slip.selections.length > Math.min(50, target.legLimit) ||
@@ -56,19 +60,11 @@ export function bookingRequest({ day, target, band }: BookingScope, slip: BuiltS
     return { event_id: quote.eventKey, key: quote.outcomeKey, odds };
   }).sort((a, b) => a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0);
   if (new Set(picks.map(p => p.event_id)).size !== picks.length) throw new RangeError("Duplicate booking event.");
-  const body = { bookmaker: target.providerKey, picks, strict: true, accept_odds_change: false };
+  const body = { bookmaker: target.providerKey, picks, strict: true, accept_odds_change: true };
   return { body, id: evidenceFingerprint({ day, country: target.country, body }) };
 }
 
 type BookingRequest = ReturnType<typeof bookingRequest>;
-function matchesTotal(total: number | string, slip: BuiltSlip) {
-  const text = String(total);
-  if (!/^\d{1,201}(?:\.\d{1,4})?$/u.test(text)) return false;
-  const scale = 10n ** BigInt(Math.max(2, text.split(".")[1]?.length ?? 0));
-  const { product, denominator } = bestSlipExactTotal(slip.selections);
-  const [whole, fraction = ""] = text.split(".");
-  return BigInt(whole + fraction.padEnd(2, "0")) === (product * scale * 2n + denominator) / (2n * denominator);
-}
 function matchesResolvedMarket(result: z.infer<typeof resolvedPick>, selection: SlipSelection, bookmaker: string) {
   const { event, market, outcome } = result;
   const binding = providerMarket(selection.family, selection.selection);
@@ -84,7 +80,7 @@ function matchesResolvedMarket(result: z.infer<typeof resolvedPick>, selection: 
     && !!binding.outcome && normalizeProviderOutcome(outcome.canonical) === normalizeProviderOutcome(binding.outcome);
 }
 
-function exactPicks(picks: unknown[], request: BookingRequest, slip: BuiltSlip, readback = false) {
+function exactPicks(picks: unknown[], request: BookingRequest, slip: BuiltSlip) {
   const expected = new Map(request.body.picks.map(pick => [pick.event_id, pick]));
   const selections = new Map(slip.selections.map(pick => [pick.bookingQuote?.eventKey, pick]));
   if (expected.size !== picks.length) return false;
@@ -94,21 +90,20 @@ function exactPicks(picks: unknown[], request: BookingRequest, slip: BuiltSlip, 
     const match = id && expected.get(id), selection = id && selections.get(id);
     if (!id || !match || !selection) return false;
     if (native ? native.key !== match.key : !resolved || !matchesResolvedMarket(resolved, selection, request.body.bookmaker)) return false;
-    if (!readback && parseDecimalOdds(match.odds)?.scaled !== parseDecimalOdds(String(native?.odds ?? resolved?.outcome.odds))?.scaled) return false;
     expected.delete(id);
   }
   return expected.size === 0;
 }
 
-function bookingMatches(result: z.infer<typeof booked>, request: BookingRequest, slip: BuiltSlip) {
+function bookingMatches(result: CountedBookingEnvelope, request: BookingRequest) {
   const total = request.body.picks.length;
-  return matchesBookmaker(result, request.body.bookmaker) && matchesTotal(result.total_odds, slip)
+  return matchesBookmaker(result, request.body.bookmaker) && parseDecimalOdds(String(result.total_odds)) !== null
     && (result.original_count ?? total) === total && (result.selections_count ?? total) === total;
 }
 
 export function verifiedCode(raw: unknown, request: BookingRequest, slip: BuiltSlip) {
   const result = booked.safeParse(raw).data;
-  return result && bookingMatches(result, request, slip) && result.picks && exactPicks(result.picks, request, slip) ? result.code : null;
+  return result && bookingMatches(result, request) && result.picks && exactPicks(result.picks, request, slip) ? result.code : null;
 }
 
 async function proveContents(raw: unknown, request: BookingRequest, slip: BuiltSlip, call: ProviderCall) {
@@ -119,7 +114,7 @@ async function proveContents(raw: unknown, request: BookingRequest, slip: BuiltS
       throw new ProviderStop("inconclusive");
     return null;
   }
-  if (!bookingMatches(result, request, slip)) return null;
+  if (!bookingMatches(result, request)) return null;
   if (result.picks) {
     if (result.picks.length !== request.body.picks.length || result.picks.every(pick =>
       requestPick.safeParse(pick).success || resolvedPick.safeParse(pick).success))
@@ -135,8 +130,8 @@ async function verifyReadback(code: string, request: BookingRequest, slip: Built
     dropped: z.union([z.literal(0), z.array(z.unknown()).length(0)]).nullish() })
     .safeParse(await call("readback", "/view?" + params, 0)).data;
   // Reload prices move independently of the original verified publication quote.
-  return read?.code === code && matchesBookmaker(read, request.body.bookmaker)
-    && exactPicks(read.selections, request, slip, true) ? code : null;
+  return read?.code === code && bookingMatches(read, request)
+    && exactPicks(read.selections, request, slip) ? code : null;
 }
 
 async function bookingOperation(call: ProviderCall, request: BookingRequest) {
@@ -257,9 +252,6 @@ export async function bookCandidate(database: DatabaseRuntime, scope: BookingSco
       throw error;
     }
     if (!["games_not_bookable", "book_failed", "odds_changed"].includes(error.reason)) return { status: "pending", id } as const;
-    if (error.reason === "odds_changed") await database.query(tx => tx.bookmakerAvailability.updateMany({
-      where: { targetId: scope.target.id, OR: slip.selections.map(p => ({ fixtureId: p.fixtureId, outcomeKey: p.bookingQuote!.outcomeKey })) },
-      data: { expiresAt: new Date(), status: "unverified", reason: "price-moved" } }));
     code = null;
   }
   await database.transaction(async tx => {

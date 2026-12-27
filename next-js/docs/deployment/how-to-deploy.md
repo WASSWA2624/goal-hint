@@ -648,11 +648,13 @@ verify policy and the database connection without calling the provider. Disable
 the former production worker before starting the new one. Staging provider jobs
 remain disabled.
 
-In current production, `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` disables
-historical archive imports and forecast-history supplementation while retaining
-current/upcoming fixture discovery, live results and enabled detail polling.
-The private profile also keeps pre-match batch processing disabled because that
-mode requires forecast-history preparation.
+Keep `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` when broad archive imports are
+paused. The daily batch performs its own bounded forecast-history preparation
+for the fixtures in its reporting date, then waits for all linked forecast jobs
+to finish before one bookmaker discovery pass. Enable
+`GOAL_HINT_PRE_MATCH_BATCH_ENABLED=true` in the compatible football and
+publisher profiles together. Hosted staging keeps provider workers disabled;
+use isolated inputs for batch and publisher qualification.
 
 For a release on the same host, verify the candidate with the existing
 launcher's `--check`. Select its versioned directory atomically between Best

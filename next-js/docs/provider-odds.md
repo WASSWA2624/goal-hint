@@ -174,24 +174,16 @@ and backlog. It includes request count, duration and p95 age for observed prices
 A verified empty response establishes the outcome of that check at its recorded
 time. Coverage with the provider can change on later checks.
 
-### Targeted refresh for Best Slips
+### Reusing stored prices for daily slips
 
-With `GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED=true`, the football worker schedules
-`odds.slips-refresh` at `:25` and `:55` Kampala time for the next half-hour
-publication slot. The job checks upcoming fixtures within the six-hour release
-window. It looks for eligible fixtures with qualified featured forecasts and
-missing or stale exact prices. The publisher checks prior fixture allocations
-when forming slips. Each slot can issue up to 12
-fixture-scoped `/odds` requests, one per selected fixture, under the shared
-spare-quota gate. It prioritizes fixtures without a completed check in the past
-three hours, then checks the least recently checked fixtures if capacity remains.
-The provider publishes pre-match updates on its own three-hour cadence.
-
-Fixture-scoped receipts verify the provider fixture selector and the occurrence.
-They apply the existing atomic price storage and authority checks. An empty
-result confirms the check without withdrawing prices for the date. The broad
-date sweeps, catalogs and historical imports run separately.
-The matching publication slot waits for the targeted job's durable success.
+The daily batch stores date odds before publication and reuses the completed
+receipt across preparation retries. Once the forecast jobs finish, bookmaker
+discovery runs once against the stored prices and forecasts. The publisher
+reads the sealed support and quote evidence; it makes no fixture-price request
+and does not repeat bookmaker discovery for a publication slot. Stored prices
+remain eligible throughout the seven-day supported fixture horizon, subject
+to explicit withdrawal, fixture reschedule and provider-clock validation.
+See the [daily publication flow](daily-slip-publications.md#daily-batch-launcher).
 
 ### Append-only chain
 

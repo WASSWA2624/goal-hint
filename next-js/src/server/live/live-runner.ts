@@ -18,7 +18,6 @@ import { resultCadence } from "../results/result-sync-policy.ts";
 import { DAILY_SELECTION_TYPE, dailySelectionEnvelope, HOURLY_SELECTION_TYPE, hourlySelectionEnvelope, latestHourlySelectionOccurrence } from "../selection/selection-trigger.ts";
 import { latestOddsSlot, oddsHistoryScheduleEnvelopes, oddsScheduleEnvelopes, releasedBatchOddsSlot } from "../odds/odds-jobs.ts";
 import { latestOddsReconciliationSlot, oddsReconciliationEnvelope } from "../odds/odds-reconciliation.ts";
-import { dueSlipOddsRefreshSlot, slipOddsRefreshEnvelope } from "../odds/slip-odds-refresh-slot.ts";
 import { latestTeamCodesSlot, teamCodesEnvelope, TEAM_CODES_SLOT_MS } from "../teams/team-code-jobs.ts";
 import { LiveAccountError } from "./live-account.ts";
 import { FORECAST_RECOVERY_INTERVAL_MS } from "../refresh/forecast-orchestration.ts";
@@ -44,19 +43,6 @@ function accountRetryDelay(error: unknown, failures: number) {
   if (reason(error) === "settling") return MAINTENANCE_INTERVAL_MS;
   const backoff = Math.min(10 * MINUTE, MINUTE * 2 ** Math.min(failures - 1, 4));
   return Math.max(Math.round(backoff * (0.75 + 0.25 * Math.random())), error instanceof LiveAccountError ? error.retryAfterMs ?? 0 : 0);
-}
-
-async function scheduleSlipOddsRefresh(runtime: LiveRuntime, now: number, previous: number | null, log: (event: LiveEvent) => void) {
-  const slot = !runtime.preMatchBatch && runtime.odds.slipRefreshEnabled ? dueSlipOddsRefreshSlot(now) : null;
-  if (slot === null || slot === previous) return previous;
-  try {
-    const job = await runtime.enrichment.registry.enqueue(runtime.queue, slipOddsRefreshEnvelope(slot));
-    log({ event: "slip-odds-refresh-scheduled", publicationSlot: new Date(slot).toISOString(), state: job.state });
-    return slot;
-  } catch (error) {
-    log({ event: "slip-odds-refresh-schedule-failed", reason: reason(error) });
-    return previous;
-  }
 }
 
 /** Batch handoffs must keep their own cadence while settlement or provider maintenance is in flight. */
@@ -97,7 +83,7 @@ export async function schedulePreMatchBatches({ preMatchBatch, queue }: Pick<Liv
 /** Maintenance cadence: provider-day rollover, fixture selection schedules, result
  * polling ownership, settlement and cache recovery. Visitor requests trigger none of it. */
 async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () => void, log: (event: LiveEvent) => void,
-  localFootball: boolean, slipOddsRefreshScheduled: number | null) {
+  localFootball: boolean) {
   let accountCheckedAt = Date.now(), scheduled = 0, pollerCheckedAt = 0, oddsScheduled = 0, teamCodesScheduled = 0;
   let accountRetryAt = 0, accountFailures = 0;
   let heartbeatAt = 0;
@@ -126,7 +112,6 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
         accountNotificationsFor(runtime.database).maybeSweep();
       }
       const now = Date.now(), day = runtime.quota.current();
-      slipOddsRefreshScheduled = await scheduleSlipOddsRefresh(runtime, now, slipOddsRefreshScheduled, log);
       if (now >= accountRetryAt && (!day || now - accountCheckedAt >= 10 * MINUTE)) {
         try {
           const next = await runtime.quota.refresh(); accountCheckedAt = now;
@@ -407,7 +392,6 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
       // `oddsSwitch` true with `odds` false means the owner enabled imports but this plan is not eligible; the same
       // holds for `teamCodesSwitch` and `teamCodes`, which share the odds spare.
       odds: runtime.odds.enabled, oddsSwitch: policy.choices.odds.enabled, oddsSpare: workload.odds.spare,
-      slipOddsRefresh: runtime.odds.slipRefreshEnabled,
       teamCodes: runtime.teamCodes.enabled, teamCodesSwitch: policy.choices.teamCodes.enabled,
       liveDetails: workload.liveDetails.eligible, liveDetailsSwitch: policy.choices.liveDetails.enabled,
       liveDetailsRequests: workload.liveDetails.requests, historyImport: runtime.enrichment.historyEnabled });
@@ -435,8 +419,6 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
       } }).run(stop));
     // One dedicated enrichment worker for odds, team codes and history. It runs even while imports are off so queued jobs drain
     // or expire, one at a time, so the shared spare-quota gate is never checked by two jobs at once.
-    // A cron start at :25 or :55 queues the refresh before the enrichment worker can claim older work.
-    const slipOddsRefreshScheduled = await scheduleSlipOddsRefresh(runtime, Date.now(), null, log);
     const enrichmentWorker = createJobWorker({ queue: runtime.queue, registry: runtime.enrichment.registry, ownerId: randomBytes(32).toString("hex"),
       pollMs: 10_000, onEvent: (event) => {
         if (event.kind !== "claimed") log({ event: `enrichment-job-${event.kind}`, jobId: event.jobId?.slice(0, 12) ?? null, reason: event.reason });
@@ -445,7 +427,7 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
       if (result) log({ event: "odds-retained-projected", ...result });
     }, (error) => log({ event: "odds-retained-projection-failed", reason: reason(error) }));
     const tasks = [...workers, enrichmentWorker, storedOdds, schedulePreMatchBatches(runtime, stop, log),
-      maintain(runtime, stop, () => epoch.abort(), log, localFootball, slipOddsRefreshScheduled).finally(() => epoch.abort())];
+      maintain(runtime, stop, () => epoch.abort(), log, localFootball).finally(() => epoch.abort())];
     let failed = false;
     try { await Promise.all(tasks); }
     catch (error) {

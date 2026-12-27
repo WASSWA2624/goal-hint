@@ -13,7 +13,7 @@ import { readFootballCoverage } from '../src/server/admin/football-coverage.ts';
 import { createJobWorker } from '../src/server/jobs/job-worker.ts';
 import { selectionTriggerBounds } from '../src/server/live/live-plan.ts';
 import { latestSelectionOccurrence } from '../src/server/live/live-runner.ts';
-import { createLiveRuntime, forecastHistoryPreparationAllowed } from '../src/server/live/live-runtime.ts';
+import { batchForecastHistoryPreparationAllowed, createLiveRuntime, forecastHistoryPreparationAllowed } from '../src/server/live/live-runtime.ts';
 import { createMatchFeedService } from '../src/server/matches/feed-service.ts';
 import { latestOddsSlot, ODDS_CATALOG_TYPE, ODDS_IMPORT_TYPE, ODDS_SWEEP_MS, oddsImportEnvelope, oddsScheduleEnvelopes,
   oddsSlotDates } from '../src/server/odds/odds-jobs.ts';
@@ -68,6 +68,15 @@ test('historical forecast fetching requires the history-import switch and coordi
   assert.equal(forecastHistoryPreparationAllowed(true, true, false, true), false);
   assert.equal(forecastHistoryPreparationAllowed(true, true, true, false), false);
   assert.equal(forecastHistoryPreparationAllowed(true, true, true, true), true);
+});
+
+test('daily batch can prepare forecast history without enabling broad archive imports', () => {
+  assert.equal(batchForecastHistoryPreparationAllowed(false, false, true, true, true), false);
+  assert.equal(batchForecastHistoryPreparationAllowed(false, true, true, true, true), true);
+  assert.equal(batchForecastHistoryPreparationAllowed(false, true, false, true, true), false);
+  assert.equal(batchForecastHistoryPreparationAllowed(false, true, true, false, true), false);
+  assert.equal(batchForecastHistoryPreparationAllowed(false, true, true, true, false), false);
+  assert.equal(batchForecastHistoryPreparationAllowed(true, false, true, true, true), true);
 });
 
 test('the live runtime imports, publishes fallback forecasts and serves them through the public feed', { timeout: 420_000 }, async (t) => {

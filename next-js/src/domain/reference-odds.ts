@@ -1,7 +1,9 @@
 import { parseDecimalOdds } from "./odds.ts";
 import type { GoalMarketPeriod } from "./score-distribution-markets.ts";
 
-export const preMatchReferenceOddsFreshMs = 12 * 60 * 60_000;
+const DAY = 24 * 60 * 60_000;
+/** Stored pre-match prices remain reusable throughout the supported seven-day fixture horizon. */
+export const preMatchReferenceOddsFreshMs = 7 * DAY;
 
 export type ReferenceOddsSelection = Readonly<{
   fixtureId: string;

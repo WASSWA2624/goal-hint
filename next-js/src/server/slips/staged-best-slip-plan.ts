@@ -203,7 +203,7 @@ export async function activateBestSlipPlan({ database, competitionIds = [], veri
   if (plan.version === 5) {
     const pools = await readPools(database, plan);
     return publishVerified({ database, verifyPublicOdds, competitionIds, day: window.date, runId: plan.runId,
-      deadline: Math.min(window.deadlineAt, slot.nextAt), staged: true, now }, pools);
+      deadline: window.deadlineAt, staged: true, now }, pools);
   }
   // Legacy plan readers remain available for historical diagnostics. They cannot authorize new codes.
   return { ...unavailable, unavailableReason: "plan-missing" };
@@ -232,9 +232,7 @@ export async function runPreMatchSlipPublisher({ windowForDate, activate, signal
       if (result.status === "unavailable") {
         due = Math.min(at + 5_000, end);
       } else {
-        const nextSlot = bestSlipPublicationHour(at).nextAt;
-        if (nextSlot < end) due = nextSlot;
-        else completed = date;
+        completed = date;
       }
       previous = result;
     } else if (once) onResult({ day: date, status: "unavailable", unavailableReason: "outside-window" });

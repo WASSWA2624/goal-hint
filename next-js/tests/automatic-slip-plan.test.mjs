@@ -6,7 +6,7 @@ import { preMatchBatchWindow } from '../src/domain/pre-match-batch.ts';
 import { buildStagedBestSlips } from '../src/domain/staged-best-slips.ts';
 import { preMatchBatchStageEnvelope } from '../src/server/football/pre-match-batch-job.ts';
 import { durableJobId } from '../src/server/jobs/job-input.ts';
-import { activateBestSlipPlan, fitStagedSlipPlan } from '../src/server/slips/staged-best-slip-plan.ts';
+import { activateBestSlipPlan, fitStagedSlipPlan, runPreMatchSlipPublisher } from '../src/server/slips/staged-best-slip-plan.ts';
 import { editorialFixtureId, pricedEditorialSelection } from './helpers/best-slip-publication-fixtures.mjs';
 
 const window = preMatchBatchWindow('2026-12-25');
@@ -83,4 +83,28 @@ test('a tight plan byte budget retains the highest-ranked slip from each band be
 
   const result = await activate(JSON.parse(text), async () => ({ status: 'published', appended: 1 }));
   assert.equal(result.unavailableReason, "plan-missing");
+});
+
+test('the batch publisher retries an incomplete all-band pass and stops after one completed pass', async () => {
+  let now = Date.parse(`${window.date}T01:45:00+03:00`), attempts = 0;
+  const controller = new AbortController(), reports = [];
+  await runPreMatchSlipPublisher({
+    windowForDate: date => preMatchBatchWindow(date),
+    async activate(activeWindow) {
+      assert.equal(activeWindow.date, window.date);
+      attempts++;
+      return attempts === 1 ? { day: window.date, status: 'unavailable' }
+        : { day: window.date, status: 'published', newSlips: 4 };
+    },
+    signal: controller.signal, once: false,
+    onResult(result) { reports.push(result); if (result.status === 'published') controller.abort(); },
+    now: () => now,
+    async wait(milliseconds, signal) {
+      assert.equal(signal, controller.signal);
+      assert.equal(milliseconds, 5_000);
+      now += milliseconds;
+    },
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(reports.map(({ status }) => status), ['unavailable', 'published']);
 });

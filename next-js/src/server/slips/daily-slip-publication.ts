@@ -1,15 +1,13 @@
 import "server-only";
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { scheduledBestSlipBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
+import type { BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipGenerationOpen, bestSlipGenerationWindow, bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
 import type { buildHourlyBestSlips } from "../../domain/best-slips.ts";
 import { getReportingDayBounds, type ReportingDate } from "../../domain/calendar.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
-import type { SlipOddsRefreshStatus } from "../odds/slip-odds-refresh-slot.ts";
 import { provenTrue } from "../shared/authority-proof.ts";
 import { publishStoredSlot } from "./automatic-publication.ts";
-import { recordScheduledBandRun } from "./scheduled-band-run.ts";
 
 type BandSearch = ReturnType<typeof buildHourlyBestSlips>;
 type BandPublicationResult = Readonly<{
@@ -17,7 +15,7 @@ type BandPublicationResult = Readonly<{
   fixturesWithoutForecast: number; forecastFixturesWithoutQualifiedOffer: number; priorFixtureConflicts: number;
   feasibleBeforeAllocation: number; selected: number; published: number; fixtureConflicts: number;
   searchLimited: boolean; search?: BandSearch["searchDiagnostics"]; failedAt?: "state" | "cohort" | "search" | "append" | "record";
-  reason: "published" | "partially-published" | "already-published" | "no-eligible-fixtures" | "no-eligible-prices" | "odds-refresh-unavailable" |
+  reason: "published" | "partially-published" | "already-published" | "no-eligible-fixtures" | "no-eligible-prices" |
     "no-eligible-slip" | "search-limited" | "fixture-conflict" | "eligibility-recheck" |
     "outside-window" | "unavailable";
 }>;
@@ -28,27 +26,12 @@ export type DailySlipPublicationResult = Readonly<{ day: string; status:
   bandResults?: readonly BandPublicationResult[];
   stagedBandResults?: readonly StagedBandPublicationResult[];
   unavailableReason?: "outside-window" | "process-incomplete" | "plan-missing" | "append-unavailable" | "deadline" | "activation-failed";
-  oddsRefresh?: Readonly<{ publicationSlot: string; status: SlipOddsRefreshStatus }>;
 }>;
 
 export type StagedBandPublicationResult = Readonly<{
   band: BestSlipOddsBand; planned: number; published: number; searchLimited?: boolean;
   reason: "published" | "partially-published" | "already-published" | "no-planned-slip" | "eligibility-recheck" | "unavailable";
 }>;
-
-function bandRun(day: ReportingDate, band: BestSlipOddsBand, reason: BandPublicationResult["reason"]): BandPublicationResult {
-  return { day, band, reason, eligibleFixtures: 0, exactOffers: 0, fixturesWithoutForecast: 0, forecastFixturesWithoutQualifiedOffer: 0,
-    priorFixtureConflicts: 0, feasibleBeforeAllocation: 0, selected: 0, published: 0, fixtureConflicts: 0,
-    searchLimited: false };
-}
-
-export async function recordBlockedScheduledSlipSlot(database: DatabaseRuntime, slotAt: number) {
-  const { day } = bestSlipPublicationHour(slotAt);
-  if (!bestSlipGenerationOpen(day, slotAt)) return [];
-  const bandResults = scheduledBestSlipBands.map(({ storageId }) => bandRun(day, storageId, "odds-refresh-unavailable"));
-  await Promise.allSettled(bandResults.map(outcome => recordScheduledBandRun(database, slotAt, outcome)));
-  return bandResults;
-}
 
 export function createDailySlipPublisher({ database, competitionIds, verifyPublicOdds }: Readonly<{
   database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds: () => boolean;

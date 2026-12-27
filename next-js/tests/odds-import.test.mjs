@@ -553,7 +553,7 @@ test('batch targets unchecked fixtures with evidence of odds coverage ahead of r
   assert.equal(result.deferred, 1);
 });
 
-test('released-batch reconciliation targets aging or missing prices within the released kickoff scope', async () => {
+test('released-batch reconciliation targets missing prices without refreshing saved odds', async () => {
   const policy = oddsPolicy(), policyHash = oddsPolicyHash(policy), window = preMatchBatchWindow(getReportingDate(NOW));
   const fixture = (externalId, minutes, cycleOverrides = {}) => {
     const kickoff = new Date(NOW + minutes * 60_000);
@@ -613,7 +613,7 @@ test('released-batch reconciliation targets aging or missing prices within the r
   const result = await select(NOW, 24);
   assert.equal(transactions, 1);
   assert.equal(result.captured, 2);
-  assert.deepEqual(result.candidates, [aging, missing, overnight].map(({ externalId, kickoff, activeCycle }) => ({
+  assert.deepEqual(result.candidates, [missing, overnight].map(({ externalId, kickoff, activeCycle }) => ({
     fixtureId: Number(externalId), kickoffAt: kickoff.getTime(), date: getReportingDate(kickoff.getTime()),
     forecastCutoffAt: activeCycle.cutoffAt.getTime(),
   })));

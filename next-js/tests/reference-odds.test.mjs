@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { reconcileOddsCatalog } from "../src/domain/market-registry.ts";
-import { resolveReferenceOdds } from "../src/domain/reference-odds.ts";
+import { preMatchReferenceOddsFreshMs, resolveReferenceOdds } from "../src/domain/reference-odds.ts";
 import { evidenceFingerprint } from "../src/server/evidence/evidence-input.ts";
 import { inPlayReferencePrice } from "../src/server/odds/in-play-odds-read.ts";
 import { oddsValuesHash } from "../src/server/odds/odds-mysql-store.ts";
@@ -14,6 +14,19 @@ const under = { fixtureId, phase: "pre-match", period: "full-time", marketId: 5,
 const at = 1_000_000, policy = { asOf: at, freshnessMs: 100_000, preferredBookmakerId: 8, fallbackBookmakerIds: [12, 3] };
 const offer = (bookmakerId, recent = 1000, patch = {}) => ({ ...under, bookmakerId, sourceId: `api-football:bookmaker:${bookmakerId}`,
   price: "1.87", observedAt: at - recent, checkedAt: at - recent, providerUpdatedAt: null, state: "open", ...patch });
+
+test("saved pre-match odds remain reusable across the full seven-day fixture horizon", () => {
+  const day = 24 * 60 * 60_000, asOf = 8 * day + 1000, storedAt = asOf - 6 * day;
+  assert.equal(preMatchReferenceOddsFreshMs, 7 * day);
+  const reused = resolveReferenceOdds(under, [offer(8, 6 * day, { observedAt: storedAt, checkedAt: storedAt,
+    providerUpdatedAt: storedAt })], { asOf, freshnessMs: preMatchReferenceOddsFreshMs, preferredBookmakerId: 8 });
+  assert.equal(reused.state, "available");
+  assert.equal(reused.offer.checkedAt, storedAt);
+  const expired = resolveReferenceOdds(under, [offer(8, 7 * day + 1, { observedAt: asOf - 7 * day - 1,
+    checkedAt: asOf - 7 * day - 1, providerUpdatedAt: asOf - 7 * day - 1 })],
+  { asOf, freshnessMs: preMatchReferenceOddsFreshMs, preferredBookmakerId: 8 });
+  assert.equal(expired.reason, "stale");
+});
 
 test("catalog reconciliation accounts for all rows and separates namespaces, mismatches, duplicates and unsupported definitions", () => {
   const extra = { namespace: "pre-match", id: 300, name: "Synthetic player goals total", family: "player-totals", period: "full-time" };

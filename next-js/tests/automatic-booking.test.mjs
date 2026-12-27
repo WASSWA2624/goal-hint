@@ -91,10 +91,10 @@ function pick(index, odds = "2.00", selection = "home-win") {
 }
 const slip = selections => ({ selections, id: "test", totalOdds: "4.00", averageProbability: 0.75, oddsBasis: "bookmaker" });
 
-test("one booking identity, immutable claims and no acceptance of partial, duplicate or repriced codes", async () => {
+test("one booking identity, immutable claims and repriced codes require the same supported sections", async () => {
   const s = slip([pick(1), pick(2)]), request = bookingRequest(scope, s);
   assert.equal(request.body.strict, true);
-  assert.equal(request.body.accept_odds_change, false);
+  assert.equal(request.body.accept_odds_change, true);
   assert.equal(bookingRequest(scope, slip([pick(2), pick(1)])).id, request.id);
   assert.notEqual(bookingRequest(scope, slip([pick(1, "2.01"), pick(2)])).id, request.id);
   assert.equal(claimIdentity(pick(1)), claimIdentity(pick(1, "2.05")));
@@ -115,6 +115,9 @@ test("one booking identity, immutable claims and no acceptance of partial, dupli
         kind: "result_3way", subject: "any", line: null },
       outcome: { canonical: "home", odds: selection.odds } })) };
   assert.equal(verifiedCode(live, request, s), success.code);
+  const repriced = { ...live, total_odds: "3.36", picks: live.picks.map(pick => ({ ...pick,
+    outcome: { ...pick.outcome, odds: "1.64" } })) };
+  assert.equal(verifiedCode(repriced, request, s), success.code);
   const direct = { ...live, target: { key: "betpawa" }, picks: live.picks.map(p => ({ ...p,
     event: { id: p.event.id, home: "", away: "", league: "", kickoff: "" } })) };
   assert.equal(verifiedCode(direct, request, s), success.code);
@@ -131,10 +134,10 @@ test("one booking identity, immutable claims and no acceptance of partial, dupli
     { ...right, market: { ...right.market, subject: "away" } },
     { ...right, outcome: { canonical: "away", odds: right.outcome.odds } }])
     assert.equal(verifiedCode({ ...live, picks: [live.picks[0], replacement] }, request, s), null);
-  for (const change of [{ verified: false }, { success: false }, { code: " " }, { failures: [{}] }, { total_odds: "4.01" },
+  for (const change of [{ verified: false }, { success: false }, { code: " " }, { failures: [{}] }, { total_odds: "not-an-odd" },
     { bookmaker: { key: "another" } }, { picks: [a] }, { picks: [a, a] }, { picks: [a, b, b] },
-    { picks: [a, { ...b, odds: "2.01" }] }, { picks: [a, { ...b, key: a.key }] }])
-    assert.equal(verifiedCode({ ...success, ...change }, request, s), null);
+    { picks: [a, { ...b, key: a.key }] }])
+    assert.equal(verifiedCode({ ...success, ...change }, request, s), null, JSON.stringify(change));
   const calls = [];
   const recovered = await reconcile(async (action, path) => {
     calls.push(action);

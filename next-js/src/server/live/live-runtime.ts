@@ -101,15 +101,11 @@ import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
 import { createOddsJobDefinitions, latestOddsSlot, oddsHistoryDeadline, oddsHistoryScopeId, oddsQuotaAllows, releasedBatchOddsSlot,
   ODDS_PROVIDER_WINDOW_MS, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS,
   type OddsQuotaUsage, type OddsJobDependencies } from "../odds/odds-jobs.ts";
-import { createOddsReconciliationCandidates, createOddsReconciliationJob, latestOddsReconciliationSlot,
-  ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
+import { createOddsReconciliationCandidates, createOddsReconciliationJob, ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
 import { createMysqlOddsStore } from "../odds/odds-mysql-store.ts";
 import { storedPreMatchCatalogCoverage } from "../odds/bookmaker-odds-read.ts";
 import { oddsPolicyHash } from "../odds/odds-input.ts";
 import { createOddsImportService } from "../odds/odds-service.ts";
-import { createSlipOddsRefreshCandidates } from "../odds/slip-odds-refresh-candidates.ts";
-import { createSlipOddsRefreshJob, slipOddsRefreshRequestTimeoutMs } from "../odds/slip-odds-refresh-job.ts";
-import { SLIP_ODDS_REFRESH_WAIT_MS } from "../odds/slip-odds-refresh-slot.ts";
 import { createInPlayOddsPoller } from "../odds/in-play-odds-service.ts";
 import { createTeamCodeJobDefinitions } from "../teams/team-code-jobs.ts";
 import { createMysqlTeamCodeStore } from "../teams/team-code-mysql-store.ts";
@@ -201,6 +197,11 @@ export type LiveRuntimeOverrides = Readonly<{
 export function forecastHistoryPreparationAllowed(historyImportsEnabled: boolean, coordinated: boolean,
   localFirstForecasts: boolean, historyAdapterAvailable: boolean) {
   return historyImportsEnabled && coordinated && localFirstForecasts && historyAdapterAvailable;
+}
+
+export function batchForecastHistoryPreparationAllowed(historyImportsEnabled: boolean, batchEnabled: boolean, coordinated: boolean,
+  localFirstForecasts: boolean, historyAdapterAvailable: boolean) {
+  return (historyImportsEnabled || batchEnabled) && coordinated && localFirstForecasts && historyAdapterAvailable;
 }
 
 /** Composes the prediction cascade on shared durable stores. */
@@ -353,7 +354,10 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       transactionTimeoutMs: 120_000, ...(coordinated ? { sealFixtureResults: true } : {}),
       ...(localEvidence ? { sealTeamHistory: true } : {}) });
     const importer = createFootballCatalogImporter({ adapter, store: catalog, authority: authorities.catalog });
-    const forecastHistory = forecastHistoryPreparationAllowed(archiveEnabled, coordinated, localFirstForecasts, historyAdapter !== null) && historyAdapter
+    // The daily batch needs one bounded history-preparation pass for its forecasts even when
+    // broad archive imports are disabled. The general history job remains separately gated below.
+    const forecastHistory = batchForecastHistoryPreparationAllowed(archiveEnabled, batchPolicy.enabled, coordinated,
+      localFirstForecasts, historyAdapter !== null) && historyAdapter
       ? createForecastHistoryPreparation({
       database, queue, competitionIds: policy.choices.competitionIds ?? [], retentionEvidenceRef: refs.retention,
       importer: createFootballCatalogImporter({ adapter: historyAdapter,
@@ -751,7 +755,6 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
 
     // Odds (052): imported only when the owner enables them AND the verified plan leaves spare ordinary quota.
     // A separate registry runs on its own worker, so odds never occupy refresh or cutoff workers.
-    const slipOddsRefreshEnabled = oddsEnabled && policy.choices.odds.slipRefreshEnabled;
     const hostedOddsArchive = oddsEnabled && privateRetention && (productionTarget || syntheticArchive);
     const resumePricePages = oddsEnabled;
     const oddsStore = createMysqlOddsStore(database, { async onPreMatchReceipt(tx, receipt) {
@@ -765,8 +768,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       bounds: (request) => {
         if (request.fixtureId !== undefined) {
           const providerDay = quota.current() ?? oddsFail("unavailable");
-          const timeoutMs = request.reconciliationDeadlineAt === undefined ? slipOddsRefreshRequestTimeoutMs : ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS;
-          const slotEnd = request.reconciliationDeadlineAt ?? request.slot + SLIP_ODDS_REFRESH_WAIT_MS;
+          const timeoutMs = ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS;
+          const slotEnd = request.reconciliationDeadlineAt ?? request.slot + timeoutMs;
           const deadline = utcInstantFromEpochMilliseconds(Math.min(slotEnd, Date.now() + timeoutMs, providerDay.endsAt));
           return oddsFixtureBounds(deadline, timeoutMs);
         }
@@ -844,13 +847,6 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         ...(overrides.onHistoricalOdds ? { report: overrides.onHistoricalOdds } : {}) } } : {}),
       maxRequests: (kind) => oddsMaxRequests(kind, workload.odds.maxPages) });
     const oddsRegistry = createJobRegistry(oddsDefinitions);
-    const slipOddsRefresh = createSlipOddsRefreshJob({
-      enabled: () => !batchPolicy.enabled && slipOddsRefreshEnabled && authorities.odds.verifyPublicDisplay(),
-      policy: () => odds ?? oddsFail("unverified-policy"),
-      candidates: odds ? createSlipOddsRefreshCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds })
-        : async () => [],
-      usage: oddsUsage, allowance: enrichmentAllowance, service: oddsService,
-    });
     const oddsReconciliation = createOddsReconciliationJob({ enabled: ({ slot, intervalMs }) =>
       oddsRecoveryEnabled && (!batchPolicy.enabled || isReleasedBatchOddsSlot(slot, intervalMs)),
       policy: () => odds ?? oddsFail("unverified-policy"),
@@ -909,15 +905,6 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
             service, store: batchStore, usage: oddsUsage, allowance: enrichmentAllowance, maxRequests: oddsMaxRequests("bets", 1) });
           await collectPreMatchBatchDateOdds(window, context, { database, providerDay, policy: odds, service, usage: oddsUsage,
             allowance: enrichmentAllowance });
-          const targets = createOddsReconciliationCandidates({ database, competitionIds: policy.choices.competitionIds ?? [], policy: odds,
-            batchScope: { window, officialPolicy: officialBestPick.policy } });
-          const reconciliation = createOddsReconciliationJob({ enabled: () => true, policy: () => odds,
-            candidates: targets, usage: oddsUsage, allowance: enrichmentAllowance, service, batchRoundId: roundId,
-            ...(overrides.onOddsReconciliation ? { report: overrides.onOddsReconciliation } : {}),
-          });
-          const intervalMs = settings.oddsReconciliationMs;
-          const slot = latestOddsReconciliationSlot(Date.now(), intervalMs);
-          if (collectUntil - Date.now() > ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) await reconciliation.handle({ slot, intervalMs }, context);
         },
         async collectHistory(window, context) {
           if (window.prepareDeadlineAt <= Date.now()) return;
@@ -1024,9 +1011,9 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       } : {},
     });
     // The same worker serializes these gates. Odds and team codes claim before the archive.
-    const enrichmentRegistry = createJobRegistry([...oddsDefinitions, slipOddsRefresh, oddsReconciliation, ...teamCodeDefinitions, historyJob,
+    const enrichmentRegistry = createJobRegistry([...oddsDefinitions, oddsReconciliation, ...teamCodeDefinitions, historyJob,
       ...(forecastHistory ? [{ ...forecastHistory.definition, eligible: async (payload: unknown, signal: AbortSignal) =>
-        collectingBatch() === null && forecastHistory.definition.eligible(payload, signal) }] : []),
+        archiveEnabled && collectingBatch() === null && forecastHistory.definition.eligible(payload, signal) }] : []),
       ...(currentDayContext ? [currentDayContext] : [])]);
     const retainInPlayOdds = coordinated || hostedOddsArchive;
     const inPlayOdds = localFootball || retainInPlayOdds ? createInPlayOddsPoller({
@@ -1108,7 +1095,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
       resultPoller, liveMatchPoller, inPlayOdds, day,
       coordinated, forecastConcurrency, forecastRecovery, localFirstForecasts, apiFallbackEnabled, currentDayContextEnabled: currentDayContext !== null,
       preMatchBatch: batchDefinition ? { windowForDate: batchWindowForDate, definition: batchDefinition } : null,
-      odds: Object.freeze({ enabled: oddsEnabled, slipRefreshEnabled: slipOddsRefreshEnabled, recoveryEnabled: oddsRecoveryEnabled,
+      odds: Object.freeze({ enabled: oddsEnabled, recoveryEnabled: oddsRecoveryEnabled,
         registry: oddsRegistry, horizonDays: workload.odds.dates,
         sweepMs: settings.oddsSweepMs, reconciliationMs: settings.oddsReconciliationMs,
         bookmakerScope: odds?.bookmakerScope,
@@ -1117,7 +1104,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         // Write-time staleness needs no provider call, so it runs even while imports are off.
         expire: (limit: number) => oddsService.expire(odds?.freshnessMs ?? ODDS_FRESHNESS_MS, limit) }),
       teamCodes: Object.freeze({ enabled: teamCodesEnabled, registry: teamCodesRegistry }),
-      enrichment: Object.freeze({ registry: enrichmentRegistry, historyEnabled: productionHistory, forecastHistoryEnabled: forecastHistory !== null }),
+      enrichment: Object.freeze({ registry: enrichmentRegistry, historyEnabled: productionHistory,
+        forecastHistoryEnabled: archiveEnabled && forecastHistory !== null }),
       now: () => utcInstantFromEpochMilliseconds(Date.now()), close });
   } catch (error) { await close().catch(() => {}); throw error; }
 }

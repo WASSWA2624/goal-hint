@@ -72,7 +72,7 @@ test('malformed prices, future or stale quotes, invalid probabilities and invali
   const base = selection(6, 181, '2.00', 0.99);
   const candidates = [...bad, { ...base, odds: '1.00' }, { ...base, odds: 'not-odds' }, { ...base, odds: '3.00' },
     { ...base, kickoffAt: NaN }, { ...base, forecast: { ...base.forecast, publishedAt: midnight + 1 } },
-    selection(7, 185, '2.00', 0.95, { at: midnight - 86_400_000 }),
+    selection(7, 185, '2.00', 0.95, { at: midnight - 8 * 86_400_000 }),
     { ...base, offer: { ...base.offer, observedAt: midnight + 1 } },
     { ...base, offer: { ...base.offer, providerUpdatedAt: midnight + 1 } },
     { ...base, offer: { ...base.offer, checkedAt: midnight + 1 } }];

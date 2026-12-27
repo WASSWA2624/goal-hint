@@ -9,16 +9,15 @@ have separate workflows.
 
 Automatic booking is deployed. The first Uganda slot on 27 December Kampala time evaluated all five bands and found no qualifying combination. [Rollout and fixture audit](../../implementation-docs/deployment-and-version-control.md#27-december-betpawa-uganda-rollout).
 
-Production currently invokes the publisher once daily at 02:00 Kampala after
-the ordinary forecast/odds cadence and successful targeted odds refresh for
-that exact slot. Staging has no hosted publisher runtime. The invocation reads
-saved forecast and current odds records, completes discovery for its eligible
-stored cohort, then searches overlapping 30-minute kickoff buckets. It only
-accepts a combination whose first-to-last kickoff span is under 60 minutes.
-All five bands are attempted in the same pass; a band can remain empty if no
-combination qualifies. The current pipeline does not guarantee a current
-forecast and odds quote for every scheduled fixture. The publication cutoff
-remains 02:30 Kampala.
+The daily batch prepares the Kampala reporting day, starts forecast jobs,
+stores the date odds and catalogs, and waits until every linked forecast job
+is terminal. It then performs bookmaker discovery once and seals the supported
+selections. The publisher reads that sealed result and makes one generation
+and publication pass across all five bands, ordered by kickoff windows. It
+does not refresh prices or repeat bookmaker discovery during publication.
+Incomplete forecasts, missing odds or unsupported sections remain ineligible.
+Staging has no hosted publisher runtime; batch and publisher changes are
+qualified with isolated tests. The cutoff remains 02:30 Kampala.
 
 In Africa/Kampala the [publication clock](../src/domain/best-slip-publication-hour.ts) admits writes from midnight through 02:30 exclusive for kickoffs from 03:00 through 03:00 the next day exclusive. The [stored cohort](../src/server/slips/automatic-cohort.ts) pages by kickoff and fixture. Each leg requires a current qualified Local Engine forecast, at least 75% win probability, a verified fresh source offer and 30 minutes of lead. Official decision checks, competition, lifecycle, schedule, price and rights checks still apply. The separate default bookmaker quote sets the actual leg price.
 
@@ -28,13 +27,13 @@ Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity).
 
 ### Publication and diagnostics
 
-BetPawa searches omit the remote league filter. Discovery and booking verification compare ordered teams, competition and kickoff locally using explicit competition-specific spellings. Ambiguous events stay unverified. Each matched bookable event with missing markets can receive a filtered lookup within budget. Only remaining priority picks use resolution. A visible forecast awaiting an update can supply discovery keys when current odds exist. Automatic slip selection still requires a current forecast. Direct bookings accept structured bookmaker targets and exact event IDs with canonical outcomes. Recovery checks the operation, verified receipt and every native selection before reclaiming a previously rejected booking. Reload prices may differ from the original band quote.
+BetPawa searches omit the remote league filter. Discovery and booking verification compare ordered teams, competition and kickoff locally using explicit competition-specific spellings. Ambiguous events stay unverified. Each matched bookable event with missing markets can receive a filtered lookup within budget. Only remaining priority picks use resolution. A visible forecast awaiting an update can supply discovery keys when current odds exist. Automatic slip selection still requires a current forecast. Direct bookings accept structured bookmaker targets and exact event IDs with canonical outcomes. Booking allows price movement; verification still requires the same bookmaker and every exact supported section. Recovery checks the operation, verified receipt and every native selection before reclaiming a previously rejected booking.
 
 [Discovery](../src/server/slips/bookmaker-discovery.ts) searches up to 20 fixtures at a time. Events require ordered teams, league and the same instant. Only native exact outcomes qualify. Ambiguous matches and missing lines in a partial response stay unverified. Working entries expire at kickoff, with a five-minute lifetime for inconclusive evidence. Discovery leases combine concurrent work. Completed batches remain available to later slots.
 
 [Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands, searching overlapping 30-minute kickoff buckets with a strict 60-minute maximum span. It searches bounded groups and removes claimed picks between passes. Twelve proposals per pass is a working size. The worker can continue beyond 100 results. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
 
-[Reservations](../src/server/slips/automatic-booking.ts) seal the proposal, then release locks before strict direct booking. The provider limit is the smaller of 50 and the verified leg limit. The request hash covers target, day, country and sorted event, outcome and price payload. The code must prove target, total, exact legs and prices with no failures. Any readback must also prove the same identities. An uncertain attempt stays pending for reconciliation by idempotency key and booking history. Never clear a pending claim to retry a charge. Confirmed failures release claims. The final transaction links code, verification time, scope, shared rank, immutable snapshot, legs and combination. Public cards receive no native keys.
+[Reservations](../src/server/slips/automatic-booking.ts) seal the proposal, then release locks before strict direct booking. The provider limit is the smaller of 50 and the verified leg limit. The request hash covers target, day, country and sorted event, outcome and price payload. Booking accepts a changed price; verification requires the same bookmaker and exact supported sections, with no failed or dropped legs. A readback proves those same identities. An uncertain attempt stays pending for reconciliation by idempotency key and booking history. Never clear a pending claim to retry a charge. Confirmed failures release claims. The final transaction links code, verification time, scope, shared rank, immutable snapshot, legs and combination. Public cards receive no native keys.
 
 ## Schema and operation
 
@@ -97,16 +96,17 @@ With the opt-in batch disabled, use standalone starts at 00:00, 00:30,
 open slot on startup and sleeps until the next overnight run after cutoff.
 Each slot uses stored evidence, discovers missing work and resumes unresolved reservations. All retries must finish within the current slot.
 
-## Opt-in batch launcher
+## Daily batch launcher
 
-Set `GOAL_HINT_PRE_MATCH_BATCH_ENABLED` consistently in the football and
-publisher profiles. Use one supervised `--stored` publisher under the writer
-lock. The [staged publisher](../src/server/slips/staged-best-slip-plan.ts)
-can check every five seconds for the successful process receipt. A half-hour
-one-shot launcher can miss a receipt arriving after 02:00. The next check
-at 02:30 falls outside the publication window.
+Set `GOAL_HINT_PRE_MATCH_BATCH_ENABLED=true` in the football and publisher
+profiles. Keep `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` when broad archive
+imports are not wanted: batch mode performs only its bounded forecast-history
+preparation. Use one supervised `--stored` publisher under the writer lock.
+The [staged publisher](../src/server/slips/staged-best-slip-plan.ts) checks
+every five seconds for the successful process receipt and then consumes the
+single sealed discovery result.
 
-Version five seals a manifest and independently hashed chunks of up to 200 selections under the process lease. Scope, quote keys, prices and forecast references travel together. The initial plan and each new staged reservation must be sealed before 02:29. The completed process receipt and database cutoff remain mandatory. Earlier plans are read-only.
+Version five seals a manifest and independently hashed chunks of up to 200 selections under the process lease. Scope, support keys, stored odds and forecast references travel together. The process starts discovery only after forecast jobs finish. The initial plan and each new staged reservation must be sealed before 02:29. The completed process receipt and database cutoff remain mandatory. Earlier plans are read-only.
 
 ## Same-day publication recovery
 
@@ -123,19 +123,9 @@ remain intact.
 
 ## Targeted odds refresh
 
-For paired standalone checks, set `GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED=true`
-in both worker profiles. The football worker schedules a targeted refresh at
-`:25` and `:55` using existing odds rights and quota. Only the overnight
-publication slots can append. For example, the 23:55 refresh serves the
-00:00 slot. The [publisher](../src/server/slips/slip-publication-command.ts)
-checks the matching durable job and skips publication if it fails or the
-five-minute wait expires. A successful refresh may have zero candidates.
-
-Verify the publisher role can read `DurableJob.id` and `DurableJob.state`.
-Enable the football worker first and check `slip-odds-refresh-scheduled`.
-Enable the publisher check and confirm its log records `oddsRefresh.status`
-for the same slot. To roll back pairing, disable the publisher check before
-disabling the refresh.
+This heading is retained for dated release links. Targeted publication-slot
+refreshes were removed from the current flow. The daily batch reuses its saved
+odds and sealed bookmaker discovery result; see the [current batch launcher](#daily-batch-launcher).
 
 ## Original-cycle results and public access
 

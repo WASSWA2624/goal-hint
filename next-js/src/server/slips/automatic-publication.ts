@@ -120,7 +120,7 @@ async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestS
 export async function publishVerified(context: AutomaticContext, pools: TargetPool[], preview = false): Promise<DailySlipPublicationResult> {
   const { database, competitionIds, day, runId, deadline, now, verifyPublicOdds } = context;
   const slot = bestSlipPublicationHour(now()), store = createPublishedSlips(database);
-  const hasTime = () => now() < deadline && bestSlipGenerationOpen(day, now()) && bestSlipPublicationHour(now()).hourAt === slot.hourAt && verifyPublicOdds();
+  const hasTime = () => now() < deadline && bestSlipGenerationOpen(day, now()) && verifyPublicOdds();
   const client = preview ? null : automaticProvider(database, day, runId, deadline, { now });
   const queues: Awaited<ReturnType<typeof queueFor>>[] = [];
   for (const pool of pools) {
@@ -159,7 +159,7 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
           if (result.status === "verified") {
             const row = await database.query(tx => tx.automaticBooking.findUnique({ where: { id: result.id }, select: { verifiedAt: true } }));
             if (!row?.verifiedAt || !hasTime()) { stats.reason = "deadline"; continue; }
-            const append = await store.append({ day, oddsBand: stats.band, hourAt: slot.hourAt, slip,
+            const append = await store.append({ day, oddsBand: stats.band, hourAt: bestSlipPublicationHour(now()).hourAt, slip,
               verifyPublicOdds, searchLimited: stats.searchLimited, partialCoverage: pool.partialCoverage, commitBefore: deadline,
               booking: { target, requestId: result.id, runId: scope.runId, staged: scope.staged, verifiedAt: +row.verifiedAt } });
             stats.published += append.appended;
@@ -193,7 +193,8 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
   if (client) for (const result of stagedBandResults) await recordScheduledBandRun(database, slot.hourAt, {
     day, ...result, reason: pools.length ? result.reason : "no-verified-default", eligibleFixtures: new Set(pools.flatMap(p => p.selections.map(s => s.fixtureId))).size,
     exactOffers: eligibleSelections });
-  return { day, status: newSlips ? "published" : reports.some(row => row.pending || row.reason === "unavailable") ? "unavailable" : "no-qualifying",
+  return { day, status: stagedBandResults.some(({ reason }) => reason === "unavailable") ? "unavailable"
+    : newSlips ? "published" : "no-qualifying",
     newSlips, eligibleSelections, newBands: stagedBandResults.filter(row => row.published).length, stagedBandResults };
 }
 

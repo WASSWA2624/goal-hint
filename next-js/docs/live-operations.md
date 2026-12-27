@@ -171,7 +171,6 @@ Odds imports default to **off**. The storage, mapping and rights rules are in
 | `GOAL_HINT_ODDS_IMPORT_ENABLED` | `false` | The owner switch. Even when `true`, the runner imports odds only on an eligible plan. |
 | `GOAL_HINT_ODDS_SWEEP_HOURS` | `3` | Broad date sweep interval in hours. Accepts `2`, `3`, `4` or `6`. |
 | `GOAL_HINT_ODDS_RECONCILIATION_MINUTES` | `30` | Selective odds check interval in minutes. Accepts `15`, `30` or `60`. |
-| `GOAL_HINT_SLIP_ODDS_REFRESH_ENABLED` | `false` | Enables the `:25`/`:55` Kampala targeted refresh on the odds-enabled football worker. Set it separately on the publisher to wait for the paired job. |
 | `GOAL_HINT_ODDS_BOOKMAKER_ID` | empty | The verified primary bookmaker. Required whenever imports are enabled. |
 | `GOAL_HINT_ODDS_BOOKMAKER_SCOPE` | `primary` | Use `all` to acquire all bookmakers in the same bounded date sweep. The primary bookmaker still supplies Matches and Best Slips. |
 | `GOAL_HINT_FOOTBALL_ODDS_RIGHTS_REF` | empty | The odds display-rights reference (OP-36). It never blocks the runner. Without an owner-recorded `football-odds-rights` approval for this exact reference, every price stays private. |
@@ -189,8 +188,10 @@ adds a bookmaker filter. The all-bookmaker scope uses the date and reporting
 timezone. The default recovery-enabled selective check runs at `:05` and `:35`
 for new fixtures and unresolved or stale prices. Historical work starts no
 earlier than 30 minutes after the broad slot and yields under quota pressure.
-The optional Best Slips refresh still runs five minutes before each half-hour
-publication, through the same enrichment worker. [Provider odds runbook](provider-odds.md#import-flow), [Best Slips refresh](daily-slip-publications.md#targeted-odds-refresh)
+Daily slip batch preparation imports and stores its date odds before the
+forecast-complete discovery and publication stages. Completed receipts are
+reused by later preparation checks; publication makes no targeted odds refresh.
+[Provider odds runbook](provider-odds.md#reusing-stored-prices-for-daily-slips), [Daily publisher](daily-slip-publications.md#daily-batch-launcher)
 
 **Quota gate.** Broad price work checks the spare and remaining ordinary need
 before starting or resuming. It admits pages incrementally. Catalogs check

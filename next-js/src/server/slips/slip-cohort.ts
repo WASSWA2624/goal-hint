@@ -162,7 +162,7 @@ export function createStoredSlipCohort(options: Readonly<{
         throw new MatchFeedError("unavailable");
       }
       const dates = await storedFeedCoverage(tx, sourceRange), partialCoverage = dates.some((entry) => !entry.authoritative);
-      // A targeted refresh can only price stored fixtures. Public reads still distinguish unknown coverage from an empty filter.
+      // Public reads distinguish unknown coverage from an empty filter when no stored prices qualify.
       if (!rows.length && partialCoverage && !context.currentForecastsOnly) {
         const known = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${sql.cohortJoins} WHERE ${sql.scope} LIMIT 1`);
         if (!known.length) throw new MatchFeedError("unavailable");
