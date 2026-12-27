@@ -1,5 +1,11 @@
 # Deployment and version control
 
+## Summary cards and unified filters rollout
+
+Staging and production serve web commit `b7b96e11bfbcb2a73c6ea44a723c4602b1f34165`, Next build `Td5tsGB_RD7OtX2Gz2vJE`, from the same archive (SHA-256 `51e0a12c016e5b24ac113cb3706040619087e77c90bea6de2d9af264dc634ffe`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome gate without page errors. Staging had empty feeds and retained `noindex`; production loaded and paged populated Matches and historical Slips.
+
+Hosted browser checks exercised the new Matches and Slips filters at 320, 390, 1024 and 1440 pixels in light and dark themes with simulated sessions and bookmaker or feed responses. They covered the nested bookmaker selector, default marker, selection, menu borders and multi-band submission. Anonymous bookmaker-catalog requests returned 403 in both environments. A read-only staging MariaDB check accepted the new availability join. Real signed-in hosted catalog queries and bookmaker-filtered data were not exercised. Local lint, typecheck, theme contract, 220 slip tests and 44 focused archive/query tests passed. The broader state suite passed 65 of 66 tests; its existing equal-version price-validation assertion failed. Six feed integration cases were skipped because an isolated MySQL server binary was unavailable.
+
 ## 27 December tipster and administrator slip controls
 
 Staging and production serve web commit `bc3dc59175302f5d3139d7d384e19910a704b47f`, Next build `7Xyr0SF08_KO6yaXsh2eJ`, from the same archive (SHA-256 `93af3772e89b9885c6286d32389623b671dd3519320736da029381ae5a240f15`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate with no page errors. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips and completed pagination. The first production transfer timed out; its active release and public endpoints were checked before a fresh preview and successful retry.
