@@ -262,8 +262,9 @@ its limit. No fixed kickoff span or joint win-probability estimate is imposed.
 
 On 27 December 2026, the owner raised the persisted production daily ceiling
 from 80 to 300 credits. The monthly ceiling remains 2,400 and the discovery
-reserve remains 20. Staging was unchanged. The active publisher policy and
-private production profile were verified after the change.
+reserve remains 20. The active publisher policy and private production profile
+were verified after the change. The staging daily setting was also set to 300,
+with provider jobs disabled.
 
 The ceiling is a maximum. Booking costs two credits per code and a text
 readback costs one when needed. Discovery can also consume credits. One hundred

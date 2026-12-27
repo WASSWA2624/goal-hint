@@ -6,7 +6,7 @@ Goal Hint serves a global audience with an English interface for football inform
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | Staging and production serve web commit `4141574f` and Next build `21iCsLWBWSM_VhNr3CK5y`. Both verified 117 migrations and passed the hosted Chrome check. [Release evidence](../implementation-docs/deployment-and-version-control.md#27-december-complete-evidence-gate). |
+| Web | Staging and production serve web commit `1385cb82` and Next build `foMECWl7BBt1bZUUkKMFf`. Both verified 117 migrations and passed the hosted Chrome check. [Release evidence](../implementation-docs/deployment-and-version-control.md#27-december-locked-guest-slips). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production pairs football and publisher commit `57644b0c`. Staging provider jobs remain disabled. The batch waits for saved forecasts and attached odds for every selected fixture, discovers bookmaker support once and seals the results. The publisher evaluates all five bands in kickoff order using that seal. The current source searches the closest actual kickoffs across the reporting day without a fixed span limit. [Release evidence](../implementation-docs/deployment-and-version-control.md#27-december-complete-evidence-gate). |
 

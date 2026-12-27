@@ -2105,3 +2105,12 @@ database preflight and launcher pair check. The worker reported ready at
 state. The previous pair remains available for rollback. No schema migration
 was required. The next scheduled publication has not yet been observed with
 this release. [Selection and replacement evidence](automatic-slips.md#27-december-stored-data-replacement).
+
+### 27 December locked guest slips
+
+Web commit `1385cb82` and Next build `foMECWl7BBt1bZUUkKMFf` were verified
+in staging and production. Both passed the hosted Chrome checks with zero page
+errors and verified 117 migrations with no inventory change. Staging had no
+populated slip coverage. Production returned 74 slips in the guest browse check.
+A read-only production API sample returned 20 cards with 330 visible fixture
+previews, zero disclosed picks and no full slip payloads.

@@ -415,6 +415,7 @@ the number published.
 
 The persisted production daily ceiling is 300 credits, the monthly ceiling is
 2,400 and the discovery reserve is 20. The active publisher reads these values
-from the private production profile at invocation. Staging remains unchanged.
+from the private production profile at invocation. The staging daily setting is
+300 as well, while staging provider jobs remain disabled.
 The monthly cap can stop booking before the daily cap is reached. Verify
 effective policy without making a paid provider request.
