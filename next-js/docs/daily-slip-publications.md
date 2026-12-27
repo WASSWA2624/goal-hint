@@ -372,7 +372,7 @@ The current set retained ten slips across 39 distinct fixtures.
 
 The owner authorized a one-day exception for 27 December 2026. Run
 `src/workers/exceptional-slips.ts --preview` first, then `--apply` with the
-production runtime and an explicit process-only daily credit ceiling of 160.
+production runtime and an explicit process-only daily credit ceiling of 300.
 The monthly ceiling remains 2,400. The persisted publisher configuration stays
 at 80. This worker uses the verified Uganda BetPawa target and stored support
 only, without price refresh or bookmaker discovery. Existing booking and
@@ -391,3 +391,5 @@ The 27 December run published 20 verified slips using the earlier bounded
 search. A database audit verified 17 in 2-5 and three in 5-10, with 158.26
 daily credits used. The current source removes the span limit. A further
 booking requires two credits and the approved daily ceiling is 160.
+
+The owner then approved 300 credits for 27 December. The unrestricted run published 58 additional slips, bringing the total to 78 across all five bands. Daily usage was 274.26. A post-run preview found no further candidates within the search limits. Four historical rank transitions differ from kickoff order across the two append runs; the browse reader orders pending slips by kickoff and progress. Original rank links remain unchanged.

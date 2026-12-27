@@ -220,7 +220,7 @@ The later 29 November production web release at `95964698` rechecked the Best Sl
 
 ### 27 December late publication
 
-The owner-authorized one-off [worker](../next-js/src/workers/exceptional-slips.ts) reads stored BetPawa Uganda support and never performs discovery. It uses the normal verified booking and append path, independent per-band pick claims, distinct fixtures per slip, kickoff ordering and the 30-minute lead. The dated publication allowance ends at civil midnight. The scheduled generation window remains unchanged. The process may use the approved 160-credit daily ceiling for this date; the monthly ceiling remains 2,400 and the persisted daily setting remains 80. Actual publication depends on valid stored evidence, available credits and successful booking verification.
+The owner-authorized one-off [worker](../next-js/src/workers/exceptional-slips.ts) reads stored BetPawa Uganda support and never performs discovery. It uses the normal verified booking and append path, independent per-band pick claims, distinct fixtures per slip, kickoff ordering and the 30-minute lead. The dated publication allowance ends at civil midnight. The scheduled generation window remains unchanged. The process may use the approved 300-credit daily ceiling for this date; the monthly ceiling remains 2,400 and the persisted daily setting remains 80. Actual publication depends on valid stored evidence, available credits and successful booking verification.
 
 The 27 December exception published 20 verified BetPawa Uganda slips before
 the approved 160-credit ceiling was reached. The database audit found 17 in
@@ -229,3 +229,5 @@ the approved 160-credit ceiling was reached. The database audit found 17 in
 owner's request. It searches the remaining reporting day in kickoff order
 and widens only as far as the next qualifying combination requires. Further
 publication needs sufficient booking credits.
+
+The subsequent unrestricted run published 58 more slips across all five bands, for 78 total. Daily usage reached 274.26 credits under the approved 300 ceiling. A post-run preview found no further candidates within the bounded search. Published ranks remain immutable; four rank transitions differed from kickoff order across the two runs. The Uganda browse reader returned all 78 in kickoff order with zero inversions.
