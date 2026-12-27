@@ -319,7 +319,7 @@ export const TipsterSlipHeader = styled.header`
       [data-tipster-count] { grid-column: 4; grid-row: 1; }
       [data-tipster-controls] { grid-column: 5; grid-row: 1; }
       [data-tipster-controls] > div { padding: 0; }
-      [data-tipster-controls] [data-slip-login] {
+      [data-tipster-controls] [data-header-access] > :is(a, button) {
         inline-size: auto; min-inline-size: max-content; min-block-size: var(--slip-header-action-size); block-size: var(--slip-header-action-size); box-sizing: border-box;
         white-space: nowrap; padding: var(--gh-spacing-0_75) var(--gh-spacing-1_5);
       }

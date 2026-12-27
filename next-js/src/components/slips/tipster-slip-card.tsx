@@ -98,7 +98,7 @@ const ActionPair = styled.div`
   @media (max-width: ${({ theme }) => theme.viewport[40]}) { inline-size: 100%; }
 `;
 const Actions = styled.div`
-  > [data-slip-login] { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
+  > :is([data-slip-login], [data-slip-primary]) { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
   display: flex; justify-content: flex-end; gap: var(--gh-spacing-1); padding: var(--gh-spacing-1) var(--gh-spacing-1_5);
   @media (max-width: ${({ theme }) => theme.viewport[40]}) {
     inline-size: 100%; box-sizing: border-box;
@@ -110,8 +110,8 @@ const PaymentRoutes = styled.fieldset`
   label { display: flex; align-items: center; gap: var(--gh-spacing-2); min-block-size: var(--form-control-height); }
 `;
 
-export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = false, target = false, restoreOpen = false, onToggle }: {
-  slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void; ordinary?: boolean; target?: boolean; restoreOpen?: boolean; onToggle?: (code: string, open: boolean) => void;
+export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = false, unsubscribedOrdinary = false, target = false, restoreOpen = false, onToggle }: {
+  slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void; ordinary?: boolean; unsubscribedOrdinary?: boolean; target?: boolean; restoreOpen?: boolean; onToggle?: (code: string, open: boolean) => void;
 }) {
   const desktop = useDesktopLayout();
   const [detail, setDetail] = useState<Detail | null>(null), [expanded, setExpanded] = useState(restoreOpen || target);
@@ -127,6 +127,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const paymentId = useId();
   const card = detail?.locked ? detail : slip;
   const systemGenerated = slip.source === "goalhint";
+  const compactHeader = !signedIn || unsubscribedOrdinary;
   const refreshedStates = useRefreshedSlipMatchStates();
   const shareHref = slip.publicHref ?? bestSlipsHref(locale) + "?source=tipster&slip=" + slip.code;
   const average = card.averageProbability;
@@ -238,7 +239,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   </Performance>;
   const messages = createMessages(locale);
   const accessAction = systemGenerated
-    ? card.locked ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact /> : null
+    ? card.locked ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact
+      {...(unsubscribedOrdinary ? { prominent: true, label: messages.text("paywall.subscribeToUnlock.allSlips") } : {})} /> : null
     : card.locked
     ? signedIn && (card.purchaseRequired || review) ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
@@ -273,14 +275,14 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const mobileAfterMetadata = mobileCardActions || accessAction || error && !payment
     ? <Actions>{accessAction}{mobileCardActions}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   const desktopAfterMetadata = accessAction || error && !payment
-    ? <Actions>{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
+    ? <Actions data-header-access>{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   return <>
     <AppLoading active={loading || busy} />
-    <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} guestHeader={!signedIn} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
+    <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} guestHeader={compactHeader} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
       selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
       status={status} outcome={outcome} showRank={false} showNumber={false}
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
-      ordinaryTipster={ordinary}
+      ordinaryTipster={ordinary && !compactHeader}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
       desktopHeaderAction={desktop ? <>{copyAction}{codeAction}{bookingAction}</> : undefined}
       metadataContent={desktop && !systemGenerated ? performanceMetrics : null}
@@ -289,7 +291,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
           <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>
           <span data-tipster-nickname title={card.tipsterNickname}>{card.tipsterNickname}</span>
         </TipsterIdentity>}
-        {!desktop && (signedIn || !systemGenerated) && performanceMetrics}
+        {!desktop && (!compactHeader || !systemGenerated) && performanceMetrics}
       </Header>}
       afterMetadata={desktop ? desktopAfterMetadata : mobileAfterMetadata}>
       {expanded && !card.locked && (systemGenerated ? slip.selections : detail?.selections) && <ol data-slip-selections aria-label="Slip selections">

@@ -22,8 +22,8 @@ import { FiltersPanel } from "./best-slips-filter-styles";
 import { BestSlipsPagination } from "./best-slips-browse-presentation";
 import { TipsterFeedFilters } from "./tipster-feed-filters";
 import { TipsterSlipCard, readTipsterSlip, type TipsterCardData } from "./tipster-slip-card";
-import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
-import { useOrdinarySlipView } from "./use-ordinary-slip-view";
+import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, getSubscriptionSnapshot, getServerSubscriptionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
+import { useSlipViewerRole } from "./use-ordinary-slip-view";
 import { useGoalHintCodeCounts } from "./goal-hint-code-actions";
 import { SlipMatchRefreshProvider } from "./slip-match-refresh";
 import type { BestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
@@ -120,7 +120,9 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const dialogId = useId(), request = useRef<AbortController | null>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const identity = useSyncExternalStore(subscribeMemberSession, getMemberSessionSnapshot, getServerMemberSessionSnapshot) ?? "";
-  const ordinary = useOrdinarySlipView();
+  const { ordinary, noTipsterProfile } = useSlipViewerRole();
+  const subscription = useSyncExternalStore(subscribeMemberSession, getSubscriptionSnapshot, getServerSubscriptionSnapshot);
+  const unsubscribedOrdinary = ordinary && noTipsterProfile && subscription !== null && !subscription.activeUntil;
   const page = result?.identity === identity ? result.data : null;
   const shared = sharedResult?.identity === identity && sharedResult.code === initialCode ? sharedResult.data : null;
   const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all")
@@ -298,7 +300,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const searchBar = <SearchBar label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)}
     submitLabel="Search" onSearch={() => { if (query === search) refresh(); else setSearch(query); }}
     filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true,
-      mobileIconOnly: !identity && page?.signedIn !== true }} />;
+      mobileIconOnly: true }} />;
   return <SlipStack data-unified-slips data-best-slips-page aria-busy={pending || appending || undefined}>
     <AppBrandBar locale={locale} />
     <AppLoading active={pending || appending} />
@@ -319,7 +321,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
       <SlipList data-slip-list>{visible.map(slip =>
         <div key={identity + "/" + slip.code + (target === slip.code ? "/target" : "")} data-slip-key={slip.code}
           {...(target === slip.code && { tabIndex: -1, ref: focusTarget })}>
-          <TipsterSlipCard slip={slip} locale={locale} ordinary={ordinary} signedIn={!!identity || page?.signedIn === true} onRefresh={refresh}
+          <TipsterSlipCard slip={slip} locale={locale} ordinary={ordinary} signedIn={!!identity || page?.signedIn === true} unsubscribedOrdinary={unsubscribedOrdinary} onRefresh={refresh}
             target={target === slip.code} restoreOpen={expanded.has(slip.code)} onToggle={(code, open) => setExpanded(current => {
               const next = new Set(current);
               if (open) next.add(code); else next.delete(code);

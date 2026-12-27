@@ -278,6 +278,7 @@ export const en = {
   "paywall.signInToUnlock.slip": "Log in or register to unlock",
   "paywall.subscribeToUnlock.prediction": "Subscribe to unlock this prediction",
   "paywall.subscribeToUnlock.slip": "Subscribe to unlock this slip",
+  "paywall.subscribeToUnlock.allSlips": "Subscribe to unlock all slips",
   "paywall.unlockSlipBuilder": "Unlock slip builder",
   "paywall.card": "Locked prediction",
   "paywall.lockedMarket": "Locked market",

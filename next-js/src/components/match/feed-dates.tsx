@@ -119,7 +119,7 @@ const DateNavigation = styled.nav`
       > [data-date-strip-days], > [data-date-strip-arrow] { display: none; }
     }
   }
-  &[data-guest-toolbar] {
+  &[data-location-toolbar] {
     display: flex; flex-wrap: nowrap; align-items: start;
     > [data-searchable-select] { flex: 1 1 0; min-inline-size: 0; max-inline-size: none; margin-inline-end: 0; }
     > [data-date-strip-calendar] { margin-block-start: var(--control-row-offset); }
@@ -264,15 +264,15 @@ function stripMetrics(strip: HTMLUListElement) {
   return { step, visible: Math.max(1, Math.round((strip.clientWidth + gap) / step)) };
 }
 
-export function FeedToolbar({ query, today, onApply, leaguePicker, countryPicker, filters, guest = false }: {
-  query: FeedQuery; today: ReportingDate; onApply: (next: FeedQuery) => void; leaguePicker: ReactNode; countryPicker?: ReactNode; filters?: ReactNode; guest?: boolean;
+export function FeedToolbar({ query, today, onApply, leaguePicker, countryPicker }: {
+  query: FeedQuery; today: ReportingDate; onApply: (next: FeedQuery) => void; leaguePicker: ReactNode; countryPicker: ReactNode;
 }) {
   const { startDate, endDate } = resolveFeedDates(query, today), [tomorrow] = adjacentDays(today, 1);
   const select = (from: ReportingDate, to: ReportingDate = from) => selectFeedDates(query,
     from !== to ? { kind: "range", from, to } : from === today ? { kind: "today" }
       : query.status !== "finished" && from === tomorrow ? { kind: "tomorrow" } : { kind: "date", date: from }, today);
   const currentHref = feedQueryHref(query, today);
-  return <DateStrip locale={query.locale} today={today} from={startDate} to={endDate} leaguePicker={<>{countryPicker}{leaguePicker}</>} filters={filters} guestToolbar={guest}
+  return <DateStrip locale={query.locale} today={today} from={startDate} to={endDate} leaguePicker={<>{countryPicker}{leaguePicker}</>} locationToolbar
     hrefForDay={date => feedQueryHref(select(date), today)} onDatesChange={(from, to) => {
       const next = select(from, to);
       if (feedQueryHref(next, today) !== currentHref) onApply(next);
@@ -281,10 +281,10 @@ export function FeedToolbar({ query, today, onApply, leaguePicker, countryPicker
 
 /** Without link targets, dates edit an enclosing Filters draft and the child calendar uses its native dialog layer. */
 export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, label, filters, leaguePicker,
-  leadingControl, compactControls = false, flexLeading = false, onClearDates, guestToolbar = false }: {
+  leadingControl, compactControls = false, flexLeading = false, onClearDates, locationToolbar = false }: {
   locale: string; today: ReportingDate; from: ReportingDate | null; to: ReportingDate | null;
   hrefForDay?: (date: ReportingDate) => string; onDatesChange: (from: ReportingDate, to: ReportingDate) => void;
-  label?: string; filters?: ReactNode; leaguePicker?: ReactNode; leadingControl?: ReactNode; compactControls?: boolean; flexLeading?: boolean; onClearDates?: () => void; guestToolbar?: boolean;
+  label?: string; filters?: ReactNode; leaguePicker?: ReactNode; leadingControl?: ReactNode; compactControls?: boolean; flexLeading?: boolean; onClearDates?: () => void; locationToolbar?: boolean;
 }) {
   const messages = createMessages(locale), draft = hrefForDay === undefined;
   const startDate = from ?? today, endDate = to ?? startDate;
@@ -401,16 +401,16 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
   const allDates = !from && !to && onClearDates ? messages.text("bestSlips.filters.allDates") : null;
   const compactDate = allDates ?? (startDate === endDate ? `${compactStart} ${startDate.slice(0, 4)}` : `${compactStart} - ${compactEnd}`);
   return <><DateNavigation data-feed-toolbar={toolbar ? "" : undefined} data-date-navigation-row={showDay ? "" : undefined}
-    data-guest-toolbar={guestToolbar ? "" : undefined}
+    data-location-toolbar={locationToolbar ? "" : undefined}
     data-compact-date-controls={compactControls ? "" : undefined}
     data-flex-leading={flexLeading ? "" : undefined}
     aria-label={label ?? messages.text("feed.date.days")}>
     {leaguePicker}
     {leadingControl && <div data-date-strip-leading>{leadingControl}</div>}
-    {!compactControls && !guestToolbar && <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.earlier")} onClick={() => move(-1)}>
+    {!compactControls && !locationToolbar && <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.earlier")} onClick={() => move(-1)}>
       <ChevronLeftIcon />
     </Scroll>}
-    {!compactControls && !guestToolbar && <Days id={listId} ref={list} data-date-strip-days onScroll={() => { updateVisible(); if (activated.current && !arrowTarget.current) extend(); }}
+    {!compactControls && !locationToolbar && <Days id={listId} ref={list} data-date-strip-days onScroll={() => { updateVisible(); if (activated.current && !arrowTarget.current) extend(); }}
       onPointerDown={activate} onWheel={activate} onFocus={activate}
       onKeyDown={(event) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) activate(); }}>
       {chips.map(({ date, day, month, isToday, href, label }) => {
@@ -424,7 +424,7 @@ export function DateStrip({ locale, today, from, to, hrefForDay, onDatesChange, 
         </li>;
       })}
     </Days>}
-    {!compactControls && !guestToolbar && <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.later")} onClick={() => move(1)}>
+    {!compactControls && !locationToolbar && <Scroll type="button" data-date-strip-arrow aria-controls={listId} aria-label={messages.text("feed.date.later")} onClick={() => move(1)}>
       <ChevronRightIcon />
     </Scroll>}
     <CalendarButton ref={calendarButton} type="button" data-date-strip-calendar data-feed-calendar={toolbar ? "" : undefined}

@@ -27,7 +27,7 @@ import { createMessages } from "@/i18n/messages";
 import { useDeviceTimeZone } from "@/i18n/use-messages";
 import { draftChanged, queryApplied } from "@/state/feed";
 import { useAppDispatch } from "@/state/hooks";
-import { DateNavigationFilters, DateStrip, FeedToolbar } from "./feed-dates";
+import { DateStrip, FeedToolbar } from "./feed-dates";
 import { FeedGroupingFields } from "./feed-grouping-controls";
 import { FeedMarketPickerDialog, feedMarketLabels } from "./feed-market-filters";
 import { FeedStatusSelect } from "./feed-query-selects";
@@ -37,13 +37,13 @@ import { DialogContent, DraftDateFields, Muted, Panel, StatusGroupingFields } fr
 /** One applied draft and shared field tree serve every viewport. */
 export function FeedFilters({ query, today, dateQuery, dateToday, scope, performance, leagues, onApply, onApplyLeagues, searchText, onSearchChange, onSearchSubmit, publishedMarkets, marketsUnavailable,
   onMarketsOpen, onMarketsClose, onApplyDate, premiumOnly = false, pending = false, manualDefaults,
-  providerOdds = publicPolicy.features.providerOdds, guest = false }: {
+  providerOdds = publicPolicy.features.providerOdds }: {
   query: FeedQuery; today: ReportingDate; leagues: MatchFeedResponse["leagues"]; onApply: (next: FeedQuery) => void;
   onApplyLeagues: (leagues: string[]) => void;
   onApplyDate?: (next: FeedQuery) => void;
   dateQuery: FeedQuery; dateToday: ReportingDate; scope: string; performance: ReactNode;
   searchText: string; onSearchChange: (text: string, composing: boolean) => void; onSearchSubmit: (text: string) => void;
-  premiumOnly?: boolean; pending?: boolean; manualDefaults?: FeedQuery; providerOdds?: boolean; guest?: boolean;
+  premiumOnly?: boolean; pending?: boolean; manualDefaults?: FeedQuery; providerOdds?: boolean;
   publishedMarkets?: readonly FeedMarketPick[] | undefined; marketsUnavailable?: boolean | undefined;
   onMarketsOpen?: ((status: FeedQuery["status"]) => void) | undefined;
   onMarketsClose?: (() => void) | undefined;
@@ -212,25 +212,22 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     {native.map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
     {!fixedNativeWindow && <input type="hidden" name="tz" value={draft.zone} />}
     {performance}
-    {!manualUpcomingOnly && <FeedToolbar guest={guest} query={dateQuery} today={dateToday} onApply={onApplyDate ?? onApply} countryPicker={guest ?
+    {!manualUpcomingOnly && <FeedToolbar query={dateQuery} today={dateToday} onApply={onApplyDate ?? onApply} countryPicker={
       <SearchableSelect label={messages.text("feed.filters.countries")} values={query.countries} options={countryList}
         maximum={feedQueryRules.maximumCountries} allLabel={messages.text("feed.filters.allCountries")}
         searchLabel={messages.text("feed.filters.findOption", { label: messages.text("feed.filters.countries") })}
         emptyLabel={messages.text("feed.filters.noOptionMatches")} disabled={pending}
         onValuesChange={values => onApply({ ...updateLocation(query, "countries", values), page: 1 })}
-        confirmation={locationConfirmation("countries", query, scope)} /> : undefined} leaguePicker={
+        confirmation={locationConfirmation("countries", query, scope)} />} leaguePicker={
       <SearchableSelect label={messages.text("feed.filters.league")} values={appliedLeagues} options={appliedLeagueList}
         maximum={feedQueryRules.maximumLeagues} allLabel={messages.text("feed.filters.allLeagues")} searchLabel={messages.text("feed.filters.searchLeagues")}
         emptyLabel={messages.text("feed.filters.noOptionMatches")} noOptionsLabel={messages.text("feed.filters.noLeaguesForDates")}
         disabled={pending} onValuesChange={onApplyLeagues} confirmation={locationConfirmation("leagues", query, scope)} />
-    } filters={!guest ?
-      <DateNavigationFilters locale={query.locale} dialogId={`${prefix}-filters`} open={open}
-        aria-description={count ? messages.plural("feed.filters.activeCount", count) : undefined}
-        count={count} onClick={openFilters} data-search-filters />
-    : undefined} />}
+    } />}
     <SearchBar name="q" maxLength={feedQueryRules.maximumSearchLength} value={searchText} autoComplete="off"
       label={messages.text("feed.filters.search")} submitLabel={messages.text("feed.search.submit")}
-      {...(manualUpcomingOnly || guest ? { filters: { label: guest ? messages.text("feed.filters.advanced") : messages.text("filters.title"), dialogId: `${prefix}-filters`, open, onOpen: openFilters, count, showLabel: true, mobileIconOnly: guest } } : {})}
+      filters={{ label: messages.text(manualUpcomingOnly ? "filters.title" : "feed.filters.advanced"), dialogId: `${prefix}-filters`, open, onOpen: openFilters, count, showLabel: true,
+        mobileIconOnly: !manualUpcomingOnly, ...(count && !manualUpcomingOnly ? { description: messages.plural("feed.filters.activeCount", count) } : {}) }}
       onCompositionStart={() => { composing.current = true; }}
       onCompositionEnd={event => { composing.current = false; onSearchChange(event.currentTarget.value, false); }}
       onChange={event => onSearchChange(event.currentTarget.value, composing.current)} />

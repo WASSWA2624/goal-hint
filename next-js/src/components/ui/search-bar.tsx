@@ -35,6 +35,7 @@ export type SearchBarProps = Omit<ComponentPropsWithRef<"input">, "type" | "chil
   filters?: {
     label: string;
     accessibleLabel?: string;
+    description?: string;
     dialogId: string;
     open: boolean;
     onOpen: () => void;
@@ -157,7 +158,7 @@ export function SearchBar({ label, submitLabel, submitDisabled, onSearch, action
       </Submit>
     </Field>
     {filters && <FilterDialogTrigger ref={filterButtonRef} aria-label={filters.accessibleLabel ?? filters.label}
-      title={filters.accessibleLabel ?? filters.label} dialogId={filters.dialogId} open={filters.open}
+      title={filters.accessibleLabel ?? filters.label} aria-description={filters.description} dialogId={filters.dialogId} open={filters.open}
       count={filters.count} compact={!filters.showLabel} disabled={input.disabled} onClick={filters.onOpen} data-search-filters>
       {filters.label}
     </FilterDialogTrigger>}
