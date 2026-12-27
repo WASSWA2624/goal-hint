@@ -80,27 +80,27 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
 }
 
 export type AutomaticContext = { database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds(): boolean;
-  day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean };
+  day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean; storedOnly?: boolean; targetId?: number };
 
 export async function discoverPools(context: AutomaticContext): Promise<TargetPool[]> {
   const { database, day, runId, now, deadline, competitionIds } = context;
-  const targets = await database.query(tx => bookingTargets(tx));
+  const targets = (await database.query(tx => bookingTargets(tx))).filter(target => context.targetId === undefined || target.id === context.targetId);
   if (!targets.length) {
     console.info(JSON.stringify({ event: "automatic-discovery", day, runId, reason: "no-verified-default" }));
     return [];
   }
-  const catalog = await manageBetCodesBookmakers();
+  const catalog = context.storedOnly ? [] : await manageBetCodesBookmakers();
   // Preserve time for sealing and booking, including when a provider stalls.
   const discoverUntil = deadline - Math.min(context.staged ? 30_000 : 300_000, Math.ceil((deadline - now()) / 3));
-  const client = automaticProvider(database, day, runId, discoverUntil, { now });
+  const client = context.storedOnly ? null : automaticProvider(database, day, runId, discoverUntil, { now });
   const pools = targets.flatMap(target => {
     const item = catalog.find(item => item.key === target.providerKey);
-    if (!targetSupported(item, target.country)) {
+    if (!context.storedOnly && !targetSupported(item, target.country)) {
       console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: target.country, reason: "capabilities" }));
       return [];
     }
     return [{ target, selections: [] as SlipSelection[], partialCoverage: false,
-      call: client.forTarget(target), resolve: !!item?.supportsResolve, stop: "", checked: 0, hits: 0,
+      call: client?.forTarget(target), resolve: !!item?.supportsResolve, stop: "", checked: 0, hits: 0,
       counts: { supported: 0, unverified: 0, unsupported: 0 } }];
   });
   const asOf = utcInstantFromEpochMilliseconds(now()), interval = bestSlipFixtureInterval(day), window = bestSlipFixtureWindow(day);
@@ -110,7 +110,7 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
     market: publicPolicy.markets.join(","), sort: "kickoff", dir: "asc" });
   let after: FeaturedSlipCursor | undefined;
   const seen = new Set<string>();
-  await database.query(tx => tx.$executeRaw`DELETE FROM BookmakerAvailability WHERE expiresAt<=UTC_TIMESTAMP(3) LIMIT 10000`);
+  if (!context.storedOnly) await database.query(tx => tx.$executeRaw`DELETE FROM BookmakerAvailability WHERE expiresAt<=UTC_TIMESTAMP(3) LIMIT 10000`);
   while (hasTime() && pools.length) {
     const page = await read(query, { featured: true, catalogue: true, independentBands: true,
       automaticPage: { day, ...(after && { after }) }, minimumKickoffLeadMs: bestSlipKickoffBufferMs,
@@ -130,10 +130,10 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       pool.hits += present.size;
       return { pool, work: fixtures.filter(f => f.keys.some(key => !present.has(quoteKey(f.fixtureId, key)))) };
     }));
-    for (let offset = 0; hasTime() && pending.some(({ pool, work }) => !pool.stop && work.length > offset); offset += 20) {
+    for (let offset = 0; client && hasTime() && pending.some(({ pool, work }) => !pool.stop && work.length > offset); offset += 20) {
       for (const { pool, work } of pending) {
         if (pool.stop || !hasTime() || work.length <= offset) continue;
-        try { pool.checked += await checkpointDiscovery(database, day, pool.target, work.slice(offset, offset + 20), pool.call, pool.resolve, now); }
+        try { pool.checked += await checkpointDiscovery(database, day, pool.target, work.slice(offset, offset + 20), pool.call!, pool.resolve, now); }
         catch (error) { pool.stop = error instanceof ProviderStop ? error.reason : "unavailable"; }
       }
     }
@@ -156,6 +156,6 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
   }
   for (const pool of pools) console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: pool.target.country,
     checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
-    reason: pool.stop || (hasTime() ? "complete" : "deadline"), runUsage: client.totals }));
+    reason: pool.stop || (hasTime() ? "complete" : "deadline"), runUsage: client?.totals }));
   return pools.map(({ target, selections, partialCoverage, stop }) => ({ target, selections, partialCoverage: partialCoverage || !!stop }));
 }

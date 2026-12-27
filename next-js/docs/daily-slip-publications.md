@@ -367,3 +367,17 @@ migrations after activation. Public Matches, Builder, Best Slips, the band APIs
 and original direct rank links passed HTTPS smoke checks. The manual publisher
 check and the 12:00 Kampala scheduled run each found no qualifying additions.
 The current set retained ten slips across 39 distinct fixtures.
+
+### 27 December late publication
+
+The owner authorized a one-day exception for 27 December 2026. Run
+`src/workers/exceptional-slips.ts --preview` first, then `--apply` with the
+production runtime and an explicit process-only daily credit ceiling of 160.
+The monthly ceiling remains 2,400. The persisted publisher configuration stays
+at 80. This worker uses the verified Uganda BetPawa target and stored support
+only, without price refresh or bookmaker discovery. Existing booking and
+append checks enforce distinct fixtures per slip and unique canonical picks
+within each band, with independent claims across bands. Kickoff order, narrow
+spans, the 30-minute lead and exact supported sections remain mandatory.
+Scheduled jobs keep their ordinary 02:30 cutoff. The exception closes at
+civil midnight Kampala. Preview does not book or publish.

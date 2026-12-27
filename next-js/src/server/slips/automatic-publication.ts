@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
-import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationHour, bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipPublicationHour, bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticSelectionPrice, bestSlipCombinationIdentity, buildHourlyBestSlips, type AutomaticSlipEvidence } from "../../domain/best-slips.ts";
 import { targetSchema } from "../../domain/bookmaker-availability.ts";
 import { parseReportingDate, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
@@ -120,7 +120,7 @@ async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestS
 export async function publishVerified(context: AutomaticContext, pools: TargetPool[], preview = false): Promise<DailySlipPublicationResult> {
   const { database, competitionIds, day, runId, deadline, now, verifyPublicOdds } = context;
   const slot = bestSlipPublicationHour(now()), store = createPublishedSlips(database);
-  const hasTime = () => now() < deadline && bestSlipGenerationOpen(day, now()) && verifyPublicOdds();
+  const hasTime = () => now() < deadline && bestSlipPublicationOpen(day, now()) && verifyPublicOdds();
   const client = preview ? null : automaticProvider(database, day, runId, deadline, { now });
   const queues: Awaited<ReturnType<typeof queueFor>>[] = [];
   for (const pool of pools) {

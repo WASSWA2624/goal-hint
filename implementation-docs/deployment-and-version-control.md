@@ -2072,3 +2072,11 @@ replacement publications. Read-only database verification found zero
 publication and slip rows for that date. The daily API credit cap was restored
 to 80 after the one-day increase to 160; the monthly cap remains 2,400 and the
 booking reserve remains 20. Deleting slips does not reverse provider charges.
+
+### 27 December dated slip exception
+
+Deploy the matching web reader before running the one-off stored-evidence
+publisher. The normal scheduled worker and persisted credit settings remain
+unchanged. Use a process-only daily ceiling of 160 for the authorized run and
+retain the monthly ceiling of 2,400. Verify the published records, band claims,
+and kickoff spans after execution. [Runbook](../next-js/docs/daily-slip-publications.md#27-december-late-publication).

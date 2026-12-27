@@ -91,6 +91,12 @@ function pick(index, odds = "2.00", selection = "home-win") {
 }
 const slip = selections => ({ selections, id: "test", totalOdds: "4.00", averageProbability: 0.75, oddsBasis: "bookmaker" });
 
+test("a booking rejects two outcomes from the same fixture", () => {
+  assert.throws(() => bookingRequest({ ...scope, band: "5-10" }, slip([pick(1), pick(1, "2.00", "draw")])));
+  assert.equal(claimIdentity(pick(1)), claimIdentity(pick(1, "2.50")));
+  assert.notEqual(claimIdentity(pick(1)), claimIdentity(pick(1, "2.00", "draw")));
+});
+
 test("one booking identity, immutable claims and repriced codes require the same supported sections", async () => {
   const s = slip([pick(1), pick(2)]), request = bookingRequest(scope, s);
   assert.equal(request.body.strict, true);

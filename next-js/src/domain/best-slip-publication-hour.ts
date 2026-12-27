@@ -62,6 +62,14 @@ export function bestSlipGenerationOpen(day: ReportingDate, at: number): boolean 
   return at >= startInclusive && at < endExclusive;
 }
 
+/** The dated owner exception is used only by verified publication and its reader. */
+export function bestSlipPublicationOpen(day: ReportingDate, at: number): boolean {
+  const { startInclusive, endExclusive } = bestSlipGenerationWindow(day);
+  // Owner authorized publication after the cutoff on 27 December 2026 only.
+  const exceptionEnd = day === "2026-12-27" ? getReportingDayBounds(day).endExclusive : endExclusive;
+  return at >= startInclusive && at < exceptionEnd;
+}
+
 export function goalHintBusinessDay(now: number): ReportingDate {
   const civilDay = getReportingDate(utcInstantFromEpochMilliseconds(now));
   return now < bestSlipFixtureWindow(civilDay).startInclusive ? addReportingDays(civilDay, -1) : civilDay;

@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { availabilityVersion, targetSchema, type BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { bookmakerBookingCode } from "../../domain/bookmaker-codes.ts";
-import { bestSlipGenerationOpen } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipPublicationOpen } from "../../domain/best-slip-publication-hour.ts";
 import { bestSlipBrowseBandForExactTotal, scheduledBestSlipBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipExactTotal } from "../../domain/best-slips.ts";
 import { addReportingDays, type ReportingDate } from "../../domain/calendar.ts";
@@ -175,7 +175,7 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
     await tx.$queryRaw`SELECT month FROM AutomaticBudget WHERE month=${claimLock} FOR UPDATE`;
     await tx.$queryRaw(Prisma.sql`SELECT id FROM FootballFixture WHERE id IN (${Prisma.join(ids)}) ORDER BY id LOCK IN SHARE MODE`);
     const [clock] = await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`;
-    if (!clock || !bestSlipGenerationOpen(day, +clock.at) || +clock.at >= deadline) return "closed";
+    if (!clock || !bestSlipPublicationOpen(day, +clock.at) || +clock.at >= deadline) return "closed";
     const existing = await tx.automaticBooking.findUnique({ where: { id } });
     const proposal = evidenceSerialize({ scope, slip }), seal = evidenceFingerprint({ id, proposal });
     const recovering = existing?.state === "failed" && recoveredCode && existing.country === country &&
@@ -208,7 +208,7 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
       AND (p.oddsBand=${band} OR p.oddsBand='legacy' OR (p.oddsBand='100-200' AND ${band}='50-100')) LIMIT 1`);
     if (Array.isArray(legacy) && legacy.length) return "conflict";
     const [sealedAt] = await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`;
-    if (!sealedAt || +sealedAt.at >= deadline || !bestSlipGenerationOpen(day, +sealedAt.at)
+    if (!sealedAt || +sealedAt.at >= deadline || !bestSlipPublicationOpen(day, +sealedAt.at)
       || staged && +sealedAt.at >= preMatchBatchSlipPlanDeadline(preMatchBatchWindow(day))) return "closed";
     if (recovering) {
       await tx.automaticBooking.update({ where: { id }, data: { state: "verified", code: recoveredCode!,

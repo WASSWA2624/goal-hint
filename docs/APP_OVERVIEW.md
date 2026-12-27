@@ -123,3 +123,7 @@ The verified web archive is promoted through staging and production with the sam
 - **Distribution and device alerts.** The signed Android release has emulator evidence. Physical-device release acceptance, public Windows signing and Apple and Linux release qualification remain open. Historical device alert requirements are documented in the native release notes. [Native release evidence](../flutter/docs/releases.md), [payment alerts](../next-js/docs/payment-review-alerts.md).
 
 [Repository setup](../README.md), [web development guide](../next-js/README.md), [Flutter release guide](../flutter/docs/releases.md).
+
+### 27 December late slip exception
+
+The verified BetPawa Uganda publisher can run after 02:30 on 27 December 2026 only. The one-off worker uses stored forecasts, odds and bookmaker support without refreshing or rediscovering them. Each slip has distinct fixtures; each odds band independently prevents reuse of the same canonical pick. Current lead, exact section support and booking verification remain required. Scheduled generation retains its normal cutoff. [Runbook](../next-js/docs/daily-slip-publications.md#27-december-late-publication).

@@ -15,9 +15,21 @@ import { bindSlipForecasts } from '../src/server/slips/slip-forecast.ts';
 import { liveRecord, now, today } from './helpers/live-refresh-fixtures.mjs';
 import { pricedEditorialSelection } from './helpers/best-slip-publication-fixtures.mjs';
 import { slipForecastFixture } from './helpers/slip-forecast-fixtures.mjs';
-import { getPublicationDeadline, getReportingDate, getReportingDayBounds } from '../src/domain/calendar.ts';
+import { getPublicationDeadline, getReportingDate, getReportingDayBounds, parseReportingDate } from '../src/domain/calendar.ts';
 
-import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipGenerationWindow } from '../src/domain/best-slip-publication-hour.ts';
+import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipGenerationWindow } from '../src/domain/best-slip-publication-hour.ts';
+
+test('the authorized late publication is limited to 27 December', () => {
+  const day = parseReportingDate('2026-12-27');
+  const end = getReportingDayBounds(day).endExclusive;
+  assert.equal(bestSlipPublicationOpen(day, Date.parse('2026-12-27T12:00:00+03:00')), true);
+  assert.equal(bestSlipPublicationOpen(day, end - 1), true);
+  assert.equal(bestSlipPublicationOpen(day, end), false);
+  for (const date of ['2026-12-26', '2026-12-28']) {
+    const ordinary = parseReportingDate(date);
+    assert.equal(bestSlipPublicationOpen(ordinary, bestSlipGenerationWindow(ordinary).endExclusive), false);
+  }
+});
 
 test('odds bands have unambiguous boundaries and preserve their scope through dates, summary and pagination', () => {
   const quotes = ['2.49','2.50','4.99','5.00','9.99','10.00','19.99','20.00','49.99','50.00','99.99','100.00','200.00','200.01'];

@@ -16,7 +16,7 @@ import { bestSlipBandRank, bestSlipOddsBands, bestSlipBandLimit, bestSlipOddsBan
 import { bestSlipsQueryRules, matchesBestSlipsRanges, matchesBestSlipsStatus, parseBestSlipsCursor, parseBestSlipsQuery, parseBestSlipsWindow,
   resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
 import type { ReportingDate } from "../../domain/calendar.ts";
-import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipKickoffBufferMs,
+import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipPublicationOpen, bestSlipKickoffBufferMs,
   bestSlipPublicationHour, bestSlipPublicationIntervalMs, rollingStagedSlipKickoffAnchor, rollingStagedSlipPlanVersion,
   scheduledBestSlipDays, stagedBestSlipBandCapacity } from "../../domain/best-slip-publication-hour.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
@@ -119,7 +119,7 @@ async function readAppendBatches(tx: Prisma.TransactionClient, parents: Readonly
       || (row.chunkId ?? "") !== (batch.booking?.requestId ?? "") || batch.booking && (batch.count !== 1 || !batch.scheduledVersion || batch.booking.verifiedAt > batch.publishedAt)
       || row.hourAt.getTime() !== batch.hourAt || row.publishedAt.getTime() !== batch.publishedAt
       || Number(row.firstRank) !== batch.firstRank || Number(row.count) !== batch.count
-      || (batch.scheduledVersion ? !bestSlipGenerationOpen(parseReportingDate(parent.day), batch.publishedAt)
+      || (batch.scheduledVersion ? !bestSlipPublicationOpen(parseReportingDate(parent.day), batch.publishedAt)
         : batch.version === 3 ? !scheduledBestSlipDays(batch.hourAt).includes(parseReportingDate(parent.day))
         : batch.version === 1 ? parent.version >= 5 || getReportingDate(utcInstantFromEpochMilliseconds(batch.publishedAt)) !== parent.day
         : !bestSlipActivePublicationDays(batch.hourAt).includes(parseReportingDate(parent.day)))
@@ -368,7 +368,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       slip: BuiltSlip; searchLimited: boolean; partialCoverage: boolean; verifyPublicOdds: () => boolean; commitBefore: number }>) {
       const { booking, day, hourAt: slotAt, commitBefore } = input;
       const oddsBand = oddsBandSchema.parse(input.oddsBand);
-      if (!bookingProof.safeParse(booking).success || !bestSlipGenerationOpen(day, slotAt)
+      if (!bookingProof.safeParse(booking).success || !bestSlipPublicationOpen(day, slotAt)
         || bestSlipPublicationHour(slotAt).hourAt !== slotAt || !Number.isSafeInteger(commitBefore) || commitBefore <= slotAt)
         return fail("invalid-input");
       const window = bestSlipFixtureWindow(day), interval = bestSlipFixtureInterval(day);
@@ -385,7 +385,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         || bookingRequest({ ...booking, day, band: oddsBand }, proposed).id !== booking.requestId) return fail("invalid-input");
       const authorized = (at: number) => {
         if (!provenTrue(input.verifyPublicOdds)) fail("unauthorized");
-        return bestSlipPublicationHour(at).hourAt === input.hourAt && bestSlipGenerationOpen(input.day, at)
+        return bestSlipPublicationHour(at).hourAt === input.hourAt && bestSlipPublicationOpen(input.day, at)
           && (input.commitBefore === undefined || at < input.commitBefore);
       };
       // Return a retry status after throwing through the transaction boundary so every provisional row rolls back.
