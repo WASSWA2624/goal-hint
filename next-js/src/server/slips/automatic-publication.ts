@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
-import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipPublicationHour, bestSlipPublicationIntervalMs } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
 import { scheduledBestSlipRange } from "../../domain/best-slip-odds-bands.ts";
 import { automaticSelectionPrice, bestSlipCombinationIdentity, buildHourlyBestSlips, type AutomaticSlipEvidence } from "../../domain/best-slips.ts";
 import { targetSchema } from "../../domain/bookmaker-availability.ts";
@@ -72,7 +72,6 @@ export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: n
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(day);
   const eligible = pool.selections.filter(pick => automaticSelectionPrice(pick, at, startInclusive, endExclusive) !== null)
     .sort((a, b) => a.kickoffAt - b.kickoffAt || b.probability - a.probability || claimIdentity(a).localeCompare(claimIdentity(b)));
-  const interval = bestSlipPublicationIntervalMs * 2;
   const minimum = scheduledBestSlipRange(band).minimum / 100;
   const identities = new Set(excluded), slips: BuiltSlip[] = [];
   const used = new Set<string>();
@@ -83,7 +82,7 @@ export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: n
     let selected: BuiltSlip | undefined;
     for (const start of times) {
       if (!hasTime()) break;
-      const window = available.filter(pick => pick.kickoffAt >= start && pick.kickoffAt < start + interval);
+      const window = available.filter(pick => pick.kickoffAt >= start);
       // An optimistic product bound avoids searching windows that cannot reach the band.
       const maxima = new Map<string, number>();
       for (const pick of window) maxima.set(pick.fixtureId, Math.max(maxima.get(pick.fixtureId) ?? 1, Number(pick.odds)));

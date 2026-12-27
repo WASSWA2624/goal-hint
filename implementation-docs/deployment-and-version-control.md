@@ -2080,3 +2080,11 @@ publisher. The normal scheduled worker and persisted credit settings remain
 unchanged. Use a process-only daily ceiling of 160 for the authorized run and
 retain the monthly ceiling of 2,400. Verify the published records, band claims,
 and kickoff spans after execution. [Runbook](../next-js/docs/daily-slip-publications.md#27-december-late-publication).
+
+The 27 December reader release `4141574f` passed staging and production
+Chrome checks with 117 migrations unchanged. The one-off production worker
+at `a64ab753` published 20 verified Uganda slips. A read-only audit found no
+duplicate fixtures or per-band picks and confirmed exact band placement,
+kickoff order, lead and bookmaker codes. The process-only 160-credit cap
+left 1.74 credits. The persisted cap remains 80 and the monthly cap 2,400.
+The subsequent source change removes the fixed kickoff span limit.

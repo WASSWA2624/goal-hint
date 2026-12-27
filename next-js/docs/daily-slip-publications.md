@@ -33,7 +33,7 @@ BetPawa searches omit the remote league filter. Discovery and booking verificati
 
 [Discovery](../src/server/slips/bookmaker-discovery.ts) searches up to 20 fixtures at a time. Events require ordered teams, league and the same instant. Only native exact outcomes qualify. Ambiguous matches and missing lines in a partial response stay unverified. Working entries expire at kickoff, with a five-minute lifetime for inconclusive evidence. Discovery leases combine concurrent work. Completed batches remain available to later slots.
 
-[Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands, searching overlapping 30-minute kickoff buckets with a strict 60-minute maximum span. It searches bounded groups and removes claimed picks between passes. Twelve proposals per pass is a working size. The worker can continue beyond 100 results. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
+[Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands, searching actual kickoff times in order and widening only until a qualifying slip is found. There is no fixed maximum span. It searches bounded groups and removes claimed picks between passes. Twelve proposals per pass is a working size. The worker can continue beyond 100 results. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
 
 [Reservations](../src/server/slips/automatic-booking.ts) seal the proposal, then release locks before strict direct booking. The provider limit is the smaller of 50 and the verified leg limit. The request hash covers target, day, country and sorted event, outcome and price payload. Booking accepts a changed price; verification requires the same bookmaker and exact supported sections, with no failed or dropped legs. A readback proves those same identities. An uncertain attempt stays pending for reconciliation by idempotency key and booking history. Never clear a pending claim to retry a charge. Confirmed failures release claims. The final transaction links code, verification time, scope, shared rank, immutable snapshot, legs and combination. Public cards receive no native keys.
 
@@ -377,13 +377,17 @@ The monthly ceiling remains 2,400. The persisted publisher configuration stays
 at 80. This worker uses the verified Uganda BetPawa target and stored support
 only, without price refresh or bookmaker discovery. Existing booking and
 append checks enforce distinct fixtures per slip and unique canonical picks
-within each band, with independent claims across bands. Kickoff order, narrow
-spans, the 30-minute lead and exact supported sections remain mandatory.
+within each band, with independent claims across bands. Kickoff order, the 30-minute lead and exact supported sections remain mandatory.
 Scheduled jobs keep their ordinary 02:30 cutoff. The exception closes at
 civil midnight Kampala. Preview does not book or publish.
 
 Automatic selection searches actual kickoff times in chronological order. For
-each anchor it widens only as far as needed to find a qualifying slip, with a
-strictly less than 60-minute span. It reserves each selected canonical pick
+each anchor it widens only as far as needed to find a qualifying slip. There is
+no fixed maximum span. It reserves each selected canonical pick
 within the band before considering the next slip. Matches can contribute a
 different pick to another slip, and each band has independent claims.
+
+The 27 December run published 20 verified slips using the earlier bounded
+search. A database audit verified 17 in 2-5 and three in 5-10, with 158.26
+daily credits used. The current source removes the span limit. A further
+booking requires two credits and the approved daily ceiling is 160.

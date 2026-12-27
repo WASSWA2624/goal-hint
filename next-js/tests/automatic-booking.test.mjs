@@ -191,7 +191,7 @@ test("the automatic selector and strict booking agree at every odds band boundar
   assert.equal(automaticChunk(day, "1.5-5", at, tooMany, {}, new Set(), () => true).slips.length, 0);
 });
 
-test("automatic slips stay within adjacent kickoff windows and can qualify every odds band", () => {
+test("automatic slips follow kickoff order and can qualify every odds band", () => {
   const minute = 60_000;
   const timed = (index, minutes) => {
     const selection = pick(index, "2.00");
@@ -207,10 +207,21 @@ test("automatic slips stay within adjacent kickoff windows and can qualify every
     assert.ok(slips.length, band);
     for (const built of slips) {
       const kicks = built.selections.map(({ kickoffAt }) => kickoffAt);
-      assert.ok(Math.max(...kicks) - Math.min(...kicks) < 60 * minute, band);
       assert.deepEqual(kicks, [...kicks].sort((a, b) => a - b), band);
     }
   }
+});
+
+test("sparse kickoffs can span more than an hour when the band requires it", () => {
+  const minute = 60_000;
+  const selections = [0, 90, 180, 270].map((offset, index) => {
+    const selection = pick(index + 1, "1.60");
+    const kickoff = kickoffAt + offset * minute;
+    return { ...selection, kickoffAt: kickoff, bookingQuote: { ...selection.bookingQuote, expiresAt: kickoff } };
+  });
+  const { slips } = automaticChunk(day, "5-10", at, { target, partialCoverage: false, selections }, {}, new Set(), () => true);
+  assert.equal(slips.length, 1);
+  assert.equal(slips[0].selections.at(-1).kickoffAt - slips[0].selections[0].kickoffAt, 270 * minute);
 });
 
 test("closest actual kickoffs can cross three half-hour boundaries without reusing picks", () => {
