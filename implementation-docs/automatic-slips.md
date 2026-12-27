@@ -248,7 +248,7 @@ The replacement removed 78 slips and published 74. Counts were 20 in 2–5,
 20 in 5–10, 15 in 10–20, 11 in 20–50 and eight in Above 50. The Uganda
 archive reader returned all 74 with zero band, fixture, pick or kickoff-order
 errors. Daily usage reached 422.26 credits. The persisted daily ceiling remains
-80. No guarantee is made that 20 verifiable slips exist in every band.
+80 at the time of that run. No guarantee is made that 20 verifiable slips exist in every band.
 
 The [automatic selector](../next-js/src/domain/automatic-slip-selector.ts)
 starts with the highest-probability feasible pick, breaks ties by exact odds,
@@ -257,3 +257,17 @@ sorts generated slips by first kickoff and gives each band a turn. Reservation
 and append both enforce the 20-per-public-band daily maximum, including older
 Above 50 storage families. Search remains bounded and may leave a band below
 its limit. No fixed kickoff span or joint win-probability estimate is imposed.
+
+### Production booking budget
+
+On 27 December 2026, the owner raised the persisted production daily ceiling
+from 80 to 300 credits. The monthly ceiling remains 2,400 and the discovery
+reserve remains 20. Staging was unchanged. The active publisher policy and
+private production profile were verified after the change.
+
+The ceiling is a maximum. Booking costs two credits per code and a text
+readback costs one when needed. Discovery can also consume credits. One hundred
+verified codes therefore require at least 200 credits, with additional headroom
+for discovery and readbacks. A 2,400-credit monthly ceiling averages 80 per day
+over 30 days. The publisher stops when either ceiling is reached. No provider
+calls were made to verify this configuration change.

@@ -401,7 +401,7 @@ used stored forecasts, prices and BetPawa Uganda section support. It staged
 and verified new booking codes before backing up and replacing the old
 publication. The approved process-only daily ceiling was 500 and the monthly
 ceiling remained 2,400. Actual daily usage was 422.26. The persistent daily
-ceiling remains 80. The reader verified 74 published slips across all five
+ceiling was 80 at the time. The reader verified 74 published slips across all five
 bands, with zero band, fixture, pick or kickoff-order errors. The script is
 root-only and fixed to this date. It must not be used for routine publication.
 
@@ -410,3 +410,11 @@ prioritizes individual forecast probability and exact odds, then expands to
 nearby kickoff times without a fixed span. Stored evidence and successful
 booking verification remain required. Search and available credits may limit
 the number published.
+
+### Current production booking limits
+
+The persisted production daily ceiling is 300 credits, the monthly ceiling is
+2,400 and the discovery reserve is 20. The active publisher reads these values
+from the private production profile at invocation. Staging remains unchanged.
+The monthly cap can stop booking before the daily cap is reached. Verify
+effective policy without making a paid provider request.

@@ -129,3 +129,10 @@ The verified web archive is promoted through staging and production with the sam
 The verified BetPawa Uganda publisher can run after 02:30 on 27 December 2026 only. The one-off worker uses stored forecasts, odds and bookmaker support without refreshing or rediscovering them. Each slip has distinct fixtures; each odds band independently prevents reuse of the same canonical pick. Current lead, exact section support and booking verification remain required. Scheduled generation retains its normal cutoff. [Runbook](../next-js/docs/daily-slip-publications.md#27-december-late-publication).
 
 The owner-authorized replacement published 74 verified Uganda slips across the five bands, with at most 20 per band. Automatic selection prioritizes forecast probability and exact odds, then selects nearby kickoffs without a fixed span. The source enforces the daily band limit on reservation and publication. [Selection and replacement evidence](../implementation-docs/automatic-slips.md#27-december-stored-data-replacement).
+
+### Production booking budget
+
+The scheduled publisher has a 300-credit daily ceiling and a 2,400-credit
+monthly ceiling. Actual publication depends on eligible picks, bookmaker
+verification and remaining credits. The monthly cap can stop bookings before
+the daily ceiling is reached. [Budget and usage](../implementation-docs/automatic-slips.md#production-booking-budget).
