@@ -2090,3 +2090,18 @@ left 1.74 credits. The persisted cap remains 80 and the monthly cap 2,400.
 The subsequent source change removes the fixed kickoff span limit.
 
 Production switched the paired football and publisher release to `57644b0c` after candidate database and launcher checks. The replacement worker reported ready with both result and live-details pollers attached. Staging provider jobs remain disabled. The reader remains at web release `4141574f` in both environments. The owner approved a process-only daily ceiling of 300 for 27 December. The second run published 58 additional verified slips, for 78 across five bands, using 274.26 daily credits in total. The persisted daily ceiling remains 80 and the monthly ceiling remains 2,400. A read-only audit found no duplicate fixtures, repeated picks within a band, incorrect bands, missing codes or lead violations. Four rank transitions differed from kickoff order across the append runs. The Uganda-scoped reader returned all 78 across five bands in kickoff order with zero inversions.
+
+### 27 December automatic slip selector worker rollout
+
+The worker and publisher source pair at
+`3b11e5a05654e62f1a6576ed01ed427763a67316` passed 17 isolated Linux
+selection and recovery tests. The staging database read-only preflight verified
+the candidate selector against `ghprod_test`. Hosted staging provider jobs
+remain disabled. The web reader was unchanged and was not redeployed.
+
+Production selected the matching worker and publisher pair after the production
+database preflight and launcher pair check. The worker reported ready at
+06:37:26 UTC, followed by a completed result poll and a match-details poller
+state. The previous pair remains available for rollback. No schema migration
+was required. The next scheduled publication has not yet been observed with
+this release. [Selection and replacement evidence](automatic-slips.md#27-december-stored-data-replacement).
