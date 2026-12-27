@@ -20,12 +20,13 @@ export async function verifySlipAudiences(browser, origin) {
     { name: "guest", guest: true, compact: true },
     { name: "unsubscribed ordinary", activeUntil: null, status: "not_applied", profile: null, compact: true },
     { name: "subscriber", activeUntil: "2099-01-01T00:00:00.000Z", status: "not_applied", profile: null, compact: true, subscribed: true },
-    { name: "tipster", activeUntil: null, status: "approved", profile: { id: "profile" } },
-    { name: "administrator", activeUntil: null, status: "not_applied", profile: null, admin: true },
+    { name: "tipster", activeUntil: null, status: "approved", profile: { id: "profile" }, compact: true, tipster: true },
+    { name: "administrator", activeUntil: null, status: "not_applied", profile: null, admin: true, compact: true },
     { name: "profile with restricted status", activeUntil: null, status: "suspended", profile: { id: "profile" } },
     { name: "subscription unavailable", status: "not_applied", profile: null },
   ];
   for (const scenario of scenarios) {
+    if (process.env.GOAL_HINT_AUDIENCE && process.env.GOAL_HINT_AUDIENCE !== scenario.name) continue;
     const context = await browser.newContext({ viewport: { width: 390, height: 900 }, serviceWorkers: "block" });
     try {
       const page = await context.newPage();
@@ -39,21 +40,38 @@ export async function verifySlipAudiences(browser, origin) {
         application: { status: scenario.status }, profile: scenario.profile,
       } }));
       let copyOptionRequests = 0;
+      let savedCodes = null;
+      const viewerCanAccess = !!(scenario.subscribed || scenario.tipster || scenario.admin);
+      const otherTipster = { ...tipster, locked: !viewerCanAccess, purchaseRequired: !viewerCanAccess,
+        canManageCodes: !!scenario.admin, codeCount: viewerCanAccess ? 1 : null, codes: viewerCanAccess ? [bookmaker] : null };
+      const ownTipster = { ...otherTipster, code: "OWN123", tipsterCode: "ME1234", tipsterNickname: "My Tipster",
+        own: true, canManageCodes: true };
+      await page.route("**/api/tipster-slips/TS123", route => route.fulfill({ json: otherTipster }));
+      await page.route("**/api/tipster-slips/OWN123", route => route.fulfill({ json: ownTipster }));
+      await page.route("**/api/account/tipster", route => {
+        savedCodes = route.request().postDataJSON();
+        return route.fulfill({ json: { codes: [] } });
+      });
+      await page.route("**/api/admin/bookmakers", route => {
+        savedCodes = route.request().postDataJSON();
+        return route.fulfill({ json: { codes: [] } });
+      });
+      await page.route("**/api/bookmakers/options?q=*", route => route.fulfill({ json: { items: [{ ...bookmaker, code: undefined }], generationEnabled: false } }));
       await page.route("**/api/bookmakers/options?purpose=slip-copy", route => {
         copyOptionRequests++;
         return route.fulfill(scenario.admin ? { json: { items: [{ ...bookmaker, key: "betpawa", countries: ["UG"], global: false }] } }
           : { status: 403, json: { message: "Administrator access is required." } });
       });
       await page.route("**/api/tipster-slips?*", route => route.fulfill({ json: {
-        today: "2026-10-13", leagues: [], slips: [tipster], statistics: stats, nextCursor: null, signedIn: !scenario.guest,
+        today: "2026-10-13", leagues: [], slips: [otherTipster, ...(scenario.tipster ? [ownTipster] : [])], statistics: stats, nextCursor: null, signedIn: !scenario.guest,
       } }));
       await page.route("**/api/best-slips/bookmaker-codes?*", route => route.fulfill({ json: route.request().url().includes("slip=")
         ? { codes: [bookmaker], verifiedSelections: true } : { counts: { sample: 1 }, admin: scenario.admin === true } }));
       await page.route("**/api/best-slips?*", route => route.fulfill({ json: {
         day: "2026-10-13", slips: [{ id: "sample", rank: 1, totalOdds: "2.14", averageProbability: 0.85,
           matchCount: 5, outcome: "pending", bookingCountry: "UG", preview: [],
-          ...((scenario.subscribed || scenario.admin) && { slip: { id: "sample", totalOdds: "2.14", averageProbability: 0.85, selections: [selection] } }) }],
-        statistics: stats, access: { signedIn: !scenario.guest }, entitled: !!(scenario.subscribed || scenario.admin), browse: { hasMore: false, query: { page: 1 }, wonFirst: true },
+          ...(viewerCanAccess && { slip: { id: "sample", totalOdds: "2.14", averageProbability: 0.85, selections: [selection] } }) }],
+        statistics: stats, access: { signedIn: !scenario.guest }, entitled: viewerCanAccess, browse: { hasMore: false, query: { page: 1 }, wonFirst: true },
       } }));
       const sessionReady = page.waitForResponse(response => new URL(response.url()).pathname === "/api/account/session" && response.ok());
       const roleReady = scenario.guest || scenario.admin ? Promise.resolve() : page.waitForResponse(response =>
@@ -61,10 +79,11 @@ export async function verifySlipAudiences(browser, origin) {
       await page.goto(`${origin}/tipster-feed`, { waitUntil: "domcontentloaded" });
       await Promise.all([sessionReady, roleReady]);
       await page.waitForSelector("[data-tipster-slip-header]");
-      if (scenario.subscribed) await page.getByRole("button", { name: "Copy Booking Codes" }).waitFor();
+      if (scenario.subscribed) await page.getByRole("button", { name: "Copy Booking Codes" }).first().waitFor();
+      else if (scenario.tipster || scenario.admin) await page.getByRole("button", { name: "Manage Booking Codes" }).first().waitFor();
       else if (scenario.compact && !scenario.guest) await page.waitForSelector("[data-slip-primary]");
       else await page.waitForTimeout(500);
-      for (const width of [390, 1440]) {
+      for (const width of [320, 390, 1024, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         for (const theme of ["light", "dark"]) {
           const toggle = page.getByRole("button", { name: theme === "dark" ? "Switch to dark theme" : "Switch to light theme" }).locator("visible=true").first();
@@ -88,18 +107,18 @@ export async function verifySlipAudiences(browser, origin) {
           assert.equal(state.filterLabel === "none", width < 1024, label);
           assert.equal(state.copySlip > 0, scenario.admin === true, label);
           if (scenario.compact) {
-            if (!scenario.subscribed) {
+            if (!viewerCanAccess) {
               assert.match(state.label, scenario.guest ? /Log in or register to unlock/u : /Subscribe to unlock all slips/u, label);
               assert.match(state.href, scenario.guest ? /^\/en\/account\?/u : /^\/en\/subscribe\?/u, label);
             }
             if (width < 1024) {
               assert.equal(state.goalPerformance, false, label);
               assert.equal(state.authorPerformance, true, label);
-              if (!scenario.subscribed) assert.equal(state.accessHeight, 40, label);
-            } else if (!scenario.subscribed) assert.equal(state.accessHeight, state.shareHeight, label);
+              if (!viewerCanAccess) assert.equal(state.accessHeight, 40, label);
+            } else if (!viewerCanAccess) assert.equal(state.accessHeight, state.shareHeight, label);
           } else if (width < 1024) assert.equal(state.goalPerformance, true, label);
           if (scenario.subscribed) {
-            const button = page.getByRole("button", { name: "Copy Booking Codes" });
+            const button = page.getByRole("button", { name: "Copy Booking Codes" }).first();
             if (width < 1024) {
               const bounds = await button.evaluate(element => { const parent = element.parentElement, style = getComputedStyle(parent);
                 return { button: element.getBoundingClientRect().width, parent: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) }; });
@@ -109,15 +128,19 @@ export async function verifySlipAudiences(browser, origin) {
             const dialog = page.getByRole("dialog", { name: "Booking Codes" });
             await dialog.waitFor();
             const details = await dialog.evaluate(element => {
-              const body = element.querySelector("[data-criteria-dialog-body]"), header = element.querySelector("header"), name = element.querySelector("[data-booking-entry] strong");
+              const body = element.querySelector("[data-criteria-dialog-body]"), header = element.querySelector("header"), footer = element.querySelector("footer"), name = element.querySelector("[data-booking-entry] strong");
+              const copy = element.querySelector('[aria-label^="Copy "]'), logo = element.querySelector('li > span');
               return { text: element.querySelector("[data-booking-entry]")?.textContent, nowrap: getComputedStyle(body).whiteSpace,
                 background: getComputedStyle(body).backgroundColor, headerBackground: getComputedStyle(header).backgroundColor,
+                footerBackground: getComputedStyle(footer).backgroundColor, copyHeight: copy.getBoundingClientRect().height, logoHeight: logo.getBoundingClientRect().height,
                 overflow: body.scrollWidth > body.clientWidth, ellipsis: getComputedStyle(name).textOverflow,
                 truncated: name.scrollWidth > name.clientWidth, fullName: name.getAttribute("title") };
             });
             assert.match(details.text, /^CODE123 - A Very Long Bookmaker Name/u, label);
             assert.equal(details.nowrap, "normal", label);
-            assert.equal(details.background, details.headerBackground, label);
+            assert.notEqual(details.background, details.headerBackground, label);
+            assert.equal(details.footerBackground, details.headerBackground, label);
+            assert.equal(details.copyHeight, details.logoHeight, label);
             assert.equal(details.overflow, false, label);
             assert.equal(details.ellipsis, "ellipsis", label);
             assert.equal(details.truncated, true, label);
@@ -128,10 +151,80 @@ export async function verifySlipAudiences(browser, origin) {
             await dialog.waitFor({ state: "hidden" });
             await page.waitForFunction(element => document.activeElement === element, await button.elementHandle());
           }
+          if (scenario.tipster || scenario.admin) {
+            const otherCard = page.locator("[data-compact-slip]").filter({ has: page.locator("[data-slip-source-identity]").filter({ hasText: "Sample Tipster" }) });
+            const ownCard = page.locator("[data-compact-slip]").filter({ has: page.locator("[data-slip-source-identity]").filter({ hasText: "My Tipster" }) });
+            await otherCard.getByRole("button", { name: scenario.admin ? "Manage Booking Codes" : "Copy Booking Codes" }).waitFor();
+            if (scenario.tipster) {
+              assert.equal(await otherCard.getByRole("button", { name: "Manage Booking Codes" }).count(), 0, label);
+              await ownCard.getByRole("button", { name: "Manage Booking Codes" }).waitFor();
+            }
+            const button = page.getByRole("button", { name: "Manage Booking Codes" }).first();
+            if (width < 1024 && scenario.admin) {
+              for (const action of await page.getByRole("button", { name: "Manage Booking Codes" }).all()) {
+                const geometry = await action.evaluate(element => {
+                  const container = element.closest("[data-wide-booking]"), copy = container.querySelector("[data-slip-ai-copy]");
+                  const outer = container.getBoundingClientRect(), a = element.getBoundingClientRect(), b = copy.getBoundingClientRect();
+                  const text = document.createRange(); text.selectNodeContents(element);
+                  return { label: copy.textContent.trim(), start: Math.min(a.left, b.left) - outer.left,
+                    end: outer.right - Math.max(a.right, b.right), booking: a.width, copy: b.width,
+                    textLines: text.getClientRects().length };
+                });
+                assert.match(geometry.label, /Copy Slip/u, label);
+                assert.ok(geometry.start < 1 && geometry.end < 1 && geometry.booking > geometry.copy, `${label}: ${JSON.stringify(geometry)}`);
+                assert.equal(geometry.textLines, 1, `${label}: booking label should fit on one line`);
+              }
+            }
+            await button.click();
+            const dialog = page.locator("dialog[open]").last();
+            await dialog.waitFor();
+            assert.equal(await dialog.evaluate(element => {
+              const body = element.querySelector("[data-criteria-dialog-body]");
+              return body.scrollWidth > body.clientWidth;
+            }), false, label);
+            const codeCopy = dialog.getByRole("button", { name: `Copy ${bookmaker.name} booking code` });
+            await codeCopy.focus();
+            await page.keyboard.press("Enter");
+            assert.equal(await page.evaluate(() => window.__copiedBookingCode), "CODE123", label);
+            await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+            await dialog.getByLabel("Booking code").fill("UPDATED123");
+            await dialog.getByRole("button", { name: "Update Booking Code" }).click();
+            page.once("dialog", confirmation => confirmation.accept());
+            await dialog.getByRole("button", { name: `Remove ${bookmaker.name} booking code` }).click();
+            assert.equal(await dialog.locator("[data-booking-entry]").count(), 0, label);
+            await dialog.getByRole("button", { name: "Add Booking Code", exact: true }).click();
+            await dialog.getByRole("button", { name: "Select", exact: true }).click();
+            await dialog.getByLabel("Booking code").fill("UPDATED123");
+            await dialog.getByRole("button", { name: "Add Booking Code", exact: true }).click();
+            await dialog.getByRole("button", { name: "Done" }).click();
+            await dialog.waitFor({ state: "hidden" });
+            assert.deepEqual(savedCodes.codes, [{ bookmakerId: bookmaker.id, code: "UPDATED123" }], label);
+            assert.equal("selections" in savedCodes, false, label);
+            assert.equal("slip" in savedCodes, false, label);
+            try { await page.waitForFunction(element => document.activeElement === element, await button.elementHandle(), { timeout: 5000 }); }
+            catch {
+              throw new Error(`${label}: focus after save ${JSON.stringify(await page.evaluate(() => ({ tag: document.activeElement?.tagName,
+                text: document.activeElement?.textContent?.trim(), html: document.activeElement?.outerHTML.slice(0, 400) })))}`);
+            }
+          }
         }
       }
       if (scenario.admin) {
-        await page.locator('[title="Copy this slip for the Manage Bet Codes AI Editor"]').click();
+        const systemCard = page.locator('[data-compact-slip]').filter({ has: page.locator('[data-slip-source-identity]').filter({ hasText: "Goal Hint" }) });
+        await systemCard.getByRole("button", { name: "Expand slip" }).click();
+        await systemCard.locator("[data-slip-selections]").waitFor();
+        assert.equal(await systemCard.locator("[data-slip-selections]").getByRole("button", { name: /change|edit|remove/i }).count(), 0);
+        await systemCard.getByRole("button", { name: "Manage Booking Codes" }).click();
+        const codesDialog = page.locator("dialog[open]").last();
+        await codesDialog.getByRole("button", { name: `Copy ${bookmaker.name} booking code` }).click();
+        assert.equal(await page.evaluate(() => window.__copiedBookingCode), "CODE123");
+        await codesDialog.getByRole("button", { name: "Edit", exact: true }).click();
+        await codesDialog.getByLabel("Booking code").fill("SYSTEM123");
+        await codesDialog.getByRole("button", { name: "Update Booking Code" }).click();
+        await codesDialog.getByRole("button", { name: "Done" }).click();
+        await codesDialog.waitFor({ state: "hidden" });
+        assert.deepEqual(savedCodes, { action: "goal-hint-codes", slipId: "sample", codes: [{ bookmakerId: bookmaker.id, code: "SYSTEM123" }] });
+        await systemCard.locator('[title="Copy this slip for the Manage Bet Codes AI Editor"]').click();
         const picker = page.getByRole("dialog", { name: "Copy slip for AI Editor" });
         await picker.getByRole("button", { name: "Copy Slip", exact: true }).click();
         await picker.waitFor({ state: "hidden" });

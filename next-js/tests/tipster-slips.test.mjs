@@ -89,10 +89,8 @@ test('administrators get the shared Copy Slip action and Tipster ownership actio
   const service = await readFile(new URL('../src/server/tipsters/tipster-service.ts', import.meta.url), 'utf8');
   const http = await readFile(new URL('../src/server/tipsters/tipster-http.ts', import.meta.url), 'utf8');
   assert.match(card, /const copyAction = administrator && !card\.locked/u);
-  assert.match(card, /<SlipAiEditorCopyButton compactMobile/u);
-  assert.match(copyButton, /\[data-compact-mobile\] > \[data-copy-slip-label\] \{ display: none; \}/u,
-    'the Slip card keeps Copy Slip as an accessible icon-only action on mobile');
-  assert.match(copyButton, /\[data-compact-mobile\] > \[data-copy-slip-icon\] \{ display: block;/u);
+  assert.match(card, /<SlipAiEditorCopyButton getJson=/u,
+    'the Slip card keeps the Copy Slip text visible on mobile');
   assert.match(copyButton, /aria-label=\{busy \|\| loading \? "Loading bookmakers" : copied \? "Slip copied" : "Copy Slip"\}/u);
   assert.match(copyButton, /if \(!administrator\) return null/u);
   assert.match(listing, /signedIn=\{!!identity \|\| page\?\.signedIn === true\}/u,

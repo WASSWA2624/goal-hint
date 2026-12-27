@@ -11,6 +11,7 @@ import type { ViewerAccess } from "../members/viewer-access.ts";
 import { readPublicSlipBuild } from "./public-slips.ts";
 import { getDatabase } from "../database/client.ts";
 import { createPublishedSlips } from "./published-slips.ts";
+import { allBookingScopes } from "../../domain/bookmaker-availability.ts";
 
 export { gateBestSlips } from "./slip-preview.ts";
 
@@ -58,7 +59,7 @@ export function createPublicBestSlipDayService({ read = readPublishedDay, provid
     const empty = { day, slips: [], searchLimited: false, partialCoverage: false } as const;
     if (!(providerOdds ?? publicOddsEnabled())) return gateBestSlips({ ...empty, state: "odds-unavailable" }, access);
     try {
-      const result = await read(day, locale, false, null, rank, access.country, !access.signedIn && access.tier === "free");
+      const result = await read(day, locale, false, null, rank, access.country, allBookingScopes(access));
       return gateBestSlips(result ?? { ...empty, state: "data-unavailable" }, access);
     } catch { return gateBestSlips({ ...empty, state: "data-unavailable" }, access); }
   };
@@ -75,7 +76,7 @@ export function createPublishedBestSlipsService({ read = readPublishedDay, provi
     const empty = { day, entitled: access.tier === "full", slips: [], searchLimited: false, partialCoverage: false } as const;
     if (!(providerOdds ?? publicOddsEnabled())) return { ...empty, state: "odds-unavailable" };
     try {
-      const published = await read(day, locale, false, undefined, undefined, access.country, !access.signedIn && access.tier === "free");
+      const published = await read(day, locale, false, undefined, undefined, access.country, allBookingScopes(access));
       return published ? gateBestSlips({ ...published, day }, access) : { ...empty, state: "model-unavailable" };
     } catch { return { ...empty, state: "data-unavailable" }; }
   };

@@ -894,8 +894,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const slip = await database.query(async tx => {
         const [row] = await tx.$queryRaw<{ snapshotJson: unknown; validIntegrity: unknown }[]>`
           SELECT snapshotJson, integrity=SHA2(CAST(snapshotJson AS CHAR),256) AS validIntegrity
-          FROM PublishedSlip WHERE id=${parsed.data.goalHintSlipId}
-          AND NOT EXISTS (SELECT 1 FROM AutomaticBooking a WHERE a.slipId=PublishedSlip.id) LIMIT 1`;
+          FROM PublishedSlip WHERE id=${parsed.data.goalHintSlipId} LIMIT 1`;
         if (!row) throw new TipsterError("not-found", "Slip not found.");
         try {
           assertHistorySeal(row.validIntegrity);

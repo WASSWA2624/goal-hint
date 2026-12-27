@@ -13,6 +13,7 @@ import type { ViewerAccess } from "../members/viewer-access.ts";
 import { publicOddsEnabled } from "../odds/public-odds-policy.ts";
 import { gateBestSlips } from "./slip-preview.ts";
 import { createPublishedSlips } from "./published-slips.ts";
+import { allBookingScopes } from "../../domain/bookmaker-availability.ts";
 
 type BestSlipsBrowseReader = (query: BestSlipsQuery, today: ReportingDate, locale: string, completedOnly: boolean, wonFirst?: boolean, country?: string | null, publicPreviews?: boolean) => Promise<BestSlipsResult>;
 async function publishedBestSlips(query: BestSlipsQuery, today: ReportingDate, country?: string | null, publicPreviews = false) {
@@ -73,7 +74,7 @@ export function createBestSlipsBrowseService(options?: Parameters<typeof createB
   const snapshot = createBestSlipsSnapshotReader(options);
   return async (access: ViewerAccess, input: BestSlipsQuery, locale?: string): Promise<BestSlipsResult> =>
     gateBestSlips(await snapshot(input, locale, access.signedIn && prefersWonFirst(access), access.country,
-      !access.signedIn && access.tier === "free"), access);
+      allBookingScopes(access)), access);
 }
 
 export const readBestSlipsBrowse = createBestSlipsBrowseService();

@@ -120,7 +120,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const dialogId = useId(), request = useRef<AbortController | null>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const identity = useSyncExternalStore(subscribeMemberSession, getMemberSessionSnapshot, getServerMemberSessionSnapshot) ?? "";
-  const { ordinary, noTipsterProfile } = useSlipViewerRole();
+  const { ordinary, tipster, noTipsterProfile } = useSlipViewerRole();
   const subscription = useSyncExternalStore(subscribeMemberSession, getSubscriptionSnapshot, getServerSubscriptionSnapshot);
   const unsubscribedOrdinary = ordinary && noTipsterProfile && subscription !== null && !subscription.activeUntil;
   const subscribedOrdinary = ordinary && noTipsterProfile && subscription !== null && !!subscription.activeUntil;
@@ -272,7 +272,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   }, [page?.slips]);
   const codeCounts = useGoalHintCodeCounts(codeIds, page?.bestEntitled ?? false);
   const cards = useMemo(() => (page?.slips ?? []).map(card => card.source === "goalhint" ? { ...card,
-    codeCount: card.goalHintId ? codeCounts?.counts[card.goalHintId] ?? 0 : 0, codeAdmin: !card.bookingCountry && (codeCounts?.admin ?? false) } : card), [page?.slips, codeCounts]);
+    codeCount: card.goalHintId ? codeCounts?.counts[card.goalHintId] ?? 0 : 0, codeAdmin: codeCounts?.admin ?? false } : card), [page?.slips, codeCounts]);
   const watchedSlips = useMemo(() => cards.flatMap(card => card.source === "goalhint" && card.goalHintSlip ? [card.goalHintSlip] : []), [cards]);
   const initialStates = useMemo(() => cards.flatMap(card => card.source === "goalhint" ? card.matchStates ?? [] : []), [cards]);
   const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && (period === "upcoming" || period === "today");
@@ -322,7 +322,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
       <SlipList data-slip-list>{visible.map(slip =>
         <div key={identity + "/" + slip.code + (target === slip.code ? "/target" : "")} data-slip-key={slip.code}
           {...(target === slip.code && { tabIndex: -1, ref: focusTarget })}>
-          <TipsterSlipCard slip={slip} locale={locale} ordinary={ordinary} signedIn={!!identity || page?.signedIn === true} unsubscribedOrdinary={unsubscribedOrdinary} subscribedOrdinary={subscribedOrdinary} onRefresh={refresh}
+          <TipsterSlipCard slip={slip} locale={locale} ordinary={ordinary} tipster={tipster} signedIn={!!identity || page?.signedIn === true} unsubscribedOrdinary={unsubscribedOrdinary} subscribedOrdinary={subscribedOrdinary} onRefresh={refresh}
             target={target === slip.code} restoreOpen={expanded.has(slip.code)} onToggle={(code, open) => setExpanded(current => {
               const next = new Set(current);
               if (open) next.add(code); else next.delete(code);

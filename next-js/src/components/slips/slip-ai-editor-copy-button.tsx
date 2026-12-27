@@ -89,7 +89,7 @@ export function SlipAiEditorCopyButton({ getJson, compactMobile = false }: {
 
   if (!administrator) return null;
   return <>
-    <CopyAction type="button" variant="secondary" disabled={busy || loading} title="Copy this slip for the Manage Bet Codes AI Editor"
+    <CopyAction type="button" variant="secondary" data-slip-ai-copy disabled={busy || loading} title="Copy this slip for the Manage Bet Codes AI Editor"
       aria-label={busy || loading ? "Loading bookmakers" : copied ? "Slip copied" : "Copy Slip"}
       {...(compactMobile ? { "data-compact-mobile": "" } : {})} onClick={() => void openDialog()}>
       <CopyIcon data-copy-slip-icon />

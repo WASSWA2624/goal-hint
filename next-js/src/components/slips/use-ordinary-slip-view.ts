@@ -22,7 +22,7 @@ export function useSlipViewerRole() {
     return () => controller.abort();
   }, [phone, admin]);
   const confirmed = !!phone && !admin && role?.phone === phone;
-  return { ordinary: confirmed && role.ordinary, noTipsterProfile: confirmed && role.noTipsterProfile };
+  return { ordinary: confirmed && role.ordinary, tipster: confirmed && !role.ordinary, noTipsterProfile: confirmed && role.noTipsterProfile };
 }
 
 export function useOrdinarySlipView() { return useSlipViewerRole().ordinary; }

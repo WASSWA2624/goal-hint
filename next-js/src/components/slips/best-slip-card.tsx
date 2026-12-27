@@ -42,7 +42,7 @@ export function BestSlipCard({ view, day, locale, signedIn = false, codeCount = 
   const preMatchExpired = useSyncExternalStore(expiry.subscribe, expiry.getSnapshot, () => false);
   const status = preMatchExpired && view.status === "not-started" ? "pending" : view.status;
   const returnTo = publicBestSlipPath(locale, publicationDay, view.rank);
-  const codeAction = view.id && (codeAdmin || codeCount > 0) ? <GoalHintCodeAction id={view.id} locale={locale} admin={codeAdmin && !view.bookingCountry} compact={desktop}
+  const codeAction = view.id && (codeAdmin || codeCount > 0) ? <GoalHintCodeAction id={view.id} locale={locale} admin={codeAdmin} compact={desktop}
     {...(view.slip ? { slip: view.slip } : {})} /> : null;
   const publication = { ...(view.publicationDay ? { publicationDay: view.publicationDay } : {}),
     ...(view.publishedAt !== undefined ? { publishedAt: view.publishedAt } : {}),

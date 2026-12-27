@@ -116,6 +116,8 @@ Admin assigns one active default per country. Uganda uses the global provider ke
 5. Claims and a sealed proposal precede strict booking. The writer requires a verified code with the exact target, event and outcome keys and all intended sections present. It accepts returned price changes while preserving the generated odds snapshot and band. Commit rechecks forecast, quote, rights, scope, claims and cutoff. It links the code with the immutable snapshot and shared day rank in one transaction. [Booking](../next-js/src/server/slips/automatic-booking.ts), [archive](../next-js/src/server/slips/published-slips.ts).
 6. The standalone and staged workers record availability, stop reasons and trial or paid usage. The recovery preview reads the sealed pool and reservations locally. Apply reconciles uncertain operations by idempotency key and rechecks publication authority. [Recovery](../next-js/src/server/slips/recover-best-slips.ts).
 
+In current source, confirmed administrators can browse all country scopes and later add, update or remove booking codes on an automatic slip under the same code-management cutoff as other Goal Hint slips. The code list is no longer necessarily the original publication receipt; the dialog explains that a code may have been edited after verification. The published selection snapshot and its integrity seal are not changed. Other signed-in viewers retain their country restrictions, and guest cross-country previews remain locked. The feed rechecks access after reading and retries if the scope changes. This change is pending deployment.
+
 ## Browsing, access and outcomes
 
 ### Filters, order and layout
