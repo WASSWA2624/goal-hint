@@ -10,12 +10,14 @@ have separate workflows.
 Automatic booking is deployed. The first Uganda slot on 27 December Kampala time evaluated all five bands and found no qualifying combination. [Rollout and fixture audit](../../implementation-docs/deployment-and-version-control.md#27-december-betpawa-uganda-rollout).
 
 The daily batch prepares the Kampala reporting day, starts forecast jobs,
-stores the date odds and catalogs, and waits until every linked forecast job
-is terminal. It then performs bookmaker discovery once and seals the supported
+stores the date odds and catalogs, and waits until every selected fixture has a
+successful forecast from the run and an attached stored price. It then performs bookmaker discovery once and seals the supported
 selections. The publisher reads that sealed result and makes one generation
 and publication pass across all five bands, ordered by kickoff windows. It
 does not refresh prices or repeat bookmaker discovery during publication.
-Incomplete forecasts, missing odds or unsupported sections remain ineligible.
+Missing forecasts or attached odds hold the batch before discovery. If the
+provider cannot supply them before the deadline, the batch cannot publish.
+Unsupported sections remain ineligible after discovery.
 Staging has no hosted publisher runtime; batch and publisher changes are
 qualified with isolated tests. The cutoff remains 02:30 Kampala.
 

@@ -18,7 +18,7 @@ const minute = 60_000;
 const retry = { status: "failed", reason: "handler-failed", retryable: true } as const;
 const complete = { status: "succeeded" } as const;
 
-type BatchRun = Readonly<{ runId: string; total: number; terminal: number }>;
+type BatchRun = Readonly<{ runId: string; total: number; terminal: number; ready: number }>;
 type ScopedWork = (window: PreMatchBatchWindow, context: JobHandlerContext) => Promise<void>;
 
 /** Complete each catalog once per batch and provider period. Price collection can use the previous verified catalog. */
@@ -89,18 +89,27 @@ export async function collectPreMatchBatchDateOdds(window: PreMatchBatchWindow, 
   }
 }
 
-/** Durable job state also includes expiry before claim, when no handler can project the outcome. */
+/** Require saved forecasts and attached prices for the entire selected run before discovery. */
 export async function inspectPreMatchForecastJobs(database: Pick<DatabaseRuntime, "query">, runId: string, total: number): Promise<BatchRun> {
-  const [counts] = await database.query(tx => tx.$queryRaw<{ total: bigint; terminal: bigint }[]>`
-    SELECT COUNT(*) AS total, COALESCE(SUM(job.state IN ('succeeded','failed','expired')), 0) AS terminal
+  const [counts] = await database.query(tx => tx.$queryRaw<{ total: bigint; terminal: bigint; ready: bigint }[]>`
+    SELECT COUNT(*) AS total, COALESCE(SUM(job.state IN ('succeeded','failed','expired')), 0) AS terminal,
+      COALESCE(SUM(job.state = 'succeeded' AND fixture.activeCycleId = entry.cycleId
+        AND prediction.id IS NOT NULL AND odds.fixtureId IS NOT NULL AND odds.withdrawnAt IS NULL
+        AND EXISTS (SELECT 1 FROM FixtureOddsPrice price WHERE price.fixtureId = entry.fixtureId
+          AND price.snapshotId IS NOT NULL AND price.priceDecimal > 1)), 0) AS ready
     FROM RunFixture entry LEFT JOIN DurableJob job ON job.id = entry.jobId AND job.refreshRunId = entry.runId
       AND job.refreshFixtureId = entry.fixtureId AND job.refreshCycleId = entry.cycleId
+    LEFT JOIN FootballFixture fixture ON fixture.id = entry.fixtureId
+    LEFT JOIN PredictionCycle cycle ON cycle.id = entry.cycleId AND cycle.fixtureId = entry.fixtureId
+    LEFT JOIN PredictionSet prediction ON prediction.id = cycle.currentSetId AND prediction.runId = entry.runId
+    LEFT JOIN FixtureOddsState odds ON odds.fixtureId = entry.fixtureId
     WHERE entry.runId = ${runId}`);
-  const terminal = Number(counts?.terminal);
-  if (Number(counts?.total) !== total || !Number.isSafeInteger(terminal) || terminal < 0 || terminal > total) {
+  const terminal = Number(counts?.terminal), ready = Number(counts?.ready);
+  if (Number(counts?.total) !== total || !Number.isSafeInteger(terminal) || terminal < 0 || terminal > total ||
+    !Number.isSafeInteger(ready) || ready < 0 || ready > terminal) {
     throw new Error("Unavailable pre-match forecast progress.");
   }
-  return { runId, total, terminal };
+  return { runId, total, terminal, ready };
 }
 
 export function createPreMatchBatchWork(options: Readonly<{
@@ -142,7 +151,7 @@ export function createPreMatchBatchWork(options: Readonly<{
         await context.checkpoint();
         const run = await options.inspectRun(window);
         if (!run) return retry;
-        if (run.terminal === run.total) return options.processSlips(window, context, run.runId);
+        if (run.terminal === run.total && run.ready === run.total) return options.processSlips(window, context, run.runId);
         await pause(5_000, context.signal);
       }
       return retry;

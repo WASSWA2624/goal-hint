@@ -378,7 +378,7 @@ test("forecast readiness short-circuits proven play and reports insufficient his
   assert.deepEqual(calls, ["barrier", "history"]);
 });
 
-test("the processor waits for scoped forecast jobs before planning slips", async () => {
+test("the processor waits for every saved forecast and attached price before discovery", async () => {
   const window = preMatchBatchWindow(day, day);
   let now = window.prepareDeadlineAt;
   const calls = [];
@@ -389,7 +389,9 @@ test("the processor waits for scoped forecast jobs before planning slips", async
     assert.match(sql, /job\.id = entry\.jobId AND job\.refreshRunId = entry\.runId\s+AND job\.refreshFixtureId = entry\.fixtureId AND job\.refreshCycleId = entry\.cycleId/u);
     assert.equal(runId, scopedRun.runId);
     calls.push("inspect");
-    return [{ total: 3n, terminal: now === window.prepareDeadlineAt ? 2n : 3n }];
+    assert.match(sql, /prediction\.id IS NOT NULL[\s\S]*FixtureOddsPrice/u);
+    const elapsed = now - window.prepareDeadlineAt;
+    return [{ total: 3n, terminal: elapsed === 0 ? 2n : 3n, ready: elapsed < 10_000 ? 2n : 3n }];
   } }) };
   const context = { deadlineAt: window.deadlineAt, signal: new AbortController().signal, async checkpoint() {} };
   const work = createPreMatchBatchWork({ now: () => now, async pause(ms) { calls.push("wait"); now += ms; },
@@ -402,7 +404,7 @@ test("the processor waits for scoped forecast jobs before planning slips", async
       return { status: "succeeded" };
     } });
   assert.deepEqual(await work.process(window, context), { status: "succeeded" });
-  assert.deepEqual(calls, ["inspect", "wait", "inspect", "slips"]);
+  assert.deepEqual(calls, ["inspect", "wait", "inspect", "wait", "inspect", "slips"]);
   assert.equal(scopedRun.terminal, 0, "The cached run projection does not gate processing.");
 });
 
@@ -422,8 +424,10 @@ test("the dated production workload can be replayed against the 40-minute foreca
     }
     let now = window.prepareDeadlineAt, readyAt = 0;
     const work = createPreMatchBatchWork({ now: () => now, async pause(ms) { now += ms; },
-      async inspectRun() { return { runId: "synthetic-run", total,
-        terminal: now >= forecastDeadline ? total : completions.filter(at => at <= now).length }; },
+      async inspectRun() {
+        const terminal = now >= forecastDeadline ? total : completions.filter(at => at <= now).length;
+        return { runId: "synthetic-run", total, terminal, ready: terminal };
+      },
       async processSlips() { readyAt = now; return { status: "succeeded" }; } });
     const context = { deadlineAt: window.deadlineAt, signal: new AbortController().signal, async checkpoint() {} };
     assert.deepEqual(await work.process(window, context), { status: "succeeded" });

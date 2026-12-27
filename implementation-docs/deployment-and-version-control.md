@@ -1,5 +1,31 @@
 # Deployment and version control
 
+## 27 December daily batch release
+
+Staging and production serve commit `a9f80f176d096e5331eedf43003a9a12e5811156`,
+Next build `AIaK2cP6rq44LEHCPd77i`. Both verified the unchanged 117 migration
+ledger and passed the hosted Chrome check. The same ZIP had SHA-256
+`37f905416445a51990e59844cd2c872f13e9c0a73756562a608ba8d0e9e57de2`.
+
+Production selected the matching football and publisher packages at that commit.
+The football worker reported ready with the batch active, history imports off,
+and both result and detail pollers attached. The publisher policy, odds rights
+and read-only database checks passed. The obsolete 02:00 one-shot cron was
+removed. The 01:45 daily supervisor and 02:36 audit remain scheduled. Staging
+provider workers remain disabled.
+
+The 27 December window had closed before activation. The production audit found
+134 fixtures in the operational day, 119 with a current forecast set and 84
+with a nonwithdrawn odds state. Stored target checks included 49 fixtures with
+supported sections and 70 with unverified sections, with overlap possible.
+There was no sealed plan or published slip for that date. The release preserves
+the 02:30 cutoff. The first scheduled batch on the new release is 28 December;
+its completion and per-band publication still need observation.
+
+Local lint, typecheck, publication tests, isolated MySQL integration and the
+hosted launcher test passed. The local packager could not replace its default
+ZIP filename. Both hosts used the integrity verified commit-specific archive.
+
 The bookmaker availability migration, verified publisher and global BetPawa provider are active in production. The one-month Scale plan was confirmed on the configured key. The global `betpawa` code loaded the exact selections in BetPawa Uganda. The owner approved selection support and accepted the odds difference on reload. Current publisher and data readiness are described in [activation and rollback](../next-js/docs/daily-slip-publications.md#configuration-and-activation) and the [27 December publisher update](#27-december-kickoff-window-publisher-update).
 
 ## 26 December overnight slip publication release
