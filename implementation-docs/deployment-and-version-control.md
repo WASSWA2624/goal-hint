@@ -1,5 +1,9 @@
 # Deployment and version control
 
+## 27 December guest feed controls
+
+Staging and production serve web commit `c8e2efad36690e55e7bc981b0ec404889e0d6beb`, Next build `c-aAzTzvfYvFr3Bc3dPn2`, from the same archive (SHA-256 `6702c3477cd69c4d4ad8b224562309e7e596c6c0228d50539915131700ddd503`). Both targets verified 117 migrations without a migration change and passed the hosted Chrome feed gate. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips, completed pagination and reported no page errors. Guest Matches controls were checked at phone and desktop widths in both themes on both targets. Production Slips was checked in both themes at those widths; the desktop header unlock and Share measured 28px and an expanded match unlock and status measured 24px. Country selection, cancellation, application and league narrowing were exercised against the synthetic fixture. Hosted signed-in workflows and populated staging slips were not exercised.
+
 ## 27 December complete evidence gate
 
 Staging and production activated commit `e7fb85d854cc73464566ef4bcfb9a2618ee7f6ea`,
