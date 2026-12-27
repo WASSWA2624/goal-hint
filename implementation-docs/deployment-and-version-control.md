@@ -1,5 +1,11 @@
 # Deployment and version control
 
+## 27 December tipster and administrator slip controls
+
+Staging and production serve web commit `bc3dc59175302f5d3139d7d384e19910a704b47f`, Next build `7Xyr0SF08_KO6yaXsh2eJ`, from the same archive (SHA-256 `93af3772e89b9885c6286d32389623b671dd3519320736da029381ae5a240f15`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate with no page errors. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips and completed pagination. The first production transfer timed out; its active release and public endpoints were checked before a fresh preview and successful retry.
+
+Hosted browser checks exercised guest, unsubscribed and subscribed members, tipsters, administrators, and restricted or unconfirmed roles at mobile and desktop widths in both themes, using synthetic sessions and feed responses. They covered per-code copying and editing, owner and non-owner controls, automatic-slip management, keyboard interaction and the administrator action row. Unauthenticated requests to protected slip-copy and booking-code endpoints returned 403 in both environments. Real authenticated hosted workflows and database writes were not exercised. Local checks passed 220 slip tests, focused booking and access tests, typecheck, lint and the theme contract; publication tests passed 133 with two MySQL integration cases skipped because a MySQL server binary was unavailable. The broader rendered-slip fixture stopped at an entitled Best Slips disclosure assertion.
+
 ## 27 December subscriber slips
 
 Staging and production serve web commit `f91474d5fcfa00dd9353716903da7d1062e0242b`, Next build `t67cuEW76xnnCVAVW9oc8`, from the same archive (SHA-256 `a20a273c17c6316520cdce81355ebe06e326eb7dde5e3675cec6c2403e947a6a`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate without page errors. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips and completed pagination.
