@@ -30,11 +30,42 @@ test('canonical links read the complete original day, including higher bands and
   const service = createPublicBestSlipDayService({ providerOdds: true,
     read: async (...args) => { calls.push(args); return { ...result([low, active, high]), day: yesterday }; } });
   const view = await service(guest, { period: 'custom', from: yesterday, to: yesterday, status: 'all', page: 5 });
-  assert.deepEqual(calls[0], [yesterday, 'en', false, null, undefined, undefined]);
+  assert.deepEqual(calls[0], [yesterday, 'en', false, null, undefined, undefined, true]);
   assert.deepEqual(view.slips.map(slip => [slip.rank, slip.totalOdds]), [[1, '2.00'], [41, '15.00'], [101, '150.00']]);
   assert.equal(view.entitled, false);
   assert.ok(view.slips[0].slip && view.slips[2].slip);
   assert.equal(view.slips[1].slip, undefined);
+});
+
+test('guests see country-scoped cards with every selection locked, even after settlement', () => {
+  const scoped = { ...publication(today), bookingCountry: 'UG', completed: true,
+    completedFixtureIds: [`public-fixture-${today}`] };
+  const locked = gateBestSlips(result([scoped]), guest).slips[0];
+  assert.equal(locked.bookingCountry, 'UG');
+  assert.equal(locked.slip, undefined);
+  assert.equal(locked.preview.length, 1);
+  assert.equal(locked.preview[0].pick, null);
+  assert.equal(locked.preview[0].fixture.forecast, null);
+  assert.deepEqual(gateBestSlips(result([scoped]), user).slips[0].slip, scoped.slip);
+  assert.deepEqual(gateBestSlips(result([locked]), guest).slips[0], locked);
+});
+
+test('guest browsing requests scoped previews and rechecks access before responding', async () => {
+  let viewer = guest;
+  const calls = [];
+  const handler = createBestSlipsHandler({ now: () => at, access: async () => viewer,
+    snapshot: async (_query, _locale, wonFirst, country, publicPreviews) => {
+      calls.push({ wonFirst, country, publicPreviews });
+      viewer = { ...user, country: 'UG' };
+      return result([{ ...publication(today), bookingCountry: 'UG' }]);
+    } });
+  const response = await handler(new Request('https://goalhint.test/api/best-slips?period=today'));
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls, [
+    { wonFirst: false, country: undefined, publicPreviews: true },
+    { wonFirst: false, country: 'UG', publicPreviews: false },
+  ]);
+  assert.ok((await response.json()).slips[0].slip);
 });
 
 test('all viewers start on today and upcoming slips with public previews and predictions for users with access', async () => {

@@ -136,3 +136,7 @@ The scheduled publisher has a 300-credit daily ceiling and a 2,400-credit
 monthly ceiling. Actual publication depends on eligible picks, bookmaker
 verification and remaining credits. The monthly cap can stop bookings before
 the daily ceiling is reached. [Budget and usage](../implementation-docs/automatic-slips.md#production-booking-budget).
+
+Signed-out visitors can browse country-scoped Goal Hint slip cards alongside
+the day's other publications. Their selections remain locked until access is
+confirmed. Booking codes retain their country and access restrictions.

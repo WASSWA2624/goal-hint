@@ -352,9 +352,10 @@ async function bookedAppendState(tx: Prisma.TransactionClient, id: string, band:
 
 /** Append-only editorial publications, independent of member saves, erasure and visitor requests. */
 export function createPublishedSlips(database: DatabaseRuntime, {
-  viewerCountry = null, bindForecasts = bindSlipForecasts, resolveResults = readSlipForecastResults, verifyOffers = verifyFeaturedSlipOffers,
-}: { viewerCountry?: string | null; bindForecasts?: typeof bindSlipForecasts; resolveResults?: typeof readSlipForecastResults; verifyOffers?: typeof verifyFeaturedSlipOffers } = {}) {
-  const visible = (batch: AppendBatch | undefined) => visibleBookingScope(batch?.booking?.target.country, viewerCountry);
+  viewerCountry = null, publicPreviews = false, bindForecasts = bindSlipForecasts, resolveResults = readSlipForecastResults, verifyOffers = verifyFeaturedSlipOffers,
+}: { viewerCountry?: string | null; publicPreviews?: boolean; bindForecasts?: typeof bindSlipForecasts; resolveResults?: typeof readSlipForecastResults; verifyOffers?: typeof verifyFeaturedSlipOffers } = {}) {
+  // Cross-country rows may only be read for a subsequently locked guest projection.
+  const visible = (batch: AppendBatch | undefined) => publicPreviews || visibleBookingScope(batch?.booking?.target.country, viewerCountry);
   const transactionOptions = { isolationLevel: "RepeatableRead", timeout: 30_000 } as const;
   const transaction = <T>(run: (tx: Prisma.TransactionClient) => Promise<T>) => database.transaction(run, transactionOptions);
   const store = Object.freeze({

@@ -271,3 +271,14 @@ verified codes therefore require at least 200 credits, with additional headroom
 for discovery and readbacks. A 2,400-credit monthly ceiling averages 80 per day
 over 30 days. The publisher stops when either ceiling is reached. No provider
 calls were made to verify this configuration change.
+
+### Signed-out slip browsing
+
+Guest browsing includes country-scoped Goal Hint cards. The archive reader
+permits this wider scope only for a guest preview, and the response projection
+locks every selection on those cards, including settled selections. A fresh
+access check repeats the read if the viewer changes during the request.
+Signed-in viewers retain their country and entitlement rules. Booking codes
+and exports remain separately authorized. [Browse reader](../next-js/src/server/slips/best-slips-browse.ts),
+[response projection](../next-js/src/server/slips/slip-preview.ts),
+[access tests](../next-js/tests/best-slips-access.test.mjs).
