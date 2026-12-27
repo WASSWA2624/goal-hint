@@ -213,6 +213,21 @@ test("automatic slips stay within adjacent kickoff windows and can qualify every
   }
 });
 
+test("closest actual kickoffs can cross three half-hour boundaries without reusing picks", () => {
+  const minute = 60_000;
+  const selections = [25, 35, 45, 80].map((offset, index) => {
+    const selection = pick(index + 1, "1.60");
+    const kickoff = kickoffAt + offset * minute;
+    return { ...selection, kickoffAt: kickoff, bookingQuote: { ...selection.bookingQuote, expiresAt: kickoff } };
+  });
+  const { slips } = automaticChunk(day, "5-10", at, { target, partialCoverage: false, selections }, {}, new Set(), () => true);
+  assert.equal(slips.length, 1);
+  assert.equal(slips[0].selections.length, 4);
+  assert.equal(slips[0].selections.at(-1).kickoffAt - slips[0].selections[0].kickoffAt, 55 * minute);
+  const ids = slips.flatMap(slip => slip.selections.map(claimIdentity));
+  assert.equal(new Set(ids).size, ids.length);
+});
+
 test("chunked allocation reuses different outcomes on one fixture and continues beyond 100 slips", async () => {
   const pool = { target, partialCoverage: false, selections: Array.from({ length: 110 }, (_, i) =>
     [pick(i, "3.00"), pick(i, "3.00", "draw")]).flat() };

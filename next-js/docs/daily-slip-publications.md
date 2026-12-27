@@ -381,3 +381,9 @@ within each band, with independent claims across bands. Kickoff order, narrow
 spans, the 30-minute lead and exact supported sections remain mandatory.
 Scheduled jobs keep their ordinary 02:30 cutoff. The exception closes at
 civil midnight Kampala. Preview does not book or publish.
+
+Automatic selection searches actual kickoff times in chronological order. For
+each anchor it widens only as far as needed to find a qualifying slip, with a
+strictly less than 60-minute span. It reserves each selected canonical pick
+within the band before considering the next slip. Matches can contribute a
+different pick to another slip, and each band has independent claims.
