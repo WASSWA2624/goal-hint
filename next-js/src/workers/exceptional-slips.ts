@@ -34,7 +34,7 @@ try {
   if (!target) throw new Error("The verified Uganda target is unavailable.");
   const context = { database, competitionIds: policy.choices.competitionIds, verifyPublicOdds, day,
     runId: evidenceFingerprint({ kind: "owner-authorized-late-publication", day }),
-    deadline: Math.min(getReportingDayBounds(day).endExclusive, at + 2 * 3_600_000), now, storedOnly: true, targetId: target.id };
+    deadline: Math.min(getReportingDayBounds(day).endExclusive, at + 2 * 3_600_000), now, staged: false, storedOnly: true, targetId: target.id };
   const pools = await discoverPools(context);
   const result = await publishVerified(context, pools, !apply);
   console.log(JSON.stringify({ event: "dated-publication", mode: apply ? "apply" : "preview", ...result }));
