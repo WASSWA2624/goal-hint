@@ -37,7 +37,8 @@ function withPublicationSummary(result: BestSlipsResult, dates: BestSlipsDates, 
   const state = result.state === "generated" && dates.from === day && dates.to === day
     && (result.browse?.bandTotal ?? result.statistics?.total) === 0
     ? "awaiting-publication" : result.state;
-  return { ...result, state, summary: { asOf: result.summary?.asOf ?? asOf, ...dates, statistics: result.statistics ?? null } };
+  const displayedDates = result.browse?.query.period === "upcoming" ? { ...dates, from: result.browse.from } : dates;
+  return { ...result, state, summary: { asOf: result.summary?.asOf ?? asOf, ...displayedDates, statistics: result.statistics ?? null } };
 }
 
 function createBestSlipsSnapshotReader({ read = readPublishedBestSlips, providerOdds, now = Date.now }: {

@@ -575,6 +575,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       const dailyView = dates.from !== null && dates.from === dates.to;
       const fixtureWindow = dates.from && dates.to && query.period !== "today" && kickoffOrder
         ? validateReportingDateRange(dates.from, dates.to, bestSlipsQueryRules.maximumDays).window : null;
+      const previousDay = query.period === "upcoming" && !completedOnly ? addReportingDays(today, -1) : null;
       const rolling = query.period === "today" && !completedOnly ? getReportingDayBounds(today) : null;
       return database.transaction((tx) => timedRequestPhase("archive-snapshot", async () => {
         const archiveDay = orderedCursor?.rank === maximumBestSlipPublicRank
@@ -582,10 +583,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             : Prisma.sql`AND eatDate<${publicationDate(orderedCursor.day)}`
           : cursor ? Prisma.sql`AND eatDate<=${publicationDate(cursor.anchor ?? cursor.day)}` : Prisma.empty;
         const requestedBands = query.oddsBands?.length ? query.oddsBands : [query.oddsBand ?? defaultBestSlipsBrowseFilterBand];
-        const sourceBands = [...new Set(requestedBands.flatMap(band => bestSlipBrowsePublicationBands(band)))];
+        const sourceBands = [...new Set((previousDay ? ["all" as const] : requestedBands).flatMap(band => bestSlipBrowsePublicationBands(band)))];
         const earlier = rolling ? await earlierSlipCandidates(tx, sourceBands, rolling.startInclusive) : null;
         const scope = allDates ? archiveDay : earlier ? earlier.scope
-          : Prisma.sql`AND eatDate>=${publicationDate(fixtureWindow ? addReportingDays(dates.from!, -1) : dates.from!)} AND eatDate<=${publicationDate(dates.to!)}`;
+          : Prisma.sql`AND eatDate>=${publicationDate(previousDay ?? (fixtureWindow ? addReportingDays(dates.from!, -1) : dates.from!))} AND eatDate<=${publicationDate(dates.to!)}`;
         const publicationLimit = (allDates ? bestSlipsQueryRules.scanDays : bestSlipsQueryRules.maximumDays + 1) * (sourceBands.length + 1);
         // Read a table before sampling the clock. A clock-only SELECT does not establish an InnoDB snapshot.
         const headers = await timedRequestPhase("archive-headers", () => tx.$queryRaw<PublicationRow[]>(Prisma.sql`SELECT *,integrity=SHA2(CAST(bodyJson AS CHAR),256) AS validIntegrity
@@ -613,6 +614,15 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const parents = new Map(selected.map((row) => [row.id, publication(row)]));
         const requestedBand = query.oddsBands?.length ? "all" : query.oddsBand ?? defaultBestSlipsBrowseFilterBand;
         const batches = await timedRequestPhase("archive-append-batches", () => readAppendBatches(tx, parents, asOf));
+        let fallback = false;
+        if (previousDay) {
+          const current = new Map([...parents].filter(([, parent]) => parent.day === today));
+          let publishedToday = false;
+          for await (const entries of readOrderedBrowseBandPages(tx, current, batches, "all", false)) {
+            if (entries.some(entry => visible(entry.appendBatch))) { publishedToday = true; break; }
+          }
+          fallback = !publishedToday;
+        }
         const dailyPublication = dailyView ? [...parents].find(([, parent]) => parent.day === dates.from && parent.version >= 3
           && bestSlipBrowseStorageBands(requestedBand).includes(parent.oddsBand!)) : undefined;
         // Archive days always use their original public ranks.
@@ -644,8 +654,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             if (earlier && publishedAt < earlier.start && !earlier.ids.has(row.id)) return false;
             if (seen.has(row.id)) return false;
             seen.add(row.id);
+            if (fallback && parent.day === previousDay) return true;
             if (fixtureWindow) return snapshot.slip.selections.some(({ kickoffAt }) =>
               kickoffAt >= fixtureWindow.startInclusive && kickoffAt < fixtureWindow.endExclusive);
+            if (previousDay && parent.day === previousDay) return false;
             return true;
           });
           const matching = ordered.filter(({ snapshot, parent, row }) => (kickoffOrder || !cursor || parent.day < cursor.day
@@ -731,17 +743,18 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const periodStatistics = allDates && (!kickoffOrder || hasOlder || archivePhase !== "ordered" || cursor && !cursor.anchor) ? null : statistics;
         const version = allDates ? null : evidenceFingerprint({ bandTotal, membership, viewerCountry });
         const coverage = publicationCoverage(parents, batches, visible);
+        const displayedDates = fallback ? { ...dates, from: previousDay } : dates;
         const lastPage = Math.max(query.page, Math.min(through, Math.ceil(total / pageSize)));
         const reusedPrefix = lastPage === through && through > query.page && requested?.knownVersion === version;
         const firstPage = reusedPrefix ? through : query.page;
         const pages = Array.from({ length: lastPage - firstPage + 1 }, (_, index): BestSlipsResult => {
           const page = firstPage + index, start = (page - query.page) * pageSize;
           return { day: today, state: "generated", slips: allDates ? retained : views.slice(start, start + pageSize),
-            ...coverage, statistics: periodStatistics, summary: { ...dates, asOf, statistics: periodStatistics },
+            ...coverage, statistics: periodStatistics, summary: { ...displayedDates, asOf, statistics: periodStatistics },
             browse: { query: { ...query, page }, ...(wonFirst && { wonFirst: true as const }), version, total: allDates ? null : total, bandTotal: allDates ? null : bandTotal,
               ...(dailyBandLimit === undefined ? {} : { dailyBandLimit }), pageSize, nextCursor,
               hasMore: allDates ? nextCursor !== null : page * pageSize < total,
-              from: allDates ? overflow ? scannedThrough : oldest ? parseReportingDate(parents.get(oldest.id)!.day) : null : dates.from,
+              from: allDates ? overflow ? scannedThrough : oldest ? parseReportingDate(parents.get(oldest.id)!.day) : null : displayedDates.from,
               to: allDates ? selected[0] ? parseReportingDate(parents.get(selected[0].id)!.day) : null : dates.to } };
         });
         return { pages, reusedPrefix };

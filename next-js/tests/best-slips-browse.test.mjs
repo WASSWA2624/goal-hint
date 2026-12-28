@@ -319,6 +319,56 @@ test('Today keeps all unresolved older slips past midnight and drops only older 
   assert.ok(!settled.slips.some(view => view.id === overlap.id));
 });
 
+test('the default upcoming feed falls back to yesterday until a visible current publication exists', async () => {
+  const f = fixture(2, 4), previous = addReportingDays(today, -1);
+  const at = time => Date.parse(`${today}T${time}+03:00`);
+  f.advance(at('00:00:00'));
+  const request = query({ period: 'upcoming', oddsBand: 'all' });
+  const before = await f.store.browse(request, today, false, true);
+  assert.equal(before.browse.total, 4);
+  assert.ok(before.slips.every(view => view.publicationDay === previous));
+  assert.equal(before.statistics.total, 4);
+  assert.equal(before.browse.from, previous);
+  assert.equal(before.summary.from, previous);
+  assert.equal(gateBestSlips(before, free).slips.find(view => view.outcome === 'pending').slip, undefined);
+  assert.equal((await f.store.browse(query({ period: 'custom', from: today, to: today }), today, false, true)).browse.total, 0);
+  f.advance(at('00:00:02'));
+  const published = await f.store.browse(request, today, false, true);
+  assert.equal(published.browse.total, 4);
+  assert.ok(published.slips.every(view => view.publicationDay === today));
+  assert.notEqual(published.browse.version, before.browse.version);
+  assert.equal(published.browse.from, today);
+  assert.equal((await f.store.browse(query({ period: 'upcoming', oddsBand: '10-20' }), today, false, true)).browse.total, 0);
+});
+
+test('the upcoming fallback remains available after 03:00 if the daily publication is late or missing', async () => {
+  const f = fixture(2, 4), previous = addReportingDays(today, -1);
+  const todayRow = f.publications[0];
+  const late = Date.parse(`${today}T04:00:00+03:00`);
+  todayRow.publishedAt = new Date(late);
+  todayRow.bodyJson.publishedAt = late;
+  f.advance(Date.parse(`${today}T03:30:00+03:00`));
+  const result = await f.store.browse(query({ period: 'upcoming', oddsBand: 'all' }), today, false, true);
+  assert.equal(result.browse.total, 4);
+  assert.ok(result.slips.every(view => view.publicationDay === previous));
+});
+
+test('fallback pagination rebases when the first current publication appears', async () => {
+  const f = fixture(2, 25);
+  const request = query({ period: 'upcoming', oddsBand: 'all' });
+  f.advance(Date.parse(`${today}T00:00:00+03:00`));
+  const first = await f.store.browse(request, today, false, true);
+  const next = await f.store.browseWindow(request, today, false, { through: 2, knownVersion: first.browse.version }, true);
+  assert.equal(first.browse.total, 25);
+  assert.equal(next.reusedPrefix, true);
+  assert.equal(next.pages[0].slips.length, 5);
+  f.advance(Date.parse(`${today}T00:00:02+03:00`));
+  const current = await f.store.browseWindow(request, today, false, { through: 2, knownVersion: first.browse.version }, true);
+  assert.equal(current.reusedPrefix, false);
+  assert.equal(current.pages.length, 2);
+  assert.ok(current.pages.flatMap(page => page.slips).every(view => view.publicationDay === today));
+});
+
 test('browse keeps publications dated after the snapshot clock out of the rows and counts', async () => {
   const f = fixture(2, 4), previous = addReportingDays(today, -1);
   f.advance(f.publications[0].publishedAt.getTime() - 1);
