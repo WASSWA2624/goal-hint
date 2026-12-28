@@ -914,8 +914,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
           const run = await selectionStore.inspectPreMatchBatch(argumentsFor(window));
           return run?.manifest ? inspectPreMatchForecastJobs(database, run.runId, run.total) : null;
         },
-        processSlips: (window, context, runId) => processBestSlipBatch({ database, queue, competitionIds: policy.choices.competitionIds ?? [],
-          verifyPublicOdds: officialBestPick.oddsPermitted, runId }, window, context),
+        processSlips: (window, context, runId, partialCoverage) => processBestSlipBatch({ database, queue, competitionIds: policy.choices.competitionIds ?? [],
+          verifyPublicOdds: officialBestPick.oddsPermitted, runId, partialCoverage }, window, context),
       });
       return createPreMatchBatchStageJob({ queue, windowForDate: batchWindowForDate, ...batchRuntime });
     })() : null;

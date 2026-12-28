@@ -378,7 +378,7 @@ test("forecast readiness short-circuits proven play and reports insufficient his
   assert.deepEqual(calls, ["barrier", "history"]);
 });
 
-test("the processor waits for every saved forecast and attached price before discovery", async () => {
+test("the processor waits for all jobs, then discovers only the ready cohort", async () => {
   const window = preMatchBatchWindow(day, day);
   let now = window.prepareDeadlineAt;
   const calls = [];
@@ -391,21 +391,35 @@ test("the processor waits for every saved forecast and attached price before dis
     calls.push("inspect");
     assert.match(sql, /prediction\.id IS NOT NULL[\s\S]*FixtureOddsPrice/u);
     const elapsed = now - window.prepareDeadlineAt;
-    return [{ total: 3n, terminal: elapsed === 0 ? 2n : 3n, ready: elapsed < 10_000 ? 2n : 3n }];
+    return [{ total: 3n, terminal: elapsed < 10_000 ? 2n : 3n, ready: 2n }];
   } }) };
   const context = { deadlineAt: window.deadlineAt, signal: new AbortController().signal, async checkpoint() {} };
   const work = createPreMatchBatchWork({ now: () => now, async pause(ms) { calls.push("wait"); now += ms; },
     inspectRun: () => inspectPreMatchForecastJobs(database, scopedRun.runId, scopedRun.total),
-    async processSlips(scoped, input, runId) {
+    async processSlips(scoped, input, runId, partialCoverage) {
       assert.equal(scoped, window);
       assert.equal(input, context);
       assert.equal(runId, "scoped-run");
+      assert.equal(partialCoverage, true);
       calls.push("slips");
       return { status: "succeeded" };
     } });
   assert.deepEqual(await work.process(window, context), { status: "succeeded" });
   assert.deepEqual(calls, ["inspect", "wait", "inspect", "wait", "inspect", "slips"]);
   assert.equal(scopedRun.terminal, 0, "The cached run projection does not gate processing.");
+});
+
+test("the processor marks a fully ready cohort complete", async () => {
+  const window = preMatchBatchWindow(day);
+  const context = { deadlineAt: window.deadlineAt, signal: new AbortController().signal, async checkpoint() {} };
+  const work = createPreMatchBatchWork({ now: () => window.prepareDeadlineAt,
+    async inspectRun() { return { runId: "complete", total: 2, terminal: 2, ready: 2 }; },
+    async processSlips(_window, _context, runId, partialCoverage) {
+      assert.equal(runId, "complete");
+      assert.equal(partialCoverage, false);
+      return { status: "succeeded" };
+    } });
+  assert.deepEqual(await work.process(window, context), { status: "succeeded" });
 });
 
 test("the dated production workload can be replayed against the 40-minute forecast deadline", async (t) => {

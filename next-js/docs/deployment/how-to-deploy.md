@@ -739,7 +739,9 @@ Retain the existing half-hour and 01:45 publisher invocations. Add the separate
 The audit reads the recent private publisher log and records a
 `best-slips-window-audit` event. A completed publication or a legitimate
 zero-candidate result succeeds. A missed window or missing terminal result
-returns a nonzero status. Correlate that audit with the processing receipt,
+returns a nonzero status. The current source excludes band results from a different
+parent publication day, and does not let band summaries override a deadline.
+That audit correction is pending deployment. Correlate the audit with the processing receipt,
 sealed plan and actual append rows before closing the next overnight check.
 
 For confirmed obsolete worker packages, run

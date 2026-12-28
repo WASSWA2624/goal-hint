@@ -89,7 +89,7 @@ export async function collectPreMatchBatchDateOdds(window: PreMatchBatchWindow, 
   }
 }
 
-/** Require saved forecasts and attached prices for the entire selected run before discovery. */
+/** Count terminal jobs and fixtures with a saved forecast and attached price. */
 export async function inspectPreMatchForecastJobs(database: Pick<DatabaseRuntime, "query">, runId: string, total: number): Promise<BatchRun> {
   const [counts] = await database.query(tx => tx.$queryRaw<{ total: bigint; terminal: bigint; ready: bigint }[]>`
     SELECT COUNT(*) AS total, COALESCE(SUM(job.state IN ('succeeded','failed','expired')), 0) AS terminal,
@@ -117,7 +117,7 @@ export function createPreMatchBatchWork(options: Readonly<{
   collectOdds: ScopedWork;
   collectHistory: ScopedWork;
   inspectRun(window: PreMatchBatchWindow): Promise<BatchRun | null>;
-  processSlips(window: PreMatchBatchWindow, context: JobHandlerContext, runId: string): Promise<JobOutcome>;
+  processSlips(window: PreMatchBatchWindow, context: JobHandlerContext, runId: string, partialCoverage: boolean): Promise<JobOutcome>;
   reportCollectionFailure?(phase: "odds" | "history"): void;
   now?: () => number;
   pause?(milliseconds: number, signal: AbortSignal): Promise<void>;
@@ -151,7 +151,7 @@ export function createPreMatchBatchWork(options: Readonly<{
         await context.checkpoint();
         const run = await options.inspectRun(window);
         if (!run) return retry;
-        if (run.terminal === run.total && run.ready === run.total) return options.processSlips(window, context, run.runId);
+        if (run.terminal === run.total) return options.processSlips(window, context, run.runId, run.ready < run.total);
         await pause(5_000, context.signal);
       }
       return retry;

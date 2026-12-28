@@ -33,7 +33,7 @@ const planSchema = z.strictObject({ version: z.literal([1, 2, 3, rollingStagedSl
 type Plan = z.infer<typeof planSchema>;
 type PlanRow = Readonly<{ processJobId: string; preparedAt: Date; deadlineAt: Date; releaseAt: Date; planText: string; valid: number | bigint }>;
 type PublisherDependencies = Readonly<{ database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds(): boolean }>;
-type ProcessDependencies = PublisherDependencies & Readonly<{ queue: Pick<JobQueue, "assertOwned">; runId: string }>;
+type ProcessDependencies = PublisherDependencies & Readonly<{ queue: Pick<JobQueue, "assertOwned">; runId: string; partialCoverage?: boolean }>;
 
 const reportingDate = (window: PreMatchBatchWindow) => new Date(`${window.date}T00:00:00Z`);
 const processJobId = (window: PreMatchBatchWindow) => durableJobId(preMatchBatchStageEnvelope(window, "process"));
@@ -172,7 +172,8 @@ export async function processBestSlipBatch(dependencies: ProcessDependencies,
   const started = performance.now();
   const pools = await discoverPools({ ...dependencies, day: window.date, staged: true,
     deadline, now: () => at + Math.floor(performance.now() - started) });
-  const chunks = sealedChunks(pools, dependencies.runId);
+  const chunks = sealedChunks(pools.map(pool => ({ ...pool, partialCoverage: pool.partialCoverage || dependencies.partialCoverage === true })),
+    dependencies.runId);
   await context.checkpoint();
   try { await savePlan(dependencies, window, context, chunks); }
   catch (error) {

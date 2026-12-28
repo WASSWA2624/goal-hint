@@ -55,14 +55,16 @@ try:
                 continue
             if not isinstance(event, dict):
                 continue
+            # Older standalone runs can contain future-day band previews. They
+            # are not evidence that this day's publication window completed.
+            if event.get("day") != day:
+                continue
             bands = [band for band in event.get("bandResults", []) if isinstance(band, dict) and band.get("day") == day]
             if bands:
                 for band in bands:
                     key = band.get("band")
                     if key and band_outcomes.get(key) != "published":
                         band_outcomes[key] = "published" if band.get("published", 0) > 0 else band.get("reason")
-                continue
-            if event.get("day") != day:
                 continue
             if event.get("unavailableReason") == "deadline":
                 outcome = "deadline"
@@ -75,7 +77,7 @@ except FileNotFoundError:
 except OSError:
     outcome = "log-unavailable"
 
-if band_outcomes:
+if band_outcomes and outcome == "no-terminal-result":
     if "published" in band_outcomes.values():
         outcome = "published"
     elif len(band_outcomes) == 5 and all(reason in evaluated for reason in band_outcomes.values()):
