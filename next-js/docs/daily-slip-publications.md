@@ -26,7 +26,7 @@ In Africa/Kampala the [publication clock](../src/domain/best-slip-publication-ho
 
 ### Band selection
 
-Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity). The source limits new automatic publications to five per public band per day, including historical Above 50 storage families in the count. Older publications remain readable. Each slip uses one target and one outcome per fixture. Within a day, scope and band, a later slip can reuse a fixture only with a different canonical outcome. The claim includes the original kickoff. The reservation transaction checks adjacent days and older unscoped publications. A new price or default cannot reset a claim.
+Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity). New automatic selections must have at least 85% forecast win probability. Existing version 2 publications retain the original 75% selection threshold for archive verification. The source limits new automatic publications to five per public band per day, including historical Above 50 storage families in the count. Older publications remain readable. Each slip uses one target and one outcome per fixture. Within a day, scope and band, a later slip can reuse a fixture only with a different canonical outcome. The claim includes the original kickoff. The reservation transaction checks adjacent days and older unscoped publications. A new price or default cannot reset a claim.
 
 ### Publication and diagnostics
 

@@ -86,7 +86,7 @@ test("1,000 synthetic fixtures use 50 full searches, comparing all 62,000 outcom
 });
 
 function pick(index, odds = "2.00", selection = "home-win") {
-  return { ...pricedEditorialSelection(index, { at, kickoffAt, odds }), selection, bookmaker: { id: target.id, name: target.name },
+  return { ...pricedEditorialSelection(index, { at, kickoffAt, odds, probability: 0.85 }), selection, bookmaker: { id: target.id, name: target.name },
     bookingQuote: { targetId: target.id, version: availabilityVersion, price: odds, checkedAt: at, expiresAt: kickoffAt,
       eventKey: "e" + index, outcomeKey: selection + index } };
 }
@@ -94,7 +94,7 @@ const slip = selections => ({ selections, id: "test", totalOdds: "4.00", average
 
 test("automatic selection prioritizes probability and confidence and caps each band at five", () => {
   const selections = Array.from({ length: 25 }, (_, index) => ({
-    ...pick(index + 1, "3.00"), probability: 0.75 + index / 100,
+    ...pick(index + 1, "3.00"), probability: 0.85 + index / 200,
     kickoffAt: kickoffAt + index * 60_000,
     bookingQuote: { ...pick(index + 1, "3.00").bookingQuote, expiresAt: kickoffAt + 2 * 3_600_000 },
   }));
@@ -382,8 +382,8 @@ test("reviewed 28 December aliases still require matching competition and kickof
 
 test("exact eligibility, confidence ties and whole-slip probability outrank price and count", () => {
   const build = selections => automaticChunk(day, scope.band, at, { target, selections, partialCoverage: false }, new Set(), () => true, 1);
-  const edge = { ...pick(1), probability: 0.75 };
-  assert.equal(build([{ ...edge, probability: 0.749999 }, { ...edge, bookingQuote: undefined }]).slips.length, 0);
+  const edge = { ...pick(1), probability: 0.85 };
+  assert.equal(build([{ ...edge, probability: 0.849999 }, { ...edge, bookingQuote: undefined }]).slips.length, 0);
   assert.equal(build([edge]).slips.length, 1);
   const high = { ...pick(2, "4.80"), probability: .88, confidence: 51 };
   const reliable = { ...pick(3), probability: .88, confidence: 92 };

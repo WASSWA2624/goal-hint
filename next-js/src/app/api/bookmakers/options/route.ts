@@ -17,8 +17,14 @@ export async function GET(request: Request) {
     const query = new URL(request.url).searchParams;
     const search = query.get("q")?.slice(0, 100) ?? "";
     if (query.get("purpose") === "slip-copy") {
-      if (!canCopySlipForAiEditor(member)) return json({ message: "Administrator access is required." }, 403);
-      const items = await createBookmakerRegistry(getDatabase()).manageBetCodesOptions(search, memberCountry(member.phone));
+      const database = getDatabase();
+      if (!canCopySlipForAiEditor(member)) {
+        const code = query.get("slip");
+        if (!code || code.length > 24 || !await database.query(tx => tx.tipsterSlip.findFirst({
+          where: { code, profile: { accountId: member.accountId } }, select: { id: true },
+        }))) return json({ message: "You can copy only your own slips." }, 403);
+      }
+      const items = await createBookmakerRegistry(database).manageBetCodesOptions(search, memberCountry(member.phone));
       return json({ items, country: memberCountry(member.phone), apiCatalog: true, generationEnabled: !!getRuntimePolicy().secrets.manageBetCodesApiKey });
     }
     if (query.has("purpose")) return json({ message: "Invalid bookmaker purpose." }, 400);

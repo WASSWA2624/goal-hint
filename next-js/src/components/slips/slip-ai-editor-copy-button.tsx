@@ -40,24 +40,29 @@ const CopyAction = styled(Button)`
   }
 `;
 
-export function SlipAiEditorCopyButton({ getJson, compactMobile = false }: {
-  getJson: (bookmaker: ManageBetCodesAiEditorBookmaker) => string | Promise<string>; compactMobile?: boolean;
+export function SlipAiEditorCopyButton({ getJson, compactMobile = false, ownerSlipCode }: {
+  getJson: (bookmaker: ManageBetCodesAiEditorBookmaker) => string | Promise<string>; compactMobile?: boolean; ownerSlipCode?: string;
 }) {
   const [open, setOpen] = useState(false), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<BookmakerChoice[]>([]), [selected, setSelected] = useState(""), [search, setSearch] = useState("");
   const [copied, setCopied] = useState(false), [error, setError] = useState("");
   const copyLock = useRef(false), id = useId();
   const administrator = useSyncExternalStore(subscribeMemberSession, getAdminSessionSnapshot, getServerAdminSessionSnapshot);
+  const canCopy = administrator || !!ownerSlipCode;
+  const canCopyNow = () => !!ownerSlipCode || getAdminSessionSnapshot();
+  const optionsPath = "/api/bookmakers/options?" + new URLSearchParams({
+    purpose: "slip-copy", ...(ownerSlipCode && { slip: ownerSlipCode }),
+  });
   const shown = options.filter(item => `${item.name} ${item.key} ${item.countries.join(" ")}`.toLocaleLowerCase("en").includes(search.trim().toLocaleLowerCase("en")));
   const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
 
   async function openDialog() {
-    if (!getAdminSessionSnapshot() || loading || busy) return;
+    if (!canCopyNow() || loading || busy) return;
     setError(""); setCopied(false); setOpen(true);
     if (options.length) return;
     setLoading(true);
     try {
-      const response = await fetch("/api/bookmakers/options?purpose=slip-copy", { cache: "no-store" });
+      const response = await fetch(optionsPath, { cache: "no-store" });
       const result = await response.json() as { items?: BookmakerChoice[]; message?: string };
       if (!response.ok) throw new Error(result.message ?? "ManageBetCodes bookmakers are unavailable.");
       const items = Array.isArray(result.items) ? result.items : [];
@@ -70,16 +75,16 @@ export function SlipAiEditorCopyButton({ getJson, compactMobile = false }: {
   }
 
   async function copy() {
-    if (!getAdminSessionSnapshot() || copyLock.current || loading) return;
+    if (!canCopyNow() || copyLock.current || loading) return;
     const bookmaker = options.find(item => item.id === selected);
     if (!bookmaker?.key) { setError("Select a bookmaker."); return; }
     copyLock.current = true; setBusy(true); setError("");
     try {
-      const authorization = await fetch("/api/bookmakers/options?purpose=slip-copy", { cache: "no-store" });
+      const authorization = await fetch(optionsPath, { cache: "no-store" });
       if (!authorization.ok) throw new Error(authorization.status === 401 || authorization.status === 403
-        ? "Administrator access is required to copy a slip." : "Unable to verify administrator access. Try again.");
+        ? "You do not have access to copy this slip." : "Unable to verify access to copy this slip. Try again.");
       const json = await getJson({ key: bookmaker.key, name: bookmaker.name });
-      if (!getAdminSessionSnapshot()) throw new Error("Administrator access is required.");
+      if (!canCopyNow()) throw new Error("You do not have access to copy this slip.");
       if (!json || !navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
       await navigator.clipboard.writeText(json);
       setCopied(true); setOpen(false);
@@ -87,7 +92,7 @@ export function SlipAiEditorCopyButton({ getJson, compactMobile = false }: {
     finally { copyLock.current = false; setBusy(false); }
   }
 
-  if (!administrator) return null;
+  if (!canCopy) return null;
   return <>
     <CopyAction type="button" variant="secondary" data-slip-ai-copy disabled={busy || loading} title="Copy this slip for the Manage Bet Codes AI Editor"
       aria-label={busy || loading ? "Loading bookmakers" : copied ? "Slip copied" : "Copy Slip"}

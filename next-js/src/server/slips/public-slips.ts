@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { Clock } from "../../domain/calendar.ts";
-import { buildSlips, type SlipCriteria } from "../../domain/slip-builder.ts";
+import { buildSlips, generatedSlipCriteria, type SlipCriteria } from "../../domain/slip-builder.ts";
 import { getRuntimePolicy } from "../config/runtime-policy.ts";
 import { getDatabase, type DatabaseRuntime } from "../database/client.ts";
 import { createMysqlPublicSearchLimiter } from "../matches/search-limit.ts";
@@ -25,7 +25,7 @@ export function createStoredSlipBuild({ database, competitionIds, consume, joint
     }), jointModel, providerOdds,
       readCohort: createStoredSlipCohort({ database, competitionIds, providerOdds, viewerCountry }),
       consume: consume ?? (() => createMysqlPublicSearchLimiter(database()).consume()),
-    }).query(criteria, locale);
+    }).query(build === buildSlips ? generatedSlipCriteria(criteria) : criteria, locale);
   };
 }
 

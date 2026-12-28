@@ -19,7 +19,7 @@ import { builderHref } from "@/domain/navigation";
 import { subscriptionHref } from "@/domain/subscription-navigation";
 import { publicPolicy } from "@/domain/public-policy";
 import { fullDayKickoffTime } from "@/domain/kickoff-time";
-import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipInputFields,
+import { defaultSlipCriteria, generatedSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipInputFields,
   type SlipCriteria, type SlipInputs } from "@/domain/slip-builder";
 import { activeSlipMarketOutcomes, setSlipMarketFilterParameters, setSlipMarketGroupAutomatic, setSlipMarketGroupOutcomes, slipMarketFilterDraft,
   toggleSlipMarket, type SlipMarketFilterDraft } from "@/domain/slip-market-filter-draft";
@@ -179,7 +179,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const [draftConfiguration, setDraftConfiguration] = useState(selectedConfiguration);
   const savedFiltersId = `${prefix}-saved-filters`;
   const action = builderHref(locale), errorId = `${prefix}-error`, formId = `${prefix}-form`;
-  const resetCriteria = { ...defaultSlipCriteria(today), timeFrom: fullDayKickoffTime.from, timeTo: fullDayKickoffTime.to };
+  const resetCriteria = { ...generatedSlipCriteria(defaultSlipCriteria(today)), timeFrom: fullDayKickoffTime.from, timeTo: fullDayKickoffTime.to };
   const resetDraft = criteriaDraft(resetCriteria);
   const [draft, setDraft] = useState(() => criteriaDraft(criteria, initialInputs));
   const [appliedCriteria, setAppliedCriteria] = useState(criteria);
@@ -200,7 +200,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
         const currentUrl = window.location.pathname + window.location.search;
         if ((!window.location.search || savedUrl === currentUrl) && saved?.draft && saved.parameters && typeof saved.reuse === "boolean" &&
           slipInputFields.every(field => saved.draft?.[field] === undefined || typeof saved.draft[field] === "string")) {
-          const parsed = parseSlipCriteria(new URLSearchParams(saved.parameters), today);
+          const parsed = generatedSlipCriteria(parseSlipCriteria(new URLSearchParams(saved.parameters), today));
           setDraft(saved.draft); setAppliedCriteria(parsed); setMarketDraft(slipMarketFilterDraft(parsed)); setReuse(saved.reuse);
           setKickoffZone(parsed.interval?.zone);
         }
@@ -231,7 +231,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
       setSlipMarketFilterParameters(parameters, marketDraft);
       parameters.set("reuse", reuse ? "1" : "0");
       parameters.set("build", "1");
-      const prepared = parseSlipCriteria(parameters, today);
+      const prepared = generatedSlipCriteria(parseSlipCriteria(parameters, today));
       return canonicalSlipConfigurationParameters(serializeSlipCriteria(prepared).toString(), today);
     } catch { return null; }
   }, [signedIn, missingKickoff, draft, marketDraft, reuse, today, kickoffZone]);
@@ -360,7 +360,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     if (numeric) return { issue: { field: numeric.field, message: slipNumberErrorMessage(messages, numeric.result) } };
     try {
       setSlipMarketFilterParameters(parameters, marketDraft);
-      return { criteria: parseSlipCriteria(parameters, today) };
+      return { criteria: generatedSlipCriteria(parseSlipCriteria(parameters, today)) };
     } catch (issue) {
       if (!(issue instanceof SlipCriteriaError)) throw issue;
       return { issue: isNumericRange(issue.field) ? { field: issue.field, message: messages.text("slips.guard.range") }

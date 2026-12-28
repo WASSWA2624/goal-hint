@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { automaticBestSlipBandLimit, automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
-import { automaticSelectionPrice, bestSlipCombinationIdentity } from "../../domain/best-slips.ts";
+import { automaticSelectionPrice, automaticSlipSelectionsEligible, bestSlipCombinationIdentity } from "../../domain/best-slips.ts";
 import { compareAutomaticPickPriority, selectAutomaticSlip } from "../../domain/automatic-slip-selector.ts";
 import { availabilityVersion, targetSchema } from "../../domain/bookmaker-availability.ts";
 import { parseReportingDate, type ReportingDate } from "../../domain/calendar.ts";
@@ -105,7 +105,7 @@ async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestS
       saved.scope.day !== day || saved.scope.band !== band || saved.scope.target.id !== pool.target.id) return [];
     const slip = saved.slip as BuiltSlip;
     const original = { ...saved.scope, day };
-    return bookingRequest(original, slip).id === row.id ? [{ scope: original, slip, resume: true }] : [];
+    return automaticSlipSelectionsEligible(slip) && bookingRequest(original, slip).id === row.id ? [{ scope: original, slip, resume: true }] : [];
   });
   return { pool: remaining, scope, recovery, excluded: new Set<string>(), proposals: [] as BuiltSlip[], consecutiveFailures: 0,
     stats: { band, country: pool.target.country, eligible: pool.selections.length, reserved: used.size, partialCoverage: pool.partialCoverage, generated: 0, published: 0,

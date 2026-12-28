@@ -126,9 +126,9 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   async function verified(selection, code) {
     const quote = { targetId: target.id, version: availabilityVersion, eventKey: 'native-event',
       outcomeKey: selection, checkedAt: decisionAt, expiresAt: kickoffAt, price: '4.00' };
-    const leg = { ...pricedEditorialSelection(1, { kickoffAt, at: decisionAt, ...current, probability: 0.84 }),
+    const leg = { ...pricedEditorialSelection(1, { kickoffAt, at: decisionAt, ...current, probability: 0.85 }),
       selection, bookmaker: { id: target.id, name: target.name }, bookingQuote: quote };
-    const value = { id: 'verified-' + selection, totalOdds: '4.00', averageProbability: 0.84, oddsBasis: 'bookmaker', selections: [leg] };
+    const value = { id: 'verified-' + selection, totalOdds: '4.00', averageProbability: 0.85, oddsBasis: 'bookmaker', selections: [leg] };
     const { id } = bookingRequest(scope, value), proposal = evidenceSerialize({ scope, slip: value });
     const market = outcomeBySelection.get('match-result/' + selection);
     await root.query(`INSERT INTO BookmakerAvailability

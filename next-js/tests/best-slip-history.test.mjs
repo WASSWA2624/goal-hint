@@ -45,7 +45,7 @@ test("automatic rates use the exact competition, outcome, probability and offer 
 
 test("one automatic history read serves only tied peers and stays neutral when the database is unavailable", async () => {
   const competition = { id: "league" };
-  const pick = (fixtureId, selection, props) => ({ ...candidate(fixtureId, selection), fixtureId, competition, confidence: 70, ...props });
+  const pick = (fixtureId, selection, props) => ({ ...candidate(fixtureId, selection), fixtureId, competition, probability: 0.86, confidence: 70, ...props });
   const over = pick("a", "over-2.5"), under = pick("b", "under-2.5");
   const same = pick("c", "over-2.5"), otherProbability = pick("d", "over-2.5", { probability: 0.811 });
   const otherConfidence = pick("e", "under-2.5", { confidence: 71 });
@@ -53,7 +53,7 @@ test("one automatic history read serves only tied peers and stays neutral when t
   const reads = [];
   const read = async (_db, at, ids, targets) => {
     reads.push({ at, ids, targets });
-    return assessBestSlipHistory(separated().map(row => ({ ...row, competition })), at);
+    return assessBestSlipHistory(separated().map(row => ({ ...row, competition, probability: 0.86 })), at);
   };
   assert.deepEqual(await readAutomaticSlipWinRates({}, asOf, [39], baseline, read), new Map());
   assert.equal(reads.length, 0);

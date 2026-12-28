@@ -1,12 +1,12 @@
 import "server-only";
 
 import { Suspense, type ComponentProps } from "react";
-import { addReportingDays, getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
+import { getReportingDate, utcInstantFromEpochMilliseconds } from "@/domain/calendar";
 import { validTimeZone } from "@/domain/device-calendar";
 import { isSlipMarketFamily, isSlipMarketSelection, slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, slipTeamGoalSides,
   type SlipMarketFamily, type SlipMarketSelection } from "@/domain/slip-markets";
 import { builderHref } from "@/domain/navigation";
-import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipInputFields, type SlipInputs } from "@/domain/slip-builder";
+import { defaultSlipCriteria, generatedSlipCriteria, parseSlipCriteria, serializeSlipCriteria, SlipCriteriaError, slipInputFields, type SlipInputs } from "@/domain/slip-builder";
 import { SlipBuilder, SlipBuilderChrome, SlipBuilderLoading, type SlipCriteriaIssue } from "@/components/slips/slip-builder";
 import { SlipStack } from "@/components/slips/slip-styles";
 import { createMessages } from "@/i18n/messages";
@@ -69,11 +69,11 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
       if (query.mode === "manual") {
         const privateSlipId = slipConfigurationIdSchema.safeParse(query.privateSlip).success ? query.privateSlip as string : undefined;
         const draftId = !privateSlipId && slipConfigurationIdSchema.safeParse(query.draft).success ? query.draft as string : undefined;
-        const parameters = new URLSearchParams({ from: today, to: addReportingDays(today, 29), status: "scheduled", picks: "all", futureOnly: "1",
+        const parameters = new URLSearchParams({ when: "today", status: "scheduled", picks: "all", futureOnly: "1",
           pageSize: "50", sort: "kickoff", dir: "asc" });
         const providerOdds = publicOddsEnabled();
-        const initialQuery = applyFeedPageDefaults(parseMatchFeedQuery(parameters, today, { locale, asOf: at,
-          providerOdds }), parameters, today);
+        const initialQuery = { ...applyFeedPageDefaults(parseMatchFeedQuery(parameters, today, { locale, asOf: at,
+          providerOdds }), parameters, today), matchWindow: undefined };
         // The embedded shared feed loads after the controls mount, so search remains usable during the first read.
         const initialFeed = { data: null, error: null };
         return <PublicShell locale={locale} today={today} current="slips" app compact>
@@ -89,11 +89,11 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
         const value = query[field];
         if (typeof value === "string" && value.length <= 256) initialInputs[field] = value;
       }
-      let criteria = defaultSlipCriteria(today), error: SlipCriteriaIssue | null = null;
+      let criteria = generatedSlipCriteria(defaultSlipCriteria(today)), error: SlipCriteriaIssue | null = null;
       let initialTimeZone: string | undefined;
       try {
         if (configuration !== undefined && configuration !== "" && !configurationId) throw new SlipCriteriaError("query", "invalid-query");
-        criteria = parseSlipCriteria(query, today);
+        criteria = generatedSlipCriteria(parseSlipCriteria(query, today));
       }
       catch (issue) {
         if (!(issue instanceof SlipCriteriaError)) throw issue;
@@ -107,7 +107,7 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
               initialInputs[`date${endpoint}`] = value.slice(0, 10); initialInputs[`time${endpoint}`] = value.slice(11);
             }
           }
-          try { criteria = parseSlipCriteria({ start, end, tz }, today); }
+          try { criteria = generatedSlipCriteria(parseSlipCriteria({ start, end, tz }, today)); }
           catch (calendarIssue) { if (!(calendarIssue instanceof SlipCriteriaError)) throw calendarIssue; }
         }
       }

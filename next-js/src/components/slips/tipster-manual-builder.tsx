@@ -4,6 +4,8 @@ import { AvailabilityText, AvailabilityWarning, useAvailability } from "@/compon
 import { feedAutomaticMarketGroups, feedPicksForMarketGroup } from "@/domain/feed-market-picks";
 import { filtersPublishedFeedOutcomes, probabilityFraction } from "@/domain/feed-query";
 
+import { earliestSlipKickoff } from "@/domain/slip-kickoff-order";
+import { useLiveRefresh } from "@/components/match/use-live-refresh";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import styled from "styled-components";
@@ -26,7 +28,7 @@ import { utcInstantFromEpochMilliseconds, type ReportingDate } from "@/domain/ca
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { groupFeedMatches } from "@/domain/feed-grouping";
 import { defaultFeedGrouping } from "@/domain/feed-grouping-preference";
-import { feedQueryHref, parseFeedPageGrouping, parseFeedQuery, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
+import { feedQueryHref, getFeedToday, parseFeedPageGrouping, parseFeedQuery, serializeFeedQuery, type FeedQuery } from "@/domain/feed-query";
 import { displayMarketOddsPrice } from "@/domain/in-play-odds";
 import { percent } from "@/components/match/details/labels";
 import type { MatchFeedRecord, MatchFeedResponse } from "@/domain/match-feed";
@@ -382,18 +384,32 @@ function ManualFeedResults({ data, query, today, locale, picks, onOpen, onRemove
   </ManualFeedList>;
 }
 
-function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today, locale, picks, onOpen, onRemove, onRecords, onAccess }: {
+function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today: initialToday, locale, picks, onOpen, onRemove, onRecords, onAccess }: {
   providerOdds: boolean; initialQuery: FeedQuery; initialFeed: InitialFeed; today: ReportingDate; locale: string; picks: readonly Pick[];
   onOpen: (fixture: MatchFeedRecord, query: FeedQuery) => void; onRemove: (fixtureId: string) => void;
   onRecords: (records: readonly MatchFeedRecord[]) => void;
   onAccess: (full: boolean) => void;
 }) {
   const router = useRouter();
+  const [today, setToday] = useState(initialToday);
   const { accepted, pending, error: searchError, text, search, applyQuery, retrySearch, edit } = useLiveFeedSearch({ query: initialQuery, today,
     data: initialFeed.data, access: initialFeed.data?.access ?? { tier: "free", signedIn: false }, suspended: false,
     navigate: () => router.refresh(), refresh: () => router.refresh(), embedded: true });
   const data = accepted?.data ?? initialFeed.data;
   const query = accepted?.query ?? initialQuery;
+  const zone = query.zone ?? query.time?.zone ?? null;
+  const rolloverQuery = useRef<FeedQuery | null>(null);
+  useLiveRefresh({
+    today, enabled: true, interval: Infinity, zone,
+    refresh: async () => {},
+    rollover: nextDay => { rolloverQuery.current = query; setToday(nextDay); },
+  });
+  useEffect(() => {
+    if (!rolloverQuery.current) return;
+    const next = rolloverQuery.current;
+    rolloverQuery.current = null;
+    applyQuery(next);
+  }, [applyQuery, today]);
   const messages = useMemo(() => createMessages(locale), [locale]);
   const premiumOnly = data?.access.tier !== "full";
   const marketCatalog = usePublishedFeedMarkets(premiumOnly);
@@ -401,13 +417,13 @@ function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today, 
   useEffect(() => {
     if (initialFeed.data) return;
     try {
-      const saved = (window.history.state?.goalHintManualFeed ?? JSON.parse(sessionStorage.getItem("goal-hint:manual-feed") ?? "null")) as { parameters?: string; groupBy?: string; groupSort?: string } | undefined;
-      if (saved?.parameters) {
+      const saved = (window.history.state?.goalHintManualFeed ?? JSON.parse(sessionStorage.getItem("goal-hint:manual-feed") ?? "null")) as { version?: number; parameters?: string; groupBy?: string; groupSort?: string } | undefined;
+      if (saved?.version === 2 && saved.parameters) {
         const parameters = new URLSearchParams(saved.parameters);
         const grouping = new URLSearchParams();
         if (saved.groupBy) grouping.set("groupBy", saved.groupBy);
         if (saved.groupSort) grouping.set("groupSort", saved.groupSort);
-        const restored = parseFeedQuery(parameters, { today, locale, providerOdds });
+        const restored = parseFeedQuery(parameters, { today: getFeedToday(initialQuery, Date.now()), locale, providerOdds });
         if (restored.futureOnly && restored.status === "scheduled" && restored.picks === "all") {
           const preference = parseFeedPageGrouping(grouping);
           applyQuery({ ...restored, ...(preference ? { grouping: preference } : {}) });
@@ -416,12 +432,13 @@ function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today, 
       }
     } catch { /* Invalid or unavailable history state falls back to the default feed. */ }
     applyQuery(initialQuery);
-  }, [applyQuery, initialFeed.data, initialQuery, locale, providerOdds, today]);
+  }, [applyQuery, initialFeed.data, initialQuery, locale, providerOdds]);
   useEffect(() => {
     if (!accepted) return;
     try {
       const { grouping } = accepted.query;
       const saved = {
+        version: 2,
         parameters: serializeFeedQuery(accepted.query, today).toString(),
         ...(grouping ? { groupBy: grouping.groupBy, groupSort: grouping.sortBy } : {}),
       };
@@ -430,7 +447,7 @@ function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today, 
     } catch { /* History state is optional. */ }
   }, [accepted, today]);
   const apply = useCallback((next: FeedQuery) => applyQuery({ ...next, page: 1, status: "scheduled", picks: "all", futureOnly: true, result: undefined,
-    includeScheduled: undefined, pricedFixturesOnly: undefined }), [applyQuery]);
+    includeScheduled: undefined, pricedFixturesOnly: undefined, matchWindow: undefined }), [applyQuery]);
   const applyLeagues = useCallback((leagues: string[]) => apply({ ...query, search: text, leagues, page: 1 }), [apply, query, text]);
   const applyDate = useCallback((next: FeedQuery) => apply({ ...next, search: text }), [apply, text]);
   const reset = useCallback(() => apply(initialQuery), [apply, initialQuery]);
@@ -642,7 +659,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, privateSlipId: i
         selectionCount={picks.length} {...(desktop ? { selectionCountLabel: messages.plural("slips.header.matchCount", picks.length) } : {})}
         index={0} locale={locale} status="pending" outcome="pending" statusLabel={draftId && !draftDirty ? "Saved" : "Unsaved"}
         showRank={false} collapsible={false} {...(draftId ? { slipId: draftId } : {})}
-        {...(!desktop && draftUpdatedAt !== null ? { updatedAt: draftUpdatedAt, codes: codesDirty ? bookmakerCodes : undefined } : {})}
+        kickoffAt={earliestSlipKickoff(picks.map(pick => pick.kickoffAt))}
         showNumber={!desktop} initiallyOpen={false}>
           <div data-manual-slip-scroll role="region" aria-label="Slip selections" tabIndex={0}>
             <ol data-slip-selections aria-label="Slip selections">

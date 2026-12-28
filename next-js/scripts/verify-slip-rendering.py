@@ -547,7 +547,7 @@ def verify_tipster_detail_row(origin, directory):
     assert "Kampala City FC" in rows[0].text and "Entebbe United" in rows[0].text, "Tipster row: teams render from the authorized projection"
     assert "Home win" in rows[0].text and "1.85" in rows[0].text, "Tipster row: explicit pick and stored odds are shown"
     assert "Probability" not in rows[0].text and "Probability" not in disclosure.nodes("summary")[0].text, "Tipster UI omits Goal Hint probabilities"
-    assert "data-slip-updated-at" in response.text and "Updated" in response.text, "Tipster draft header uses the persisted update timestamp"
+    assert "data-slip-kickoff-at" in response.text, "Tipster draft header shows a selected match kickoff"
     assert not document.nodes("button", "data-slip-share") and "Share slip" not in document.text, "Tipster buyer has no share control"
 
 

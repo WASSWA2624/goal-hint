@@ -120,6 +120,8 @@ Approved tipsters and authorized administrators can manage booking codes, set th
 
 The [shared actions](../next-js/src/components/slips/tipster-builder-actions.tsx) save before confirmed publication and retain the saved ID if publication fails. The [publication transaction](../next-js/src/server/tipsters/tipster-service.ts) locks the tipster profile and counts publication rows by publication time from Kampala midnight up to the next midnight. Both modes share the configured daily limit, normally three. Drafts and generation do not count. Auto Build keeps its existing request limit of 100 generated slips and its default of five.
 
+Auto Build applies an 85% minimum forecast probability before searching its candidate pool. Stored or linked filters with a lower minimum inherit the floor. Builder uses the qualified whole-slip estimator when enabled and its conservative probability ranking otherwise.
+
 ## Manual Tipster Build
 
 Everyone sees the Auto Build and Manual Build tabs while access loads and after it resolves.
@@ -133,10 +135,8 @@ allowlisted administrators can open
 [load more](../next-js/src/components/match/feed-pagination.tsx) and
 [MatchCard](../next-js/src/components/match/match-card.tsx). The first 50 fixtures
 load after the controls mount. Search and filters run against the server cohort,
-and subsequent pages preserve existing rows on failure. The default window is
-the next 30 reporting days. A read-time kickoff bound and scheduled status keep
-the builder in the future cohort. The Best picks control is hidden and the query
-uses all eligible outcomes. Reset restores the original upcoming window. A past date stays selected and returns no future fixtures for that date. Selecting countries restricts the league choices and clears incompatible leagues.
+and subsequent pages preserve existing rows on failure. The default window is today in the Kampala civil calendar. The open builder refreshes the relative day at midnight and when a hidden tab resumes. Explicit date filters keep their selected range. A read-time kickoff bound and scheduled status keep the builder in the future cohort. The Best picks control is hidden and the query
+uses all eligible outcomes. Reset restores the current day's upcoming window. A past date stays selected and returns no future fixtures for that date. Selecting countries restricts the league choices and clears incompatible leagues.
 
 The shared [Markets picker](../next-js/src/components/ui/catalogue-market-picker.tsx)
 is configured for one choice across the settlement-supported

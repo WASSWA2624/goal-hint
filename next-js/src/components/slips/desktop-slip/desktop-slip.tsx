@@ -12,6 +12,7 @@ import { DesktopSlipLayout } from "./desktop-slip-styles";
 import { useRefreshedSlipMatchStates } from "../slip-match-refresh";
 import { SlipShareAction } from "../slip-share-action";
 import type { SlipHeaderPublication } from "../slip-header-meta";
+import { earliestSlipKickoff } from "@/domain/slip-kickoff-order";
 import { slipHeaderState } from "../slip-header-outcome";
 
 export type DesktopSlipDisclosureProps = {
@@ -53,7 +54,7 @@ export function DesktopSlip({ slip, index, locale, estimatedProbability, results
   return <DesktopSlipDisclosure index={index} locale={locale} initiallyOpen={initiallyOpen} headingId={headingId} browseHeader={shareSource?.source === "best"} showRank={!sharedSlip} {...controls}
     totalOdds={slip.totalOdds} averageProbability={slip.averageProbability} estimatedProbability={estimatedProbability}
     selectionCount={slip.selections.length} slipId={slip.id} outcome={outcome} status={status}
-    {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}
+    kickoffAt={earliestSlipKickoff(slip.selections.map(selection => selection.kickoffAt))}
     headerAction={shareSource || sharedSlip ? <SlipShareAction key={sharedSlip?.id ?? slip.id} localSlip={slip} {...(shareSource ? { source: shareSource } : {})}
       {...(sharedSlip ? { sharedSlip } : {})} locale={locale} status={status} outcome={outcome} {...(preMatchExpired ? { preMatchExpired } : {})}
       {...(publishedAt !== undefined ? { publishedAt } : {})} {...(currentStates ? { matchStates: currentStates } : {})} {...(results ? { results } : {})}

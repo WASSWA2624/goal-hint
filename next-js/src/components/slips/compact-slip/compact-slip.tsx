@@ -23,6 +23,7 @@ import { CleanLedgerSelection } from "./clean-ledger-selection";
 import { MobileSlipHeader } from "./mobile-slip-header";
 import { SlipHeaderDate, SlipStatusBadge, type SlipHeaderPublication } from "../slip-header-meta";
 import { useRefreshedSlipMatchStates } from "../slip-match-refresh";
+import { earliestSlipKickoff } from "@/domain/slip-kickoff-order";
 import { slipHeaderState } from "../slip-header-outcome";
 import { SlipSelectionOdds } from "../slip-selection-odds";
 import { CalendarIcon } from "@/components/ui/icons";
@@ -83,7 +84,7 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 
 /** Aggregate-only previews and complete slips share exactly the same compact header and disclosure. */
 export function CompactSlipDisclosure({ totalOdds, averageProbability, averageProbabilityText, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
-  initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt,
+  initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt, kickoffAt,
   fullProbabilityLabel = false, showProbability = true, showNumber = true, hasHeaderAction = false, action, children,
   leadingContent, afterMetadata, metadataContent, expanded, onExpandedChange, ordinaryTipster = false, browseHeader = false, tipsterHeader = false, guestHeader = false, subscriberHeader = false, selectionCountLabel }: {
   totalOdds: string; averageProbability: number | null; averageProbabilityText?: string; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
@@ -110,7 +111,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
   const inlineAction = variant === "inline-ledger" && !nativeDisclosure ? controlledAction : null;
   const summary = <>
         <h3 data-summary-identity id={headingId ?? `${id}-heading`}>{showNumber && <span>{messages.text("slips.slipTitle", { number: messages.number(index + 1) })}</span>}
-          <SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})}
+          <SlipHeaderDate locale={locale} {...(kickoffAt !== undefined ? { kickoffAt } : {})} {...(publicationDay ? { publicationDay } : {})}
             {...(publishedAt !== undefined ? { publishedAt } : {})} {...(updatedAt !== undefined ? { updatedAt } : {})} />
           {index === 0 && showRank && <span data-rank>{messages.text("slips.topRanked")}</span>}</h3>
         <span data-summary-odds data-summary-fact title={`${messages.text("slips.totalOdds")}: ${totalOdds}`}><span data-fact-label>{messages.text("slips.totalOdds")}</span><strong>{totalOdds}</strong></span>
@@ -136,7 +137,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
       </div>
     </div>
     <div data-tipster-metadata>
-      <span data-tipster-date><SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})}
+      <span data-tipster-date><SlipHeaderDate locale={locale} {...(kickoffAt !== undefined ? { kickoffAt } : {})} {...(publicationDay ? { publicationDay } : {})}
         {...(publishedAt !== undefined ? { publishedAt } : {})} {...(updatedAt !== undefined ? { updatedAt } : {})} /></span>
       {!guestDesktopHeader && metadataContent}
       <span data-tipster-odds aria-label={`${messages.text("slips.odds")} ${totalOdds}${showProbability ? `, ${messages.text("slips.probability")} ${averageProbabilityText ?? (averageProbability === null ? "–" : formatSlipProbability(averageProbability, messages))}` : ""}`}>
@@ -147,9 +148,9 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
   </TipsterSlipHeader> : desktopBrowse ? <BrowseHeader data-browse-header aria-describedby={`${id}-average-note`}>
     <div data-browse-profile id={headingId ?? `${id}-heading`}>{leadingContent ??
       <h3>{messages.text("slips.slipTitle", { number: messages.number(index + 1) })}</h3>}
-      {(publicationDay || publishedAt !== undefined || updatedAt !== undefined) && <span data-browse-date>
+      {(kickoffAt !== undefined ? kickoffAt !== null : publicationDay || publishedAt !== undefined || updatedAt !== undefined) && <span data-browse-date>
         <CalendarIcon aria-hidden="true" />
-        <SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})}
+        <SlipHeaderDate locale={locale} {...(kickoffAt !== undefined ? { kickoffAt } : {})} {...(publicationDay ? { publicationDay } : {})}
           {...(publishedAt !== undefined ? { publishedAt } : {})} {...(updatedAt !== undefined ? { updatedAt } : {})} />
       </span>}
     </div>
@@ -173,7 +174,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
       showRank={showRank} hasAction={!!controlledAction} {...(!nativeDisclosure && controlledAction ? { action: controlledAction } : {})}
       {...((ordinaryTipster || browseHeader) && leadingContent ? { leadingContent } : {})}
       {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}
-      {...(updatedAt !== undefined ? { updatedAt } : {})} />
+      {...(updatedAt !== undefined ? { updatedAt } : {})} {...(kickoffAt !== undefined ? { kickoffAt } : {})} />
     : nativeDisclosure ? <summary data-slip-toggle data-slip-summary aria-describedby={showProbability ? `${id}-average-note` : undefined}>{summary}</summary>
       : <header data-slip-summary aria-describedby={showProbability ? `${id}-average-note` : undefined}>{summary}</header>;
   const content = <div data-slip-content id={`${id}-content`} hidden={onExpandedChange && !expanded}>
@@ -202,7 +203,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
 
 /** Original selection snapshots are reused by Best slips, generated slips and completed history. */
 export function CompactSlip({ slip, index, locale, estimatedProbability, variant = "clean-ledger", initiallyOpen = false, results, matchStates, analysisLinks = true, collapsible = true, showLogos = false, showRank = true,
-  publicationDay, publishedAt, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, action, footer, ...controls }: {
+  publicationDay, outcome: suppliedOutcome, status: suppliedStatus, preMatchExpired, action, footer, ...controls }: {
   slip: BuiltSlip; index: number; locale: string; estimatedProbability?: number | undefined; variant?: CompactSlipVariant; initiallyOpen?: boolean; results?: SlipResultView["results"];
   matchStates?: readonly SlipMatchState[]; analysisLinks?: boolean; collapsible?: boolean; showLogos?: boolean; showRank?: boolean;
   afterMetadata?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
@@ -214,7 +215,7 @@ export function CompactSlip({ slip, index, locale, estimatedProbability, variant
   const { outcome, status } = slipHeaderState(slip, results, currentStates, suppliedOutcome, suppliedStatus, preMatchExpired, publicationDay !== undefined);
   return <CompactSlipDisclosure totalOdds={slip.totalOdds} averageProbability={slip.averageProbability} estimatedProbability={estimatedProbability} selectionCount={slip.selections.length}
     index={index} locale={locale} variant={variant} initiallyOpen={initiallyOpen} collapsible={collapsible} showRank={showRank} slipId={slip.id} headingId={headingId} outcome={outcome} status={status} action={action} {...controls}
-    {...(publicationDay ? { publicationDay } : {})} {...(publishedAt !== undefined ? { publishedAt } : {})}>
+    kickoffAt={earliestSlipKickoff(slip.selections.map(selection => selection.kickoffAt))}>
       <ul data-slip-selections aria-labelledby={headingId}>
         {slip.selections.map((selection, selectionIndex) => {
           const result = results?.find((item) => item.fixtureId === selection.fixtureId);

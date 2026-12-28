@@ -39,7 +39,7 @@ import { getAdminSessionSnapshot, getServerAdminSessionSnapshot, subscribeMember
 
 export type TipsterCardData = {
   source?: "tipster" | "goalhint";
-  code: string; tipsterNickname: string; tipsterCode: string; joinedAt: string; publishedAt: string; priceUgx: number;
+  code: string; tipsterNickname: string; tipsterCode: string; joinedAt: string; publishedAt: string; kickoffAt: number | null; priceUgx: number;
   totalOdds: number | null; averageProbability: number | null; selectionCount: number; status: Exclude<TipsterFeedStatus, "all">; displayStatus?: SlipStatus;
   performance: { published: number; won: number; settledCount: number; winRate: number | null; rating: number | null };
   locked: boolean; purchaseRequired: boolean; paymentStatus: string | null; own: boolean; shareable: boolean;
@@ -263,15 +263,15 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
     ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop || !wideBooking} copyLabel={wideBooking}
       onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} /> : null;
-  const copyAction = administrator && !card.locked
-    ? <SlipAiEditorCopyButton getJson={async bookmaker => {
+  const copyAction = (administrator || !systemGenerated && card.own) && !card.locked
+    ? <SlipAiEditorCopyButton {...(!systemGenerated && card.own && { ownerSlipCode: card.code })} getJson={async bookmaker => {
       if (systemGenerated && slip.goalHintSlip?.selections.length) return manageBetCodesAiEditorJson(bookmaker,
         slip.goalHintSlip.selections.map(selection => ({ country: selection.competition.country, league: selection.competition.name ?? "Competition",
           homeTeam: selection.homeTeam.name ?? "Home team", awayTeam: selection.awayTeam.name ?? "Away team",
           kickoffAt: new Date(selection.kickoffAt).toISOString(), marketFamily: selection.family,
           selection: selection.selection, oddsDecimal: selection.odds })));
-      const fresh = detail?.selections?.length ? detail : await loadDetail();
-      const selections = fresh?.selections;
+      const fresh = await loadDetail();
+      const selections = fresh && !fresh.locked && (administrator || fresh.own) ? fresh.selections : null;
       if (!selections?.length) throw new Error("Slip selections are unavailable.");
       return manageBetCodesAiEditorJson(bookmaker, selections.map(selection => ({
         country: selection.competitionCountry, league: selection.competition,
@@ -288,7 +288,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   return <>
     <AppLoading active={loading || busy} />
     <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} guestHeader={compactHeader} subscriberHeader={wideBooking} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
-      selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
+      selectionCount={card.selectionCount} index={0} locale={locale} kickoffAt={card.kickoffAt ?? null}
       status={status} outcome={outcome} showRank={false} showNumber={false}
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
       ordinaryTipster={ordinary && !compactHeader}

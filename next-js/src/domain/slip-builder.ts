@@ -11,7 +11,7 @@ import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
 import { buildSuccessiveKickoffSlips, compareKickoffWindows, compareSlipGenerationPriority, groupSlipKickoffs,
   kickoffOverlap, slipKickoffIntervalMs, slipKickoffProximity, slipKickoffWindow } from "./slip-kickoff-flow.ts";
-import { slipProbabilityLowerBound } from "./slip-probability.ts";
+import { minimumGeneratedLegProbability, slipProbabilityLowerBound } from "./slip-probability.ts";
 import type { EditorialSlipOffer, SlipBookmaker } from "./slip-quote.ts";
 import { slipGoalExtension, slipMarketHasVerifiedBinding, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
   slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, type SlipAdditionalGoalForecast, type SlipMarketFamily, type SlipMarketSelection,
@@ -201,6 +201,10 @@ function parseSlipInterval(values: Map<string, string>): SlipDateTimeInterval | 
   try { dateTimeIntervalRange({ from, to }, zone, slipBuilderRules.maximumDays); }
   catch { fail("dateFrom", "invalid-date-range"); }
   return { from, to, zone };
+}
+
+export function generatedSlipCriteria(criteria: SlipCriteria): SlipCriteria {
+  return { ...criteria, probMin: Math.max(criteria.probMin, minimumGeneratedLegProbability * 100) };
 }
 
 export function parseSlipCriteria(input: FeedParameters, today: string): SlipCriteria {

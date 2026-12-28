@@ -3,6 +3,16 @@ import { matchingSlipResult, type SlipResult } from "./slip-snapshot.ts";
 import type { SlipStatus } from "./slip-status.ts";
 import { playedFinalFixtureStatuses } from "./market-settlement.ts";
 
+/** Find the first known kickoff, independently of leg order or settlement. */
+export function earliestSlipKickoff(times: Iterable<number | string | Date | null | undefined>): number | null {
+  let earliest = Infinity;
+  for (const time of times) {
+    const at = typeof time === "string" ? Date.parse(time) : time instanceof Date ? time.getTime() : time;
+    if (typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= 8.64e15) earliest = Math.min(earliest, at);
+  }
+  return earliest === Infinity ? null : earliest;
+}
+
 type Leg = { status: string; kickoff: number | null; finalAt?: number | undefined };
 type Result = Exclude<SlipStatus, "in-progress" | "not-started">;
 

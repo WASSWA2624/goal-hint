@@ -11,7 +11,7 @@ import { SlipHeaderDate, SlipStatusBadge, type SlipHeaderPublication } from "../
 
 /** Shared by full slips, aggregate-only summaries and the design comparison. */
 export function MobileSlipHeader({ totalOdds, averageProbability, averageProbabilityText, distinguishAverage = false, selectionCount, index, locale, outcome = "pending", status = outcome, statusLabel,
-  headingId, headerOnly = false, showRank = false, showProbability = true, showNumber = true, className, variant, publicationDay, publishedAt, updatedAt, hasAction = false, action, leadingContent }: {
+  headingId, headerOnly = false, showRank = false, showProbability = true, showNumber = true, className, variant, publicationDay, publishedAt, updatedAt, kickoffAt, hasAction = false, action, leadingContent }: {
   totalOdds: string; averageProbability: number | null; averageProbabilityText?: string; distinguishAverage?: boolean; selectionCount: number; index: number; locale: string;
   showProbability?: boolean; showNumber?: boolean;
   statusLabel?: string;
@@ -22,7 +22,7 @@ export function MobileSlipHeader({ totalOdds, averageProbability, averageProbabi
   const label = statusLabel ?? m.text(`slips.header.${status}`);
   const statusCaption = m.text("slips.header.status");
   const number = m.number(index + 1), slipTitle = m.text("slips.slipTitle", { number });
-  const publication = <SlipHeaderDate locale={locale} {...(publicationDay ? { publicationDay } : {})}
+  const publication = <SlipHeaderDate locale={locale} {...(kickoffAt !== undefined ? { kickoffAt } : {})} {...(publicationDay ? { publicationDay } : {})}
     {...(publishedAt !== undefined ? { publishedAt } : {})} {...(updatedAt !== undefined ? { updatedAt } : {})} />;
   const metrics = <>
     <span data-header-field="odds" title={`${m.text("slips.totalOdds")}: ${totalOdds}`}>
@@ -46,7 +46,7 @@ export function MobileSlipHeader({ totalOdds, averageProbability, averageProbabi
       data-slip-toggle={headerOnly ? undefined : ""} data-header-summary data-header-variant={variant}
       data-header-outcome={outcome} data-header-status-value={status} data-header-only={headerOnly ? "" : undefined}
       data-show-probability={showProbability ? "true" : "false"} data-large-odds={totalOdds.length > 5 ? "" : undefined}
-      data-header-publication={publicationDay || publishedAt !== undefined || updatedAt !== undefined ? "" : undefined}
+      data-header-publication={(kickoffAt !== undefined ? kickoffAt !== null : publicationDay || publishedAt !== undefined || updatedAt !== undefined) ? "" : undefined}
       aria-describedby={showProbability ? noteId : undefined}>
       {leadingContent && <div data-tipster-leading>{leadingContent}</div>}
       <h3 id={headingId ?? `${id}-heading`} data-header-identity data-dense-identity={index >= 99 ? "" : undefined}>
@@ -55,7 +55,7 @@ export function MobileSlipHeader({ totalOdds, averageProbability, averageProbabi
           <VisuallyHidden>{slipTitle}</VisuallyHidden>
         </span>)}
         {variant && publication}
-        {!variant && (publicationDay || publishedAt !== undefined || updatedAt !== undefined) && <span data-header-generation>
+        {!variant && (kickoffAt !== undefined ? kickoffAt !== null : publicationDay || publishedAt !== undefined || updatedAt !== undefined) && <span data-header-generation>
           {publication}
         </span>}
         {index === 0 && showRank && (variant && (publicationDay || publishedAt !== undefined)

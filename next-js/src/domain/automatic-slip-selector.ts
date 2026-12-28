@@ -2,6 +2,7 @@ import { scheduledBestSlipRange, type BestSlipOddsBand } from "./best-slip-odds-
 import { slipCombinationIdentity, slipSelectionIdentity, type BuiltSlip, type SlipSelection } from "./slip-builder.ts";
 import { slipKickoffProximity } from "./slip-kickoff-flow.ts";
 import { parseDecimalOdds } from "./odds.ts";
+import { automaticSlipMinimumProbability } from "./best-slips.ts";
 
 const scale = 10_000n;
 const maximumNodesPerSlip = 15_000;
@@ -28,6 +29,7 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
   const range = scheduledBestSlipRange(band);
   const lower = BigInt(range.minimum), upper = range.maximum === undefined ? null : BigInt(range.maximum);
   const candidates = priorityOrdered.flatMap(pick => {
+    if (!Number.isFinite(pick.probability) || pick.probability < automaticSlipMinimumProbability || pick.probability > 1) return [];
     const price = parseDecimalOdds(pick.odds)?.scaled;
     return price === undefined || upper !== null && price * 100n >= upper * scale ? [] : [{ pick, price }];
   });

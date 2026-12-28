@@ -6,6 +6,7 @@ import { MatchCard } from "@/components/match/match-card";
 import { MatchCardLayoutContext } from "@/components/match/match-card-layout";
 import { useDesktopLayout } from "@/components/ui/use-desktop-layout";
 import type { SlipPreviewView } from "@/domain/best-slips";
+import { earliestSlipKickoff } from "@/domain/slip-kickoff-order";
 import { canonicalMatchSlug } from "@/domain/match-slug";
 import { publicBestSlipPath } from "@/domain/public-best-slip";
 import { SlipCard, SlipCardSummary } from "./slip-card";
@@ -52,7 +53,8 @@ export function BestSlipCard({ view, day, locale, signedIn = false, codeCount = 
     publicShareHref={returnTo} expanded={open} onExpandedChange={setOpen}
     shareSource={{ source: "best", day: publicationDay, slipId: view.slip.id }} slip={view.slip}
     {...(view.matchStates ? { matchStates: view.matchStates } : {})} />
-    : <LockedSurface data-locked-slip><SlipCardSummary locale={locale} index={view.rank - 1} {...publication} browseHeader collapsible expanded={open} onExpandedChange={setOpen}
+    : <LockedSurface data-locked-slip><SlipCardSummary locale={locale} index={view.rank - 1} {...publication}
+    kickoffAt={earliestSlipKickoff(view.preview?.map(({ fixture }) => fixture.kickoffAt) ?? [])} browseHeader collapsible expanded={open} onExpandedChange={setOpen}
     totalOdds={view.totalOdds} averageProbability={view.averageProbability} estimatedProbability={view.estimatedProbability} selectionCount={view.matchCount}
     afterMetadata={<>{!desktop && <><BookingFlag scope={view.bookingCountry} />{codeAction}</>}<UnlockButton locale={locale} signedIn={signedIn} returnTo={returnTo} target="slip" compact /></>}
     desktopHeaderAction={<><BookingFlag scope={view.bookingCountry} />{desktop && codeAction}</>}

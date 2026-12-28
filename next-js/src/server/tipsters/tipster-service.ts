@@ -18,7 +18,7 @@ import { saveSlipBookmakerCodes, slipBookmakerCodes } from "../slips/bookmaker-c
 import { BookmakerError, bookmakerOptions } from "../slips/bookmakers.ts";
 import { inTodaySlips } from "../../domain/slip-status.ts";
 import { liveClockFromProvider } from "../../domain/match-card.ts";
-import { isPostponedOrDelayedOnlyPendingSlip, slipProgress, compareSlipProgress } from "../../domain/slip-kickoff-order.ts";
+import { earliestSlipKickoff, isPostponedOrDelayedOnlyPendingSlip, slipProgress, compareSlipProgress } from "../../domain/slip-kickoff-order.ts";
 import { fixtureResultMatchesCanonical, resultStatus } from "../results/result-read.ts";
 import { readFixtureResults } from "../slips/slip-forecast.ts";
 import { isPlayedFinalStatus } from "../../domain/market-settlement.ts";
@@ -285,13 +285,14 @@ async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPubli
 }
 
 type TipsterSettlement = {
+  kickoffAt: number | null;
   status: ReturnType<typeof summarizeSlip>; settledAt: Date | null; selections: Map<string, TipsterPickResult>;
   progress: ReturnType<typeof slipProgress>; fixtures: readonly Readonly<{ status: string; kickoff: number | null; outcome: TipsterPickResult }>[];
 };
 async function pendingAndSettled(tx: Tx, slipIds: readonly string[], asOf = Date.now()) {
   if (!slipIds.length) return new Map<string, TipsterSettlement>();
   const selections = await tx.tipsterSlipSelection.findMany({ where: { slipId: { in: [...slipIds] } }, select: {
-    slipId: true, fixtureId: true, marketFamily: true, outcome: true,
+    slipId: true, fixtureId: true, marketFamily: true, outcome: true, kickoffAt: true,
     fixture: { select: { kickoff: true, status: true, regulationHome: true, regulationAway: true, regulationVerifiedAt: true,
       resultState: { select: { lastVerifiedAt: true } } } },
   } });
@@ -320,7 +321,7 @@ async function pendingAndSettled(tx: Tx, slipIds: readonly string[], asOf = Date
     const progress = slipProgress(status, rows.map(({ fixture, fixtureId }) => ({ status: fixture.status,
       kickoff: fixture.kickoff?.getTime() ?? null,
       finalAt: selectionResults.get(fixtureId) === "pending" ? undefined : fixture.resultState?.lastVerifiedAt?.getTime() })), asOf);
-    results.set(slipId, { status, settledAt, selections: selectionResults, progress,
+    results.set(slipId, { status, settledAt, kickoffAt: earliestSlipKickoff(rows.map(row => row.fixture.kickoff ?? row.kickoffAt)), selections: selectionResults, progress,
       fixtures: rows.map(({ fixture, fixtureId }) => ({ status: fixture.status, kickoff: fixture.kickoff?.getTime() ?? null,
         outcome: selectionResults.get(fixtureId) ?? "pending" })) });
   }
@@ -1063,7 +1064,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         return [{ row, publication: row.publication, tipsterCode, tipsterNickname, own, purchased, paymentStatus, visible }];
       });
       const performance = await profilePerformance(tx, [...new Set(candidates.map(({ row }) => row.profileId))], at);
-      const cards: Array<{ code: string; tipsterNickname: string; tipsterCode: string; joinedAt: string; publishedAt: string;
+      const cards: Array<{ code: string; tipsterNickname: string; tipsterCode: string; joinedAt: string; publishedAt: string; kickoffAt: number | null;
         priceUgx: number; totalOdds: number | null; averageProbability: number | null; selectionCount: number; status: string;
         performance: { published: number; won: number; settledCount: number; winRate: number | null; rating: number | null };
         locked: boolean; purchaseRequired: boolean; paymentStatus: string | null; own: boolean; shareable: boolean;
@@ -1117,7 +1118,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           if (filters.bookmaker && !slipCodes.some(code => code.bookmakerId === filters.bookmaker)
             || filters.bookmakers?.length && !slipCodes.some(code => filters.bookmakers!.includes(code.bookmakerId))
             || filters.codes && (filters.codes === "available") !== (slipCodes.length > 0)) continue;
-          const { status: outcome, progress } = settlement.get(row.id)!;
+          const { status: outcome, progress, kickoffAt } = settlement.get(row.id)!;
           if (ranks.has(row.code)) continue;
           ranks.set(row.code, { ...progress, id: row.code });
           const totalOdds = odds.total(pub.totalOdds, slipMatches, pub.selectionCount);
@@ -1132,7 +1133,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           totals[outcome]++;
           if (status !== "all" && status !== outcome) continue;
           if (status === "all" && outcome === "pending" && isPostponedOrDelayedOnlyPendingSlip(settlement.get(row.id)!.fixtures, at)) continue;
-          cards.push({ code: row.code, tipsterNickname, tipsterCode, joinedAt: row.profile.createdAt.toISOString(), publishedAt: pub.publishedAt.toISOString(),
+          cards.push({ code: row.code, tipsterNickname, tipsterCode, joinedAt: row.profile.createdAt.toISOString(), publishedAt: pub.publishedAt.toISOString(), kickoffAt,
             priceUgx: pub.priceUgx, totalOdds, averageProbability, selectionCount: pub.selectionCount, status: outcome, performance: person,
             locked: !visible, purchaseRequired: pub.priceUgx > 0 && !purchased && !own && !admin,
             paymentStatus, own, shareable: true, displayStatus: progress.status, canManageCodes: own || admin, codeCount: visible ? slipCodes.length : null });
@@ -1205,7 +1206,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         totalOdds: odds.total(slip.publication.totalOdds, oddsRows, slip.publication.selectionCount), selectionCount: slip.publication.selectionCount,
         joinedAt: slip.profile.createdAt.toISOString(), performance: performance.get(slip.profileId)!,
         averageProbability: averageTipsterProbability(probabilities.map(({ probability }) => probability === null ? null : Number(probability))),
-        codes, codeCount: codeCount ?? codes?.length ?? null, own, shareable: publicSlip, displayStatus: settlement.get(slip.id)?.progress.status, canManageCodes: own || admin,
+        codes, codeCount: codeCount ?? codes?.length ?? null, own, shareable: publicSlip, kickoffAt: settlement.get(slip.id)?.kickoffAt ?? null, displayStatus: settlement.get(slip.id)?.progress.status, canManageCodes: own || admin,
         locked: !visible, purchaseRequired: publicSlip && slip.publication.priceUgx > 0 && !owned && !own && !admin,
         paymentStatus: owned ? "confirmed" : purchases.some(purchase => purchase.status === "pending") ? "pending" : null,
       }, selections.map((selection) => {

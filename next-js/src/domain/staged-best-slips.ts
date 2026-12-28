@@ -58,7 +58,7 @@ export function buildStagedBestSlips({ window, asOf, selections, oddsBands, prio
   let timedOut = false;
   const hasTimeRemaining = () => !(timedOut ||= hasTime?.() === false);
   const eligible = hasTimeRemaining() ? selections.filter(pick =>
-    automaticSelectionPrice(pick, asOf, firstKickoffAt, endKickoffExclusive) !== null) : [];
+    automaticSelectionPrice(pick, asOf, firstKickoffAt, endKickoffExclusive, 0.75) !== null) : [];
   const offersByWindow = groupSlipKickoffs(eligible, ({ kickoffAt }) => kickoffAt, firstKickoffAt);
   const reserved = new Map(bands.map(band => [band, scheduledBandReservations(priorFixtures, band)]));
   for (let startsAt: number = firstKickoffAt; !timedOut && startsAt < endKickoffExclusive; startsAt += interval) {

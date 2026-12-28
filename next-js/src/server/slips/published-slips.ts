@@ -69,7 +69,7 @@ const appendBatchSchema = z.strictObject({ version: z.literal([1, 2, 3]), hourAt
   searchLimited: z.boolean(), partialCoverage: z.boolean(),
   stagedPlan: z.strictObject({ version: z.literal(rollingStagedSlipPlanVersion), runId: z.uuid() }).optional(),
   // Earlier scheduled batches carry the original eight-leg, same-book evidence rules.
-  scheduledVersion: z.literal(2).optional(),
+  scheduledVersion: z.union([z.literal(2), z.literal(3)]).optional(),
   booking: bookingProof.optional(),
 }).refine(({ version, hourAt, publishedAt, firstRank, count, stagedPlan, scheduledVersion }) => hourAt % bestSlipPublicationIntervalMs === 0 && publishedAt >= hourAt
   && publishedAt - hourAt < (version === 1 && hourAt % 3_600_000 === 0 ? 3_600_000 : bestSlipPublicationIntervalMs)
@@ -432,7 +432,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const firstRank = count + 1;
           const body = appendBatchSchema.parse({ version: 3, hourAt: input.hourAt, publishedAt: at, firstRank,
             count: 1, searchLimited: input.searchLimited, partialCoverage: input.partialCoverage,
-            scheduledVersion: 2, booking });
+            scheduledVersion: 3, booking });
           const json = JSON.stringify(body);
           const inserted = await tx.$executeRaw`INSERT IGNORE INTO DailyBestSlipAppendBatch
             (id,publicationId,chunkId,hourAt,publishedAt,firstRank,count,bodyJson,integrity) VALUES
@@ -994,7 +994,8 @@ async function readAuditedPublicationSnapshots(tx: Prisma.TransactionClient, par
       windows.set(day, window);
       const { startInclusive, endExclusive } = window;
       if (membership.appendBatch.stagedPlan || membership.appendBatch.scheduledVersion) {
-        if (membership.appendBatch.scheduledVersion && (!automaticSlipSelectionsEligible(snapshot.slip)
+        if (membership.appendBatch.scheduledVersion && (!automaticSlipSelectionsEligible(snapshot.slip,
+          membership.appendBatch.scheduledVersion === 2 ? 0.75 : automaticSlipMinimumProbability)
           || !snapshot.slip.selections.every(selection => offerStillEligible(selection, membership.publishedAt)))) fail("unavailable");
         if (!membership.parent.oddsBand || rollingStagedSlipKickoffAnchor(snapshot.slip.selections, startInclusive, endExclusive) === null
           || !validRollingStagedSlip(snapshot.slip, parseReportingDate(day), membership.parent.oddsBand, membership.publishedAt)) fail("unavailable");

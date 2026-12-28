@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { getReportingDate, utcInstantFromEpochMilliseconds } from "../src/domain/calendar.ts";
+import { applyFeedPageDefaults, parseFeedQuery, resolveFeedDates } from "../src/domain/feed-query.ts";
+import { startLiveRefresh } from "../src/domain/live-refresh.ts";
+import { defaultSlipCriteria, generatedSlipCriteria } from "../src/domain/slip-builder.ts";
+import { earliestSlipKickoff } from "../src/domain/slip-kickoff-order.ts";
+
+test("Auto Build retains explicit stricter limits and raises weaker limits to 85%", () => {
+  const defaults = defaultSlipCriteria("2026-12-28");
+  assert.equal(generatedSlipCriteria(defaults).probMin, 85);
+  assert.equal(generatedSlipCriteria({ ...defaults, probMin: 93 }).probMin, 93);
+  assert.equal(generatedSlipCriteria({ ...defaults, probMax: 82 }).probMax, 82);
+});
+
+test("the earliest kickoff ignores row order, absent dates and invalid timestamps", () => {
+  const first = "2026-12-28T21:00:00.000Z";
+  assert.equal(earliestSlipKickoff([new Date("2026-12-29T02:00:00Z"), null, first, "invalid"]), Date.parse(first));
+  assert.equal(earliestSlipKickoff([null, NaN, Infinity]), null);
+});
+
+test("a relative upcoming feed advances at Kampala civil midnight", () => {
+  const midnight = Date.parse("2026-12-28T21:00:00.000Z");
+  let now = midnight - 1000, next;
+  const today = getReportingDate(utcInstantFromEpochMilliseconds(now));
+  const params = new URLSearchParams({ when: "today", futureOnly: "1", status: "scheduled", picks: "all" });
+  const query = { ...applyFeedPageDefaults(parseFeedQuery(params, { today }), params, today), matchWindow: undefined };
+  const dates = [];
+  const stop = startLiveRefresh({ today, interval: () => Infinity, refresh: async () => assert.fail("unexpected poll"),
+    rollover: day => dates.push(resolveFeedDates(query, day)) }, {
+    now: () => now, available: () => true,
+    schedule: (callback, delay) => { next = { callback, delay }; return next; },
+    cancel: () => {}, listen: () => () => {},
+  });
+  try {
+    assert.equal(query.futureOnly, true);
+    assert.equal(resolveFeedDates(query, today).window.endExclusive, midnight);
+    assert.equal(next.delay, 1000);
+    now = midnight;
+    next.callback();
+    assert.equal(dates[0].window.startInclusive, midnight);
+    assert.equal(dates[0].window.endExclusive, midnight + 86_400_000);
+  } finally { stop(); }
+});

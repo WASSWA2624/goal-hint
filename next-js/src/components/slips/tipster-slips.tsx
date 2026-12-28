@@ -16,6 +16,7 @@ import type { PerformanceSummaryCounts } from "@/domain/performance-summary";
 import type { BestSlipsResult } from "@/domain/best-slips";
 import type { SlipSelection } from "@/domain/slip-builder";
 import type { SlipMatchState } from "@/domain/slip-match-state";
+import { earliestSlipKickoff } from "@/domain/slip-kickoff-order";
 import { publicBestSlipPath } from "@/domain/public-best-slip";
 import { CriteriaPanel, SlipList, SlipStack } from "./slip-styles";
 import { FiltersPanel } from "./best-slips-filter-styles";
@@ -59,6 +60,8 @@ function goalHintCards(result: BestSlipsResult, locale: string): TipsterCardData
     const publishedAt = new Date(view.publishedAt ?? Date.parse(`${publicationDay}T00:00:00+03:00`)).toISOString();
     const code = `GH:${view.id ?? `${publicationDay}:${view.rank}`}`;
     return { source: "goalhint", code, tipsterNickname: "Goal Hint", tipsterCode: "Goal Hint", joinedAt: publishedAt, publishedAt,
+      kickoffAt: earliestSlipKickoff(view.slip?.selections.map(selection => selection.kickoffAt)
+        ?? view.preview?.map(({ fixture }) => fixture.kickoffAt) ?? []),
       priceUgx: 0, totalOdds: Number(view.totalOdds), averageProbability: view.averageProbability, selectionCount: view.matchCount,
       status: view.outcome ?? "pending", ...(view.status ? { displayStatus: view.status } : {}), performance, locked: !view.slip, purchaseRequired: false,
       paymentStatus: null, own: false, shareable: true, canManageCodes: false, ...(view.id ? { goalHintId: view.id } : {}),

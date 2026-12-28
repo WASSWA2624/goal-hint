@@ -11,7 +11,7 @@ import { createMessages } from "@/i18n/messages";
 import { media } from "@/styles/theme";
 import { formatSlipPublicationDate } from "./slip-format";
 
-export type SlipHeaderPublication = { publicationDay?: ReportingDate; publishedAt?: number; updatedAt?: number };
+export type SlipHeaderPublication = { publicationDay?: ReportingDate; publishedAt?: number; updatedAt?: number; kickoffAt?: number | null };
 
 const PublicationTime = styled.time`
   color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); font-weight: ${({ theme }) => theme.typography.weight.body};
@@ -24,13 +24,15 @@ const PublicationTime = styled.time`
 `;
 
 /** A publication date never implies an invented midnight timestamp. */
-export function SlipHeaderDate({ publicationDay, publishedAt, updatedAt, locale }: SlipHeaderPublication & { locale: string }) {
+export function SlipHeaderDate({ publicationDay, publishedAt, updatedAt, kickoffAt, locale }: SlipHeaderPublication & { locale: string }) {
   const m = createMessages(locale);
-  if (publishedAt !== undefined) {
-    const instant = utcInstantFromEpochMilliseconds(publishedAt);
+  if (kickoffAt === null) return null;
+  const timestamp = kickoffAt ?? publishedAt;
+  if (timestamp !== undefined) {
+    const instant = utcInstantFromEpochMilliseconds(timestamp);
     const day = getReportingDate(instant), parts = m.reportingDayParts(day);
-    return <PublicationTime data-slip-publication-date dateTime={toUtcIsoString(instant)}>
-      <strong data-slip-date-layout="mobile" data-slip-generated-at>
+    return <PublicationTime data-slip-publication-date data-slip-kickoff-at={kickoffAt === undefined ? undefined : ""} dateTime={toUtcIsoString(instant)}>
+      <strong data-slip-date-layout="mobile" data-slip-generated-at={kickoffAt === undefined ? "" : undefined}>
         {parts.day} {parts.month} · {m.reportingTime(instant)} EAT</strong>
       <span data-slip-date-layout="desktop">{formatSlipPublicationDate(day, locale)} · {m.reportingTime(instant)} EAT</span>
     </PublicationTime>;

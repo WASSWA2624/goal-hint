@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 const stats = { total: 2, won: 0, lost: 0, pending: 2, void: 0, cancelled: 0 };
 const tipster = {
   source: "tipster", code: "TS123", tipsterNickname: "Sample Tipster", tipsterCode: "AB1234",
-  joinedAt: "2026-10-13T08:00:00Z", publishedAt: "2026-10-13T08:00:00Z", priceUgx: 5000,
+  joinedAt: "2026-10-13T08:00:00Z", publishedAt: "2026-10-13T08:00:00Z", kickoffAt: Date.parse("2026-10-13T12:00:00Z"), priceUgx: 5000,
   totalOdds: 3.25, averageProbability: 0.82, selectionCount: 4, status: "pending",
   performance: { published: 10, won: 5, settledCount: 8, winRate: 62, rating: 7 },
   locked: true, purchaseRequired: true, paymentStatus: null, own: false, shareable: true, canManageCodes: false,
@@ -15,7 +15,7 @@ const selection = { fixtureId: "fixture-1", kickoffAt: Date.parse("2026-10-13T12
   competition: { id: "league", name: "League", country: "UG" }, family: "match-result", selection: "home-win", odds: "1.50", probability: 0.8 };
 const bookmaker = { id: "book", name: "A Very Long Bookmaker Name That Must Be Truncated In The Dialog", shortName: "AB", logoUrl: null, code: "CODE123" };
 
-export async function verifySlipAudiences(browser, origin) {
+export async function verifySlipAudiences(browser, origin, route = "/tipster-feed") {
   const scenarios = [
     { name: "guest", guest: true, compact: true },
     { name: "unsubscribed ordinary", activeUntil: null, status: "not_applied", profile: null, compact: true },
@@ -45,7 +45,9 @@ export async function verifySlipAudiences(browser, origin) {
       const otherTipster = { ...tipster, locked: !viewerCanAccess, purchaseRequired: !viewerCanAccess,
         canManageCodes: !!scenario.admin, codeCount: viewerCanAccess ? 1 : null, codes: viewerCanAccess ? [bookmaker] : null };
       const ownTipster = { ...otherTipster, code: "OWN123", tipsterCode: "ME1234", tipsterNickname: "My Tipster",
-        own: true, canManageCodes: true };
+        own: true, canManageCodes: true,
+        selections: [{ fixtureId: "fixture-1", homeTeam: "Home", awayTeam: "Away", competition: "League", competitionCountry: "UG",
+          marketFamily: "match-result", outcome: "home-win", oddsDecimal: "1.50", kickoffAt: "2026-10-13T12:00:00.000Z", probability: 0.88 }] };
       await page.route("**/api/tipster-slips/TS123", route => route.fulfill({ json: otherTipster }));
       await page.route("**/api/tipster-slips/OWN123", route => route.fulfill({ json: ownTipster }));
       await page.route("**/api/account/tipster", route => {
@@ -57,9 +59,10 @@ export async function verifySlipAudiences(browser, origin) {
         return route.fulfill({ json: { codes: [] } });
       });
       await page.route("**/api/bookmakers/options?q=*", route => route.fulfill({ json: { items: [{ ...bookmaker, code: undefined }], generationEnabled: false } }));
-      await page.route("**/api/bookmakers/options?purpose=slip-copy", route => {
+      await page.route("**/api/bookmakers/options?purpose=slip-copy*", route => {
         copyOptionRequests++;
-        return route.fulfill(scenario.admin ? { json: { items: [{ ...bookmaker, key: "betpawa", countries: ["UG"], global: false }] } }
+        const ownerCode = new URL(route.request().url()).searchParams.get("slip");
+        return route.fulfill(scenario.admin || scenario.tipster && ownerCode === "OWN123" ? { json: { items: [{ ...bookmaker, key: "betpawa", countries: ["UG"], global: false }] } }
           : { status: 403, json: { message: "Administrator access is required." } });
       });
       await page.route("**/api/tipster-slips?*", route => route.fulfill({ json: {
@@ -76,7 +79,7 @@ export async function verifySlipAudiences(browser, origin) {
       const sessionReady = page.waitForResponse(response => new URL(response.url()).pathname === "/api/account/session" && response.ok());
       const roleReady = scenario.guest || scenario.admin ? Promise.resolve() : page.waitForResponse(response =>
         response.url().includes("/api/account/tipster?scope=application") && response.ok());
-      await page.goto(`${origin}/tipster-feed`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${origin}${route}`, { waitUntil: "domcontentloaded" });
       await Promise.all([sessionReady, roleReady]);
       await page.waitForSelector("[data-tipster-slip-header]");
       if (scenario.subscribed) await page.getByRole("button", { name: "Copy Booking Codes" }).first().waitFor();
@@ -105,7 +108,16 @@ export async function verifySlipAudiences(browser, origin) {
           assert.equal(state.compact, scenario.compact === true, label);
           assert.equal(state.overflow || state.headerOverflow, false, label);
           assert.equal(state.filterLabel === "none", width < 1024, label);
-          assert.equal(state.copySlip > 0, scenario.admin === true, label);
+          assert.equal(state.copySlip > 0, !!(scenario.admin || scenario.tipster), label);
+          assert.equal(await page.locator('[data-slip-key="TS123"] [data-slip-kickoff-at]').getAttribute("datetime"), "2026-10-13T12:00:00.000Z", label);
+          if (scenario.tipster) {
+            await page.locator('[data-slip-key="OWN123"]').getByRole("button", { name: "Copy Slip", exact: true }).click();
+            const ownerPicker = page.getByRole("dialog", { name: "Copy slip for AI Editor" });
+            await ownerPicker.getByRole("button", { name: "Copy Slip", exact: true }).click();
+            await ownerPicker.waitFor({ state: "hidden" });
+            assert.match(await page.evaluate(() => window.__copiedBookingCode), /Home/u, label);
+            assert.equal(await page.locator('[data-slip-key="TS123"]').getByRole("button", { name: "Copy Slip", exact: true }).count(), 0, label);
+          }
           if (scenario.compact) {
             if (!viewerCanAccess) {
               assert.match(state.label, scenario.guest ? /Log in or register to unlock/u : /Subscribe to unlock all slips/u, label);
@@ -230,16 +242,16 @@ export async function verifySlipAudiences(browser, origin) {
         await picker.waitFor({ state: "hidden" });
         assert.match(await page.evaluate(() => window.__copiedBookingCode), /Home/u, scenario.name);
         assert.ok(copyOptionRequests >= 2, "administrator permission is rechecked before copying");
-      } else assert.equal(copyOptionRequests, 0, scenario.name);
+      } else assert.equal(copyOptionRequests > 0, scenario.tipster === true, scenario.name);
       console.log(`Passed slip audience: ${scenario.name}`);
     } finally { await context.close(); }
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [origin, playwrightPath] = process.argv.slice(2);
+  const [origin, playwrightPath, route] = process.argv.slice(2);
   if (!origin || !playwrightPath) throw new Error("Supply the fixture origin and absolute Playwright module path.");
   const { chromium } = await import(pathToFileURL(playwrightPath).href);
   const browser = await chromium.launch({ channel: "chrome", headless: true });
-  try { await verifySlipAudiences(browser, origin); } finally { await browser.close(); }
+  try { await verifySlipAudiences(browser, origin, route); } finally { await browser.close(); }
 }
