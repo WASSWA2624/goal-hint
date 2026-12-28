@@ -18,7 +18,7 @@ and publication pass across all five bands, ordered by kickoff windows. It
 does not refresh prices or repeat bookmaker discovery during publication.
 Missing forecasts or attached odds exclude those fixtures rather than holding the batch.
 Unfinished jobs or too few eligible combinations can still prevent publication.
-Production runs this processing change from `7d817712`; the first ordinary corrected batch remains unverified.
+Production runs this processing change in worker release `c6bca226`; the first ordinary corrected batch remains unverified.
 Unsupported sections remain ineligible after discovery.
 Staging has no hosted publisher runtime; batch and publisher changes are
 qualified with isolated tests. The cutoff remains 02:30 Kampala.
@@ -134,8 +134,10 @@ ordinary generation window is unchanged. The date-specific Uganda worker offers
 `--preview` to review stored evidence without writes or bookings, and `--apply`
 to book and publish only verified selections. The web reader must support the
 date exception before any append. Existing fixture, price, code, claim and
-30-minute lead checks remain in force. Actual publication is unverified until
-the worker and archive records are checked.
+30-minute lead checks remain in force. The worker published six verified slips
+at 03:31 Kampala in the 2–5 band; the public date-scoped archive returned all six.
+The other bands had no qualifying combination. All six retained verified booking
+timestamps and stored codes, with a minimum 448-minute lead at publication.
 
 ## Targeted odds refresh
 
