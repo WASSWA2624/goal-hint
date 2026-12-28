@@ -16,7 +16,8 @@ forecast enter automatic selection. The publisher reads the sealed first pool,
 works across five bands and retries incomplete coverage from the same run.
 Discovery retries reuse valid stored bookmaker checks and can check newly
 eligible or expired inconclusive entries. The publisher uses stored source prices.
-The incremental changes await deployment. Staging has no hosted publisher runtime.
+Production deployed this pair on 29 December and verified readiness before the
+scheduled run. Staging has no hosted publisher runtime. [Rollout evidence](../../implementation-docs/deployment-and-version-control.md#29-december-overnight-slip-worker-rollout).
 
 In Africa/Kampala the [publication clock](../src/domain/best-slip-publication-hour.ts) admits writes from midnight through 02:30 exclusive for kickoffs from 03:00 through 03:00 the next day exclusive. The [stored cohort](../src/server/slips/automatic-cohort.ts) pages by kickoff and fixture. Each new leg requires a current qualified Local Engine forecast, at least 85% win probability, a verified fresh source offer and 30 minutes of lead. Official decision checks, competition, lifecycle, schedule, price and rights checks still apply. The separate default bookmaker quote sets the actual leg price.
 

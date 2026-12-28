@@ -1,5 +1,13 @@
 # Deployment and version control
 
+## 29 December overnight slip worker rollout
+
+Production selected football and Best Slips publisher commit `27559b5792c2018f9cbfc848a7cb42f1a8ca82a2` from source archive SHA-256 `472526600d9ca1f83bdae6e332109fdfe909a91e02f59ae4e3b114c59445ec24`. The prior `ef45fa89` pair remains available for rollback. The web reader remains on its compatible `ef45fa89` release. The worker rollout required no schema migration.
+
+The production publisher received the [column-level read grants](../next-js/docs/deployment/staged-best-slip-grants.sql) on `DurableJob`, `RunFixture` and `FixturePickPrediction`. The read-only preflight used the dedicated publisher account with required TLS, checked the 103 linked fixtures for the 29 December batch, and verified the Uganda default bookmaker and stored availability reads. The staged candidate passed its separate read-only staging database preflight. Local qualification passed 169 publication and pre-match tests, including isolated MySQL, plus TypeScript, targeted lint and the hosted launcher harness.
+
+The former football worker drained gracefully. The new worker reported ready at **00:10:03 Kampala** on 29 December, resumed the early preparation job and showed active results and match-details pollers. The verified launcher resolves the matching publisher package. Cron is active in UTC, with the next ordinary publisher invocation at **01:45 Kampala**, the publication cutoff at **02:30**, and audit at **02:36**. Production Matches and Slips returned HTTP 200. This verifies deployment and readiness. The scheduled run had not yet produced a publication result at verification.
+
 
 
 ## 28 December slip quality and Builder release
