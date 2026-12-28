@@ -1,5 +1,11 @@
 # Deployment and version control
 
+## 29 December previous-day slips fallback
+
+Staging and production activated web commit `0f68c309a45d2a6934939b05167a068c9a223f93`, build `B3DP2-BxsLfp4VGo4Ep18`, from archive SHA-256 `3d337186296d20e9b0f7bcebc9ef68f0037c07a3a3e1037ff4b71130c0f56cb7`. Both verified all 117 migrations and passed the hosted Chrome feed checks without page errors. Production showed 73 slips in the default feed and paged from 20 to 60.
+
+At 00:34 Kampala on 29 December, the default Goal Hint API returned 73 slips from 28 December, matching the previous-day archive while today's publication was pending. The Today filter still included an unresolved older slip under its existing rolling rules. Controlled-clock tests cover replacement when a current publication appears, including pagination and access gating. The football and publisher pair remained `27559b57` and its preflight and schedule passed after the web deployment. The first scheduled publication remained pending at verification.
+
 ## 29 December overnight slip worker rollout
 
 Production selected football and Best Slips publisher commit `27559b5792c2018f9cbfc848a7cb42f1a8ca82a2` from source archive SHA-256 `472526600d9ca1f83bdae6e332109fdfe909a91e02f59ae4e3b114c59445ec24`. The prior `ef45fa89` pair remains available for rollback. The web reader remains on its compatible `ef45fa89` release. The worker rollout required no schema migration.
