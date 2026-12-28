@@ -99,7 +99,7 @@ export async function collectPreMatchBatchDateOdds(window: PreMatchBatchWindow, 
 }
 
 /** Count terminal jobs and potential coverage. Exact pick checks follow in discovery. */
-export async function inspectPreMatchForecastJobs(database: Pick<DatabaseRuntime, "query">, runId: string, total: number): Promise<BatchRun> {
+export async function inspectPreMatchForecastJobs(database: Pick<DatabaseRuntime, "query">, runId: string, expectedTotal?: number): Promise<BatchRun> {
   const [counts] = await database.query(tx => tx.$queryRaw<{ total: bigint; terminal: bigint; ready: bigint }[]>`
     SELECT COUNT(*) AS total, COALESCE(SUM(job.state IN ('succeeded','failed','expired')), 0) AS terminal,
       COALESCE(SUM(job.state = 'succeeded' AND fixture.activeCycleId = entry.cycleId
@@ -113,8 +113,9 @@ export async function inspectPreMatchForecastJobs(database: Pick<DatabaseRuntime
     LEFT JOIN PredictionSet prediction ON prediction.id = cycle.currentSetId AND prediction.runId = entry.runId
     LEFT JOIN FixtureOddsState odds ON odds.fixtureId = entry.fixtureId
     WHERE entry.runId = ${runId}`);
-  const terminal = Number(counts?.terminal), ready = Number(counts?.ready);
-  if (Number(counts?.total) !== total || !Number.isSafeInteger(terminal) || terminal < 0 || terminal > total ||
+  const total = Number(counts?.total), terminal = Number(counts?.terminal), ready = Number(counts?.ready);
+  if (!Number.isSafeInteger(total) || total < 0 || (expectedTotal !== undefined && total !== expectedTotal) ||
+    !Number.isSafeInteger(terminal) || terminal < 0 || terminal > total ||
     !Number.isSafeInteger(ready) || ready < 0 || ready > terminal) {
     throw new Error("Unavailable pre-match forecast progress.");
   }
@@ -169,7 +170,9 @@ export function createPreMatchBatchWork(options: Readonly<{
           console.warn(JSON.stringify({ event: "pre-match-batch", stage: "forecast", day: window.date, ...run, reason: "stalled" }));
           progressedAt = now();
         }
-        if (run.terminal === run.total) return options.processSlips(window, context, run.runId, run.ready < run.total);
+        // An accepted forecast can seed the publisher while the remaining jobs run.
+        if (run.terminal === run.total || window.mode === "daily" && run.ready > 0)
+          return options.processSlips(window, context, run.runId, run.ready < run.total);
         await pause(5_000, context.signal);
       }
       return retry;

@@ -378,7 +378,7 @@ test("forecast readiness short-circuits proven play and reports insufficient his
   assert.deepEqual(calls, ["barrier", "history"]);
 });
 
-test("the processor waits for all jobs, then discovers only the ready cohort", async () => {
+test("the dated forecast exception continues to wait for all jobs", async () => {
   const window = preMatchBatchWindow(day, day);
   let now = window.prepareDeadlineAt;
   const calls = [];
@@ -407,6 +407,20 @@ test("the processor waits for all jobs, then discovers only the ready cohort", a
   assert.deepEqual(await work.process(window, context), { status: "succeeded" });
   assert.deepEqual(calls, ["inspect", "wait", "inspect", "wait", "inspect", "slips"]);
   assert.equal(scopedRun.terminal, 0, "The cached run projection does not gate processing.");
+});
+
+test("an ordinary day starts slip preparation with accepted forecasts while other jobs are pending", async () => {
+  const window = preMatchBatchWindow(day), now = window.prepareDeadlineAt;
+  const calls = [];
+  const work = createPreMatchBatchWork({ now: () => now, pause: () => assert.fail("A pending job cannot delay ready fixtures"),
+    async inspectRun() { return { runId: "scope", total: 100, terminal: 99, ready: 99 }; },
+    async processSlips(_window, _context, runId, partialCoverage) {
+      calls.push({ runId, partialCoverage });
+      return { status: "succeeded" };
+    } });
+  const context = { deadlineAt: window.deadlineAt, signal: new AbortController().signal, async checkpoint() {} };
+  assert.deepEqual(await work.process(window, context), { status: "succeeded" });
+  assert.deepEqual(calls, [{ runId: "scope", partialCoverage: true }]);
 });
 
 test("the processor marks a fully ready cohort complete", async () => {

@@ -47,7 +47,8 @@ window: PreMatchBatchWindow, signal: AbortSignal, approvedPlanHash?: string) {
   if (completed.version === 5) {
     const pools = await readPools(database, completed);
     const report = await publishVerified({ database, competitionIds, day, runId: completed.runId, staged: true,
-      signal, verifyPublicOdds: () => !signal.aborted && verifyPublicOdds(), now, deadline: expiresAt }, pools, approvedPlanHash === undefined);
+      signal, verifyPublicOdds: () => !signal.aborted && verifyPublicOdds(), now, deadline: expiresAt }, pools,
+    { preview: approvedPlanHash === undefined, reconcileFailed: true });
     return { day, mode: approvedPlanHash === undefined ? "preview" : "apply", planHash, slot: new Date(slot.hourAt).toISOString(),
       expiresAt: new Date(expiresAt).toISOString(), eligibleSelections: report.eligibleSelections,
       partialCoverage: pools.some(pool => pool.partialCoverage), searches: report.stagedBandResults,

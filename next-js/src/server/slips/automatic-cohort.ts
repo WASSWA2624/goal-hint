@@ -82,7 +82,7 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
 
 export type AutomaticContext = { database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds(): boolean;
   day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean; storedOnly?: boolean; targetId?: number;
-  signal?: AbortSignal | undefined; checkpoint?: () => Promise<void> };
+  signal?: AbortSignal | undefined; checkpoint?: () => Promise<void>; retrySearch?: boolean };
 
 export async function discoverPools(context: AutomaticContext): Promise<TargetPool[]> {
   const { database, day, runId, now, deadline, competitionIds } = context;
@@ -91,17 +91,21 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
     console.info(JSON.stringify({ event: "automatic-discovery", day, runId, reason: "no-verified-default" }));
     return [];
   }
-  const catalog = context.storedOnly ? [] : await manageBetCodesBookmakers(context.signal);
   // Preserve time for sealing and booking, including when a provider stalls.
-  const discoverUntil = deadline - Math.min(context.staged ? 30_000 : 300_000, Math.ceil((deadline - now()) / 3));
-  const client = context.storedOnly ? null : automaticProvider(database, day, runId, discoverUntil, { now, signal: context.signal });
+  const discoverUntil = context.storedOnly ? deadline
+    : deadline - Math.min(context.staged ? 30_000 : 300_000, Math.ceil((deadline - now()) / 3));
+  const catalog = context.storedOnly ? [] : await manageBetCodesBookmakers(context.signal).catch(() => {
+    console.warn(JSON.stringify({ event: "automatic-discovery", day, runId, reason: "catalog-unavailable" }));
+    return null;
+  });
+  const client = context.storedOnly || !catalog ? null : automaticProvider(database, day, runId, discoverUntil, { now, signal: context.signal });
   const pools = targets.flatMap(target => {
-    const item = catalog.find(item => item.key === target.providerKey);
-    if (!context.storedOnly && !targetSupported(item, target.country)) {
+    const item = catalog?.find(item => item.key === target.providerKey);
+    if (!context.storedOnly && catalog && !targetSupported(item, target.country)) {
       console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: target.country, reason: "capabilities" }));
       return [];
     }
-    return [{ target, selections: [] as SlipSelection[], partialCoverage: false,
+    return [{ target, selections: [] as SlipSelection[], partialCoverage: catalog === null,
       call: client?.forTarget(target), resolve: !!item?.supportsResolve, stop: "", checked: 0, hits: 0,
       counts: { supported: 0, unverified: 0, unsupported: 0 } }];
   });
@@ -131,7 +135,8 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       const cached = await database.query(tx => availabilityRows(tx, fixtures, pool.target.id, now()));
       const present = new Set(cached.map(row => quoteKey(row.fixtureId, discoveryKey(row))));
       pool.hits += present.size;
-      return { pool, work: fixtures.filter(f => f.keys.some(key => !present.has(quoteKey(f.fixtureId, key)))) };
+      const work = fixtures.filter(f => f.keys.some(key => !present.has(quoteKey(f.fixtureId, key))));
+      return { pool, work: work.sort((left, right) => Number(right.priority.size > 0) - Number(left.priority.size > 0)) };
     }));
     for (let offset = 0; client && hasTime() && pending.some(({ pool, work }) => !pool.stop && work.length > offset); offset += 20) {
       for (const { pool, work } of pending) {

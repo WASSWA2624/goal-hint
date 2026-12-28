@@ -56,16 +56,18 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
   const budget = policy.choices.bookingBudget, month = day.slice(0, 7), footballDay = new Date(day);
   let account: z.infer<typeof usage> | undefined, nextAt = 0;
   const totals = { units: 0, credits: 0 };
-  const remaining = () => signal?.aborted ? 0 : deadline - now();
-  async function wait(ms: number) {
-    if (ms >= remaining()) throw new ProviderStop("deadline");
+  const remaining = (through: number) => signal?.aborted ? 0 : through - now();
+  async function wait(ms: number, through: number) {
+    if (ms >= remaining(through)) throw new ProviderStop("deadline");
     if (ms > 0) await sleep(ms, undefined, { signal }).catch(() => { throw new ProviderStop("deadline"); });
   }
-  async function send(path: string, body?: unknown, key?: string) {
+  async function send(through: number, path: string, body?: unknown, key?: string) {
     if (!apiKey) throw new ProviderStop("configuration");
-    await wait(Math.max(0, nextAt - now()));
+    await wait(Math.max(0, nextAt - now()), through);
+    const timeLeft = remaining(through);
+    if (timeLeft <= 0) throw new ProviderStop("deadline");
     try {
-      const timeout = AbortSignal.timeout(Math.min(25_000, Math.max(1, remaining())));
+      const timeout = AbortSignal.timeout(Math.min(25_000, timeLeft));
       const response = await request(apiOrigin + path, { cache: "no-store", redirect: "error",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: { "X-API-Key": apiKey, "content-type": "application/json", ...(key && { "Idempotency-Key": key }) },
@@ -77,10 +79,10 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
       return { response, result: await response.json() as unknown };
     } catch { throw new ProviderStop(signal?.aborted ? "inconclusive" : "timeout"); }
   }
-  const forTarget = (target: BookingTarget): ProviderCall => async (action, path, units, body, key) => {
+  const forTarget = (target: BookingTarget, through = deadline): ProviderCall => async (action, path, units, body, key) => {
     if (!budget.daily || !budget.monthly) throw new ProviderStop("budget");
     if (!account) {
-      const { response, result } = await send("/usage");
+      const { response, result } = await send(through, "/usage");
       const parsed = usage.safeParse(result);
       if (!response.ok || !parsed.success) throw new ProviderStop(response.status === 429 ? "rate-limit" : "configuration");
       account = parsed.data;
@@ -88,7 +90,7 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
     const cost = action === "book" ? 100 : action === "readback" ? 50 : units;
     const reserve = units ? budget.reserve * 50 : 0;
     for (let attempt = 0; ; attempt++) {
-      await wait(Math.max(0, nextAt - now()));
+      await wait(Math.max(0, nextAt - now()), through);
       if (cost > 0 && account.api_credits.total_remaining * 50 < cost + reserve ||
         units && account.data_metering.search_units_used + units > account.data_metering.search_daily_limit)
         throw new ProviderStop("quota");
@@ -107,10 +109,10 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
           category: action, units, cost, reconciled: false } });
       }, { isolationLevel: "ReadCommitted" });
       let reply;
-      try { reply = await send(path, body, key); }
+      try { reply = await send(through, path, body, key); }
       catch (error) {
         if (action === "book" || signal?.aborted || attempt >= 2) throw error;
-        await wait(retryDelay(new Headers(), now(), attempt));
+        await wait(retryDelay(new Headers(), now(), attempt), through);
         continue;
       }
       const { response, result } = reply;
@@ -137,7 +139,7 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
       if (response.status === 401 || response.status === 403 || error?.code === "book_unsupported") throw new ProviderStop("configuration");
       if (attempt >= 2 || action === "book" || response.status < 500 && response.status !== 429)
         throw new ProviderStop(response.status === 429 ? "rate-limit" : "inconclusive");
-      await wait(retryDelay(response.headers, now(), attempt));
+      await wait(retryDelay(response.headers, now(), attempt), through);
     }
   };
   return { forTarget, totals };

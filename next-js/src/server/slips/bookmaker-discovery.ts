@@ -306,17 +306,18 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
   const pages = await search(queries);
   const results = new Map<string, Map<string, Finding>>();
   let fallbackStop: ProviderStop | undefined;
-  for (const [index, fixture] of fixtures.entries()) {
-    let page = pages[index], offset = 0;
+  type Query = (typeof queries)[number];
+  async function inspect(fixture: DiscoveryFixture, query: Query, initial: (typeof pages)[number]) {
+    let page = initial, offset = 0;
     if (!page) {
       results.set(fixture.fixtureId, new Map(fixture.keys.map(key => [key, unknownFinding("invalid-page")])));
-      continue;
+      return false;
     }
     const events = [...page.events], snapshot = page.snapshot, total = page.total;
     while (!fallbackStop && page.has_more && events.length < 200 && snapshot && page.next_offset && page.next_offset > offset && page.next_offset === events.length) {
       offset = page.next_offset;
-      const query = { ...queries[index]!, snapshot, offset };
-      const [next] = await search([query]).catch(error => {
+      const nextQuery = { ...query, snapshot, offset };
+      const [next] = await search([nextQuery]).catch(error => {
         if (!(error instanceof ProviderStop)) throw error;
         if (error.reason !== "inconclusive") fallbackStop = error;
         return [];
@@ -325,7 +326,8 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
       page = next;
       events.push(...next.events);
     }
-    const event = events.length > 200 || page.has_more || total !== undefined && total !== events.length ? undefined : matchedEvent(fixture, events, bookmaker);
+    const complete = events.length <= 200 && !page.has_more && (total === undefined || total === events.length);
+    const event = complete ? matchedEvent(fixture, events, bookmaker) : undefined;
     const found = matchMarkets(event, fixture.keys);
     results.set(fixture.fixtureId, found);
     const gaps = fixture.keys.filter(key => found.get(key)?.status === "unverified");
@@ -336,6 +338,27 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
         if (error.reason !== "inconclusive") fallbackStop = error;
       }
       uniqueKeys(found);
+    }
+    // A second query cannot resolve an ambiguous, live or incomplete first result.
+    return complete && !event && !events.some(candidate => sameEvent(fixture, candidate, bookmaker));
+  }
+  const retries: { fixture: DiscoveryFixture; query: Query }[] = [];
+  for (const [index, fixture] of fixtures.entries()) {
+    const query = queries[index]!;
+    if (!await inspect(fixture, query, pages[index]) || bookmaker !== "betpawa" || !fixture.priority.size) continue;
+    const aliases = names.get(normalizeDiscoveryName(fixture.league));
+    const primary = normalizeDiscoveryName(query.q);
+    const other = [aliases?.get(normalizeDiscoveryName(fixture.home)), aliases?.get(normalizeDiscoveryName(fixture.away)),
+      term(fixture.home), term(fixture.away)].find(name => name && normalizeDiscoveryName(name) !== primary);
+    if (other) retries.push({ fixture, query: { ...query, q: other } });
+  }
+  if (!fallbackStop && retries.length) {
+    try {
+      const alternatePages = await search(retries.map(({ query }) => query));
+      for (const [index, { fixture, query }] of retries.entries()) await inspect(fixture, query, alternatePages[index]);
+    } catch (error) {
+      if (!(error instanceof ProviderStop)) throw error;
+      fallbackStop = error;
     }
   }
   return { results, fallbackStop };

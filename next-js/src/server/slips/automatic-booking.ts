@@ -6,7 +6,6 @@ import { bestSlipPublicationOpen } from "../../domain/best-slip-publication-hour
 import { automaticBestSlipBandLimit, bestSlipBrowseBandForExactTotal, scheduledBestSlipBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
 import { automaticSlipSelectionsEligible, bestSlipExactTotal } from "../../domain/best-slips.ts";
 import { addReportingDays, type ReportingDate } from "../../domain/calendar.ts";
-import { preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { parseDecimalOdds } from "../../domain/odds.ts";
 import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
 import { slipSelectionSnapshotSchema, slipSnapshotSchema } from "../../domain/slip-snapshot.ts";
@@ -192,7 +191,7 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
       if (existing.seal !== seal || existing.proposal !== proposal) return "conflict";
       if (existing.state === "verified" || existing.state === "pending") return existing.state;
       if (existing.state !== "reserved") return "conflict";
-    } else if (staged && +clock.at >= preMatchBatchSlipPlanDeadline(preMatchBatchWindow(day))) return "closed";
+    }
     // Count in-flight reservations before publications so a concurrent append
     // cannot make a transition invisible to this capacity check.
     const heldCount = await tx.automaticBooking.count({ where: { footballDay: new Date(day), oddsBand: { in: automaticStorageBands(band) },
@@ -228,8 +227,7 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
       if (!saved || !claim || saved.kickoffAt !== +claim.kickoff || claimIdentity(saved as SlipSelection) === claim.identity) return "conflict";
     }
     const [sealedAt] = await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`;
-    if (!sealedAt || +sealedAt.at >= deadline || !bestSlipPublicationOpen(day, +sealedAt.at)
-      || staged && +sealedAt.at >= preMatchBatchSlipPlanDeadline(preMatchBatchWindow(day))) return "closed";
+    if (!sealedAt || +sealedAt.at >= deadline || !bestSlipPublicationOpen(day, +sealedAt.at)) return "closed";
     if (recovering) {
       await tx.automaticBooking.update({ where: { id }, data: { state: "verified", code: recoveredCode!,
         verifiedAt: sealedAt.at, proposal, seal, runId } });

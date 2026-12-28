@@ -4,15 +4,16 @@ import { availabilityVersion, outcomeByKey, visibleBookingScope } from "../src/d
 import { automaticBestSlipBandLimit, automaticBestSlipOddsBands } from "../src/domain/best-slip-odds-bands.ts";
 import { compareAutomaticPickPriority, selectAutomaticSlip } from "../src/domain/automatic-slip-selector.ts";
 import { bestSlipFixtureWindow, bestSlipGenerationOpen } from "../src/domain/best-slip-publication-hour.ts";
-import { preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from "../src/domain/pre-match-batch.ts";
+import { preMatchBatchWindow } from "../src/domain/pre-match-batch.ts";
 import { parseFeedQuery, serializeFeedQuery } from "../src/domain/feed-query.ts";
 import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria } from "../src/domain/slip-builder.ts";
-import { bookingRequest, claimIdentity, proveContents, reconcile, verifiedCode } from "../src/server/slips/automatic-booking.ts";
+import { bookCandidate, bookingRequest, claimIdentity, proveContents, reconcile, verifiedCode } from "../src/server/slips/automatic-booking.ts";
 import { automaticChunk, publishVerified, readPools, sealedChunks } from "../src/server/slips/automatic-publication.ts";
 import { automaticProvider, meteredUnits, retryDelay, ProviderStop } from "../src/server/slips/automatic-provider.ts";
 import { discoverBatch, matchedEvent, matchMarkets } from "../src/server/slips/bookmaker-discovery.ts";
 import { batchForRank } from "../src/server/slips/published-slips.ts";
 import { providerMarket } from "../src/server/slips/manage-bet-codes.ts";
+import { evidenceFingerprint, evidenceSerialize } from "../src/server/evidence/evidence-input.ts";
 import { editorialFixtureId, pricedEditorialSelection } from "./helpers/best-slip-publication-fixtures.mjs";
 
 const day = "2026-12-27", window = preMatchBatchWindow(day), at = window.startAt;
@@ -108,6 +109,16 @@ test("automatic selection prioritizes probability and confidence and caps each b
     new Set(selections.slice(-automaticBestSlipBandLimit).map(p => p.fixtureId)));
   assert.deepEqual(slips.map(s => s.selections[0].kickoffAt),
     [...slips].map(s => s.selections[0].kickoffAt).sort((a, b) => a - b));
+});
+
+test("band allocation reassigns picks when the strongest single slip strands another slip", () => {
+  const selections = ["3.00", "3.00", "2.00", "2.00"].map((odds, index) =>
+    ({ ...pick(index + 1, odds), probability: index < 2 ? 0.99 : 0.90 }));
+  const build = limit => automaticChunk(day, "5-10", at, { target, selections, partialCoverage: false }, new Set(), () => true, limit).slips;
+  assert.deepEqual(build(1).map(value => value.totalOdds), ["9.00"]);
+  const full = build(5);
+  assert.deepEqual(full.map(value => value.totalOdds), ["6.00", "6.00"]);
+  assert.equal(new Set(full.flatMap(value => value.selections.map(claimIdentity))).size, 4);
 });
 
 test("each band can independently use the same stored picks up to its cap", () => {
@@ -333,7 +344,6 @@ test("country visibility, half-open Kampala deadlines and stored filter round tr
   assert.ok(!visibleBookingScope("UG", null) && !visibleBookingScope("UG", "KE"));
   assert.ok(bestSlipGenerationOpen(day, at) && !bestSlipGenerationOpen(day, at - 1));
   assert.ok(!bestSlipGenerationOpen(day, window.deadlineAt));
-  assert.equal(preMatchBatchSlipPlanDeadline(window), window.deadlineAt - 60_000);
   for (const availability of ["supported", "unsupported", "unverified"]) {
     const feed = parseFeedQuery(new URLSearchParams({ availability }), { today: day });
     assert.equal(serializeFeedQuery(feed, day).get("availability"), availability);
@@ -361,6 +371,22 @@ test("BetPawa validates aliases locally and fills missing markets for every exac
   }, "betpawa", fixtures);
   assert.equal(lookups, 2);
   for (const rows of results.values()) assert.equal([...rows.values()].filter(row => row.status === "supported").length, 62);
+});
+
+test("BetPawa retries a missing exact event using a reviewed alias and leaves ambiguous events unverified", async () => {
+  const first = { ...fixture(1), home: "LD Alajuelense", away: "Team", league: "Primera División" };
+  const second = fixture(2);
+  const matched = { ...event(first), home: "Liga Deportiva Alajuelense", league: "Primera Division, Apertura" };
+  const page = (...events) => ({ has_more: false, events });
+  const searches = [];
+  const { results } = await discoverBatch(async (action, _path, _units, body) => {
+    assert.equal(action, "discovery");
+    searches.push(body.queries.map(query => query.q));
+    return { results: searches.length === 1 ? [page(), page(event(second), event(second))] : [page(matched)] };
+  }, "betpawa", [first, second]);
+  assert.deepEqual(searches[1], ["liga deportiva alajuelense"]);
+  assert.ok([...results.get(first.fixtureId).values()].every(result => result.status === "supported"));
+  assert.ok([...results.get(second.fixtureId).values()].every(result => result.status === "unverified"));
 });
 
 test("reviewed 28 December aliases still require matching competition and kickoff", () => {
@@ -422,21 +448,76 @@ test("a failed band read is isolated and a retry distinguishes empty, partial an
   }) };
   const context = { database, day, runId: scope.runId, now: () => at, deadline: at + 60000, verifyPublicOdds: () => true };
   const pool = { target, selections: [pick(1), pick(2)], partialCoverage: false };
-  const attempt = await publishVerified(context, [pool], true);
+  const preview = { preview: true };
+  const attempt = await publishVerified(context, [pool], preview);
   assert.equal(attempt.status, "unavailable");
   assert.equal(attempt.stagedBandResults.find(row => row.band === "5-10").reason, "unavailable");
   assert.ok(attempt.stagedBandResults.find(row => row.band === scope.band).planned > 0);
   fail = false;
   const empty = { ...pool, selections: [] };
-  assert.equal((await publishVerified(context, [empty], true)).status, "no-qualifying");
-  assert.equal((await publishVerified(context, [{ ...empty, partialCoverage: true }], true)).unavailableReason, "partial-coverage");
-  assert.equal((await publishVerified(context, [], true)).unavailableReason, "no-verified-default");
-  assert.equal((await publishVerified({ ...context, signal: AbortSignal.abort() }, [pool], true)).status, "unavailable");
+  assert.equal((await publishVerified(context, [empty], preview)).status, "no-qualifying");
+  const partial = await publishVerified(context, [{ ...empty, partialCoverage: true }], preview);
+  assert.equal(partial.unavailableReason, "partial-coverage");
+  assert.equal(partial.needsDiscovery, true);
+  assert.equal((await publishVerified(context, [], preview)).unavailableReason, "no-verified-default");
+  assert.equal((await publishVerified({ ...context, signal: AbortSignal.abort() }, [pool], preview)).status, "unavailable");
   published = automaticBestSlipBandLimit - 1;
-  const resumed = await publishVerified(context, [pool], true);
+  const resumed = await publishVerified(context, [pool], preview);
   assert.equal(resumed.stagedBandResults.find(row => row.band === scope.band).planned, 1);
   assert.equal(resumed.newSlips, 0);
   assert.equal(resumed.status, "already-published");
+});
+
+test("a pending booking keeps its claims while a different slip in the same band publishes", async () => {
+  const first = pick(1), spare = pick(2);
+  const pending = { ...slip([first]), id: "pending", totalOdds: "2.00", averageProbability: first.probability };
+  const { id } = bookingRequest(scope, pending);
+  const proposal = evidenceSerialize({ scope, slip: pending });
+  const tx = {
+    publishedSlip: { count: () => 0 },
+    automaticBooking: {
+      findMany: ({ where }) => where.oddsBand === scope.band ? [{ id, proposal, seal: evidenceFingerprint({ id, proposal }), state: "pending" }] : [],
+      findUnique: () => ({ verifiedAt: new Date(at) }),
+    },
+    automaticPickClaim: { findMany: ({ where }) => where.oddsBand.in.includes(scope.band) ? [{ identity: claimIdentity(first),
+      fixtureId: first.fixtureId, kickoff: new Date(first.kickoffAt), footballDay: new Date(day) }] : [] },
+    $executeRaw: async () => 1,
+  };
+  const database = { query: op => op(tx), transaction: op => op(tx) };
+  const context = { database, day, runId: scope.runId, staged: true, now: () => at,
+    deadline: window.deadlineAt, verifyPublicOdds: () => true };
+  const tried = [];
+  const result = await publishVerified(context, [{ target, selections: [first, spare], partialCoverage: false }], {
+    async book(_db, bookingScope, value, _call, _deadline, resume) {
+      assert.equal(bookingScope.band, scope.band);
+      tried.push(value.selections[0].fixtureId);
+      return resume ? { status: "pending", id } : { status: "verified", id: bookingRequest(bookingScope, value).id };
+    },
+    async append(input) {
+      assert.deepEqual(input.slip.selections, [spare]);
+      return { status: "published", appended: 1 };
+    },
+  });
+  assert.deepEqual(tried, [spare.fixtureId, first.fixtureId]);
+  assert.equal(result.newSlips, 1);
+  assert.equal(result.stagedBandResults.find(row => row.band === scope.band).reason, "partially-published");
+});
+
+test("the last minute admits staged reservation checks and the cutoff rejects them", async () => {
+  const selection = pick(1);
+  const candidate = { ...slip([selection]), totalOdds: "2.00" };
+  let clock = window.deadlineAt - 1;
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async parts => Array.isArray(parts) && parts.join("").includes("UTC_TIMESTAMP") ? [{ at: new Date(clock) }] : [],
+    automaticBooking: { findUnique: () => null, count: () => 0 },
+    publishedSlip: { count: () => 0 },
+  };
+  const database = { transaction: op => op(tx) };
+  const book = () => bookCandidate(database, scope, candidate, () => assert.fail("No paid provider call"), window.deadlineAt);
+  assert.equal((await book()).status, "stale", "the missing current target is evaluated at 02:29:59.999");
+  clock++;
+  assert.equal((await book()).status, "closed");
 });
 
 test("a malformed fixture page cannot discard a complete sibling or establish support", async () => {

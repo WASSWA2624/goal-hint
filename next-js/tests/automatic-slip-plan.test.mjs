@@ -108,3 +108,20 @@ test('the batch publisher retries an incomplete all-band pass and stops after on
   assert.equal(attempts, 2);
   assert.deepEqual(reports.map(({ status }) => status), ['unavailable', 'published']);
 });
+
+test('a partially published day retries discovery and search until its outstanding bands are processed', async () => {
+  let now = window.deadlineAt - 40_000;
+  const controller = new AbortController(), calls = [];
+  await runPreMatchSlipPublisher({
+    windowForDate: date => preMatchBatchWindow(date), signal: controller.signal, once: false, now: () => now,
+    async activate({ date }, retry) {
+      calls.push(retry);
+      if (calls.length === 1) return { day: date, status: 'published', newSlips: 1,
+        stagedBandResults: [], needsDiscovery: true, searchLimited: true };
+      return { day: date, status: 'published', newSlips: 2, stagedBandResults: [] };
+    },
+    onResult(result) { if (result.newSlips === 2) controller.abort(); },
+    async wait(delay) { now += delay; assert.ok(now < window.deadlineAt); },
+  });
+  assert.deepEqual(calls, [{ refresh: false, retrySearch: false }, { refresh: true, retrySearch: true }]);
+});

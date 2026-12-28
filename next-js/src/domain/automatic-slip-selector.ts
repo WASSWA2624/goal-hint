@@ -25,7 +25,8 @@ function compare(a: Rank, b: Rank) {
 /** Rank by the product of stored win probabilities as an independence proxy.
  * It is not a calibrated joint prediction. Prices only constrain feasibility. */
 export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: readonly SlipSelection[], legLimit: number,
-  excluded: ReadonlySet<string>, shouldContinue: () => boolean, previousEnd = -Infinity): { slip?: BuiltSlip; limited: boolean } {
+  excluded: ReadonlySet<string>, shouldContinue: () => boolean, previousEnd = -Infinity,
+  nodeLimit = maximumNodesPerSlip): { slip?: BuiltSlip; limited: boolean } {
   const range = scheduledBestSlipRange(band);
   const lower = BigInt(range.minimum), upper = range.maximum === undefined ? null : BigInt(range.maximum);
   const candidates = priorityOrdered.flatMap(pick => {
@@ -36,6 +37,7 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
   const maximumLegs = Math.min(50, legLimit);
   if (!candidates.length || maximumLegs < 1) return { limited: false };
   const selected: SlipSelection[] = [], fixtures = new Set<string>();
+  const events = new Set<string>();
   let best: Rank | undefined, nodes = 0, limited = false;
   function consider(product: bigint, denominator: bigint, probability: number) {
     if (product < lower * denominator) return false;
@@ -74,21 +76,24 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
     for (let i = start; i < end; i++) {
       if (i % 64 === 0 && !shouldContinue()) return false;
       const { pick, price } = ordered[i]!;
-      if (fixtures.has(pick.fixtureId) || upper !== null && product * price >= upper * denominator * scale) continue;
+      const event = pick.bookingQuote?.eventKey;
+      if (fixtures.has(pick.fixtureId) || event && events.has(event) || upper !== null && product * price >= upper * denominator * scale) continue;
       selected.push(pick); fixtures.add(pick.fixtureId);
+      if (event) events.add(event);
       product *= price; denominator *= scale; probability *= pick.probability;
       if (consider(product, denominator, probability) || selected.length === depth) break;
     }
-    selected.length = 0; fixtures.clear();
+    selected.length = 0; fixtures.clear(); events.clear();
     return true;
   }
-  if (!seed(candidates, 0, candidates.length) || !seed(byPrice, 0, byPrice.length)) return { limited: true };
+  const interrupted = () => best ? { slip: best.slip, limited: true } : { limited: true };
+  if (!seed(candidates, 0, candidates.length) || !seed(byPrice, 0, byPrice.length)) return interrupted();
 
   // Give each kickoff an opportunity before the depth-first budget can
   // be spent on ties near the start. This scan does not constrain the search.
   const chronological = [...candidates].sort((a, b) => a.pick.kickoffAt - b.pick.kickoffAt);
   for (let start = 0; start < chronological.length; start++) {
-    if (!seed(chronological, start, Math.min(start + 50, chronological.length))) return { limited: true };
+    if (!seed(chronological, start, Math.min(start + 50, chronological.length))) return interrupted();
   }
 
   // Every extension can only reduce win probability. Bound the number of
@@ -102,15 +107,18 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
     }
     if (needed > remaining) return;
     for (let i = start; i <= candidates.length - needed; i++) {
-      if (++nodes > maximumNodesPerSlip || nodes % 128 === 1 && !shouldContinue()) { limited = true; return; }
+      if (++nodes > nodeLimit || nodes % 128 === 1 && !shouldContinue()) { limited = true; return; }
       const { pick, price } = candidates[i]!;
+      const event = pick.bookingQuote?.eventKey;
       const chance = probability * pick.probability;
       if (best && chance * pick.probability ** (needed - 1) < best.probability - 1e-14) break;
       const next = product * price, divisor = denominator * scale;
-      if (fixtures.has(pick.fixtureId) || upper !== null && next >= upper * divisor) continue;
+      if (fixtures.has(pick.fixtureId) || event && events.has(event) || upper !== null && next >= upper * divisor) continue;
       selected.push(pick); fixtures.add(pick.fixtureId);
+      if (event) events.add(event);
       if (!consider(next, divisor, chance)) visit(i + 1, next, divisor, chance);
       selected.pop(); fixtures.delete(pick.fixtureId);
+      if (event) events.delete(event);
       if (limited) return;
     }
   }

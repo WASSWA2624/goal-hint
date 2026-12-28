@@ -11,7 +11,7 @@ import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
 import { createDailySlipPublisher, runDailySlipPublisher } from "./daily-slip-publication.ts";
 import { SlipPublicationError } from "./published-slips.ts";
 import { recoverBestSlips } from "./recover-best-slips.ts";
-import { activateBestSlipPlan, runPreMatchSlipPublisher } from "./staged-best-slip-plan.ts";
+import { createBestSlipPlanActivator, runPreMatchSlipPublisher } from "./staged-best-slip-plan.ts";
 
 export type SlipPublicationBinding = Readonly<{
   authorizeWorker(policy: RuntimePolicy): boolean | Promise<boolean>;
@@ -77,11 +77,12 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
           throw new SlipPublicationError("unavailable");
         return;
       }
+      const activate = createBestSlipPlanActivator({ database, verifyPublicOdds, signal, competitionIds: policy.choices.competitionIds ?? [] });
       return await runPreMatchSlipPublisher({ signal, once, onResult,
         windowForDate: date => preMatchBatchWindow(date, exceptionDate, batch.processReserveMinutes),
-        async activate(window) {
+        async activate(window, retry) {
           await authorize();
-          return activateBestSlipPlan({ database, verifyPublicOdds, signal, competitionIds: policy.choices.competitionIds ?? [] }, window);
+          return activate(window, retry);
         } });
     }
     if (recoveryDate !== undefined) throw new SlipPublicationError("unauthorized");

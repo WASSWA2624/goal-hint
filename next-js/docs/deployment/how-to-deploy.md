@@ -654,8 +654,8 @@ remain disabled.
 
 Keep `GOAL_HINT_HISTORY_IMPORT_ENABLED=false` when broad archive imports are
 paused. The daily batch performs its own bounded forecast-history preparation
-for the fixtures in its reporting date, then waits for all linked forecast jobs
-to finish before one bookmaker discovery pass. Enable
+for the fixtures in its reporting date. It can seal a first pool while linked
+forecasts finish, and the publisher retries incomplete coverage for that run. Enable
 `GOAL_HINT_PRE_MATCH_BATCH_ENABLED=true` in the compatible football and
 publisher profiles together. Hosted staging keeps provider workers disabled;
 use isolated inputs for batch and publisher qualification.
@@ -683,6 +683,9 @@ matching football and Best Slips launcher settings forward together. Check the
 ordinary midnight through 02:30 Kampala supervision window and any dated
 exception after changing the version selectors. The web release must support the
 staged forecast embargo and the official decision versions the worker writes.
+Before selecting the publisher, apply the [staged plan read grants](staged-best-slip-grants.sql)
+to its dedicated database account and verify that it can read the accepted
+forecast cohort for discovery retries.
 [Batch operations](../../../implementation-docs/server-management-and-worker-optimization.md#pre-match-batch).
 
 Use the repository's [publisher launcher](../../scripts/run-stored-publisher.sh)

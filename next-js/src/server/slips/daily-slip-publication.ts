@@ -23,6 +23,7 @@ type BandPublicationResult = Readonly<{
 export type DailySlipPublicationResult = Readonly<{ day: string; status:
   "published" | "already-published" | "odds-unavailable" | "no-qualifying" | "unavailable";
   eligibleSelections?: number; newBands?: number; newSlips?: number; dayComplete?: boolean; searchLimited?: boolean;
+  needsDiscovery?: boolean;
   bandResults?: readonly BandPublicationResult[];
   stagedBandResults?: readonly StagedBandPublicationResult[];
   unavailableReason?: "outside-window" | "process-incomplete" | "plan-missing" | "append-unavailable" | "deadline" | "activation-failed" | "no-verified-default" | "search-limited" | "partial-coverage" | "process-expired" | "process-failed" | "cancelled";

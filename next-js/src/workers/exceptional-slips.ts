@@ -41,7 +41,7 @@ try {
     console.log(JSON.stringify({ event: "dated-discovery", day, pools: pools.map(pool => ({ country: pool.target.country,
       eligible: pool.selections.length, partialCoverage: pool.partialCoverage })) }));
   } else {
-    const result = await publishVerified(context, pools, !apply);
+    const result = await publishVerified(context, pools, { preview: !apply, reconcileFailed: true });
     console.log(JSON.stringify({ event: "dated-publication", mode: apply ? "apply" : "preview", ...result }));
   }
 } finally { await database.disconnect(); }
