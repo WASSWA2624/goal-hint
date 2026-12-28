@@ -638,6 +638,10 @@ On `server2.goalhint.com`, the production account's crontab runs
 `~/goal-hint-worker/private/football-only-cron.sh` every five minutes. The
 launcher starts the worker only when it can take the lock. An active worker
 continues across checks with a 24-hour runtime cap and graceful shutdown.
+The production supervisor allows 180 seconds after its termination signal
+before forcing a stop. A running database query or settlement transaction must
+finish before the worker can exit, so inspect the shutdown-stage log when the
+drain is delayed.
 It reads the private `worker.env` and the active worker release's
 approval register. The dedicated database user has football and job permissions
 and requires TLS. The inspection release needs only approved reads. The

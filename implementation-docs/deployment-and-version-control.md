@@ -2146,3 +2146,11 @@ errors and verified 117 migrations with no inventory change. Staging had no
 populated slip coverage. Production returned 74 slips in the guest browse check.
 A read-only production API sample returned 20 cards with 330 visible fixture
 previews, zero disclosed picks and no full slip payloads.
+
+### 28 December worker shutdown
+
+Production paired football and publisher commit `a52fbdd576666a8bb6468e0bb2d04329654c00bd` after the candidate's Linux shutdown tests, publisher launcher tests, production policy/database preflight and release-pair check passed. The archived worker source had SHA-256 `5f8482f39cfbe7b062fa8cbc2857f53e64e42afd2867b003451af80f55f343f6`. The previous worker did not exit within 65 seconds of SIGTERM and required a forced stop. No schema migration or web deployment was required.
+
+The replacement reported ready, attached both pollers and completed a result poll. A deliberate SIGTERM then drained its tasks and closed the database in 19 seconds without a forced stop. Maintenance was the last stage to finish. At 03:00 UTC, the five-minute supervisor restarted the same release, which again reported ready, attached both pollers and completed a result poll. The production launcher now gives termination 180 seconds before a forced stop. A single in-flight database query or transaction may still exceed that allowance. [Shutdown behavior](server-management-and-worker-optimization.md#pre-match-batch).
+
+The publisher pair check passed after restart. The ordinary 28 December window audit correctly reported `deadline` and returned a failure status for the missed ordinary cutoff; the separately authorized late publication had already produced six slips. The public API still returned all six on 28 December after the handoff. The next ordinary publication has not yet run. The real MySQL settlement and in-play odds integrations and focused shutdown tests passed locally; a broader live-binding run retained one independently reproduced baseline odds-duration mismatch.
