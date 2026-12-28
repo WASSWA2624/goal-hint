@@ -21,6 +21,16 @@ type Tx = Prisma.TransactionClient;
 export const settlementSourceKinds = ["fixture-result", "cycle-closed", "cycle-voided", "schedule-lifecycle", "lifecycle-conflict", "eligibility-closed", "revision-published"];
 const serverNow = async (tx: Tx) => historyTime((await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`)[0]!.at);
 
+/** Let an in-flight fixture transaction finish, then leave remaining events for the next sweep. */
+export async function settlePendingFixtures<Receipt>(targets: readonly string[], settle: (fixtureId: string) => Promise<Receipt>, signal?: AbortSignal) {
+  const receipts: Receipt[] = [];
+  for (const fixtureId of targets) {
+    if (signal?.aborted) break;
+    receipts.push(await settle(fixtureId));
+  }
+  return freezeEvidence(receipts);
+}
+
 /** Projects only immutable locks. All provider I/O belongs to result synchronization. */
 export function createMarketSettlementService(options: Readonly<{ database: DatabaseRuntime; queue: JobQueue; extendedMarketsEnabled?: boolean }>) {
   const { database, queue } = options, history = createMysqlPredictionHistoryStore(database);
@@ -74,8 +84,9 @@ export function createMarketSettlementService(options: Readonly<{ database: Data
         return freezeEvidence({ fixtureId, changed: changes.length + extendedChanges.length, consumed: events.length });
       });
     },
-    async pending(limit = 100): Promise<readonly string[]> {
+    async pending(limit = 100, signal?: AbortSignal): Promise<readonly string[]> {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) return historyFail("invalid-request");
+      if (signal?.aborted) return [];
       // No global timestamp cursor: receipts remain discoverable after crashes,
       // and cycles created without an outbox event are covered by the second arm.
       return database.query(async (tx) => {
@@ -86,17 +97,20 @@ export function createMarketSettlementService(options: Readonly<{ database: Data
           OR EXISTS (SELECT 1 FROM PredictionCycle c WHERE c.fixtureId=f.id AND
             (SELECT COUNT(*) FROM MarketSettlement s WHERE s.cycleId=c.id) < 4)
         ORDER BY f.id LIMIT ${limit}`).map((row) => row.fixtureId);
+        if (signal?.aborted) return [];
         if (!extendedMarketsEnabled) return legacy;
         const extended = (await tx.$queryRaw<{ fixtureId: string }[]>`
           SELECT DISTINCT e.fixtureId FROM GoalMarketExtension e JOIN PredictionCycle c ON c.lockedSetId=e.revisionId
           WHERE c.state IN ('closed','void') AND JSON_LENGTH(JSON_EXTRACT(e.body, '$.markets')) >
             (SELECT COUNT(*) FROM ExtendedMarketSettlement s WHERE s.cycleId=c.id AND s.marketKey LIKE 'goal:%')
           ORDER BY e.fixtureId LIMIT ${limit}`).map((row) => row.fixtureId);
+        if (signal?.aborted) return [];
         const implied = (await tx.$queryRaw<{ fixtureId: string }[]>`
           SELECT DISTINCT e.fixtureId FROM ImpliedMarketExtension e JOIN PredictionCycle c ON c.lockedSetId=e.revisionId
           WHERE c.state IN ('closed','void') AND JSON_LENGTH(JSON_EXTRACT(e.body, '$.markets')) >
             (SELECT COUNT(*) FROM ExtendedMarketSettlement s WHERE s.cycleId=c.id AND s.marketKey LIKE 'implied:%')
           ORDER BY e.fixtureId LIMIT ${limit}`).map((row) => row.fixtureId);
+        if (signal?.aborted) return [];
         // Result-time statistics can be corrected without changing FT scores. Latest result-bound sequence remains discoverable without a watermark.
         const evidence = (await tx.$queryRaw<{ fixtureId: string }[]>`
           SELECT DISTINCT c.fixtureId FROM PredictionCycle c
@@ -109,13 +123,12 @@ export function createMarketSettlementService(options: Readonly<{ database: Data
             WHERE latest.fixtureId=e.fixtureId AND latest.resultId=e.resultId)
             AND NOT (JSON_UNQUOTE(JSON_EXTRACT(r.body, '$.evidenceId')) <=> e.id)
           ORDER BY c.fixtureId LIMIT ${limit}`).map((row) => row.fixtureId);
+        if (signal?.aborted) return [];
         return [...new Set([...legacy, ...extended, ...implied, ...evidence])].sort().slice(0, limit);
       });
     },
-    async reconcile(limit = 100) {
-      const targets = await service.pending(limit), receipts = [];
-      for (const fixtureId of targets) receipts.push(await service.settleFixture(fixtureId));
-      return freezeEvidence(receipts);
+    async reconcile(limit = 100, signal?: AbortSignal) {
+      return settlePendingFixtures(await service.pending(limit, signal), fixtureId => service.settleFixture(fixtureId), signal);
     },
     async forFixture(fixtureId: string) {
       historyId.parse(fixtureId);

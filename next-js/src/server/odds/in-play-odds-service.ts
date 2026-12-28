@@ -204,9 +204,10 @@ export function createInPlayOddsPoller(options: Readonly<{
   const allowed = () => options.enabled() === true && (competitionIds === undefined || competitionIds.length > 0) &&
     (options.retentionAllowed ?? options.displayAllowed)() === true;
   let nextTick = 0, running = false;
-  return Object.freeze({ async poll() {
+  return Object.freeze({ async poll(signal?: AbortSignal) {
     let requests = 0, reprojected = 0;
     const result = (outcome: string, changed = 0) => ({ outcome, requests, changed });
+    if (signal?.aborted) return result("stopped");
     if (!allowed()) return result("disabled");
     const start = now();
     if (running || start < nextTick) return result("waiting");
@@ -214,12 +215,17 @@ export function createInPlayOddsPoller(options: Readonly<{
     nextTick = start + inPlayOddsPollIntervalMs;
     try {
       const claimed = await claim(database, start, competitionIds);
+      if (signal?.aborted) return result("stopped");
       if (!claimed || !allowed()) return result("quiet");
       const deadline = claimed.fence.getTime();
+      const workflow = signal ? { signal, deadlineAt: utcInstantFromEpochMilliseconds(deadline), check() {
+        if (signal.aborted) throw new Error("In-play polling stopped.");
+      } } : undefined;
       let catalog = claimed.catalog.names;
       if (claimed.catalogDueAt <= start) {
-        const openedAt = now(), response = await adapter.inPlayBets(bounds(openedAt, deadline, true));
+        const openedAt = now(), response = await adapter.inPlayBets(bounds(openedAt, deadline, true), workflow);
         requests += response.requestsDispatched;
+        if (signal?.aborted) return result("stopped");
         const observation = acceptedPage(response, "inPlayOddsBets", openedAt, now());
         const catalogRows = observation?.complete ? completeCatalog(response) : [];
         const updated = catalogRows.length > 0;
@@ -239,9 +245,11 @@ export function createInPlayOddsPoller(options: Readonly<{
           return changed;
         });
       }
+      if (signal?.aborted) return result("stopped", reprojected);
       if (!allowed() || now() >= deadline) return result("expired", reprojected);
-      const openedAt = now(), response = await adapter.inPlay(bounds(openedAt, deadline, false));
+      const openedAt = now(), response = await adapter.inPlay(bounds(openedAt, deadline, false), workflow);
       requests += response.requestsDispatched;
+      if (signal?.aborted) return result("stopped", reprojected);
       const observation = acceptedPage(response, "inPlayOdds", openedAt, now());
       if (!observation || !allowed()) return result(response.error?.reason ?? "incomplete", reprojected);
       const rows = verifiedLiveRows(response.data, observation.page.retrievedAt);
@@ -250,7 +258,7 @@ export function createInPlayOddsPoller(options: Readonly<{
         allowed, options.displayAllowed, competitionIds);
       return result(complete && rows.every(row => !row.partialBets?.length) ? "complete" : "partial", changed + reprojected);
     } catch {
-      return result("unavailable", reprojected);
+      return result(signal?.aborted ? "stopped" : "unavailable", reprojected);
     } finally { running = false; }
   } });
 }

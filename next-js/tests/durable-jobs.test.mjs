@@ -110,6 +110,34 @@ test('a fenced heartbeat never retries renewal or acknowledges the old attempt',
   assert.equal(calls, 1);
 });
 
+test('shutdown cannot reschedule an in-flight heartbeat', { timeout: 5000 }, async () => {
+  const original = globalThis.setTimeout;
+  let scheduled = 0, releaseRenewal, startedRenewal;
+  const started = new Promise(resolve => { startedRenewal = resolve; });
+  const blocked = new Promise(resolve => { releaseRenewal = resolve; });
+  globalThis.setTimeout = (callback, delay, ...args) => {
+    if (delay === 100) scheduled++;
+    return original(callback, delay, ...args);
+  };
+  try {
+    const controller = new AbortController();
+    const { queue, outcome } = leaseQueue(async attempt => {
+      if (attempt === 2) { startedRenewal(); await blocked; }
+    }, 300);
+    const registry = jobTestRegistry(async (_payload, context) => {
+      await new Promise(resolve => context.signal.addEventListener('abort', resolve, { once: true }));
+      return { status: 'succeeded' };
+    });
+    const work = createJobWorker({ queue, registry, ownerId: jobTestHash('worker') }).runOnce(controller.signal);
+    await started;
+    controller.abort();
+    releaseRenewal();
+    assert.equal(await work, true);
+    assert.deepEqual(outcome.retries, ['worker-stopping']);
+    assert.equal(scheduled, 1);
+  } finally { globalThis.setTimeout = original; }
+});
+
 test('renewal does not start a transient retry when its delay would exceed the confirmed lease', async () => {
   let calls = 0;
   const { queue, outcome } = leaseQueue(() => { throw new JobQueueError('unavailable'); }, 150);
