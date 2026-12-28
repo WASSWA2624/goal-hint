@@ -147,37 +147,39 @@ test('supervised loop keeps checking the next Kampala half-hour without a filled
   assert.deepEqual(delays, [53 * 60_000, 1_800_000, 1_800_000]);
 });
 
-test('Best Slips enforces the strict per-selection 75 percent minimum', () => {
+const eligibleSelection = (id, options = {}) => pricedEditorialSelection(id, { probability: 0.85, ...options });
+
+test('Best Slips enforces the strict per-selection 85 percent minimum', () => {
   const model = { calibrationReference: 'synthetic', correlationReference: 'synthetic',
     validFrom: now - 1000, validUntil: now + 86_400_000,
     estimate: (selections) => Math.min(...selections.map(({ probability }) => probability)) };
   const selections = [
-    pricedEditorialSelection(1, { odds: '1.6041', probability: 0.72 }),
-    pricedEditorialSelection(2, { odds: '1.60', probability: 0.74 }),
-    pricedEditorialSelection(3, { odds: '1.6042', probability: 0.72 }),
-    ...Array.from({ length: 3 }, (_, index) => pricedEditorialSelection(index + 4, { odds: '1.60', probability: 0.66 })),
+    eligibleSelection(1, { odds: '1.6041', probability: 0.72 }),
+    eligibleSelection(2, { odds: '1.60', probability: 0.849999 }),
+    eligibleSelection(3, { odds: '1.6042', probability: 0.72 }),
+    ...Array.from({ length: 3 }, (_, index) => eligibleSelection(index + 4, { odds: '1.60', probability: 0.66 })),
   ];
   const result = buildDailyBestSlips(today, '1.5-5', model, now, { selections }, new Set());
   assert.equal(result.slips.length, 0);
-  const exact = [pricedEditorialSelection(7, { odds: '1.60', probability: 0.75 }),
-    pricedEditorialSelection(8, { odds: '1.60', probability: 0.75 })];
+  const exact = [eligibleSelection(7, { odds: '1.60', probability: 0.85 }),
+    eligibleSelection(8, { odds: '1.60', probability: 0.85 })];
   const accepted = buildDailyBestSlips(today, '1.5-5', model, now, { selections: exact }, new Set());
   assert.equal(accepted.slips.length, 1);
-  assert.ok(accepted.slips[0].selections.every(({ probability }) => probability === 0.75));
+  assert.ok(accepted.slips[0].selections.every(({ probability }) => probability === 0.85));
   assert.equal(bestSlipOddsBandFor(accepted.slips[0].totalOdds), '1.5-5');
 });
 
 test('Best Slips exact products, same-book eligibility, compact ties and Kampala day cutoff', () => {
   const at = Date.parse('2026-10-09T19:45:00Z'), midnight = Date.parse('2026-10-09T21:00:00Z');
   const day = getReportingDate(at), model = { calibrationReference: 'synthetic', correlationReference: 'synthetic',
-    validFrom: at - 3000, validUntil: midnight, estimate: () => 0.75 };
+    validFrom: at - 3000, validUntil: midnight, estimate: () => 0.85 };
   const selections = [
-    pricedEditorialSelection(1, { at, kickoffAt: midnight - 1, odds: '4.9999' }),
-    pricedEditorialSelection(2, { at, kickoffAt: midnight - 1, odds: '5.00' }),
-    pricedEditorialSelection(3, { at, kickoffAt: midnight, odds: '4.98' }),
-    pricedEditorialSelection(4, { at, kickoffAt: midnight - 1, odds: '2.00' }),
-    pricedEditorialSelection(5, { at, kickoffAt: midnight - 1, odds: '2.4999' }),
-    pricedEditorialSelection(6, { at, kickoffAt: midnight - 1, odds: '2.20', bookmakerId: 9 }),
+    eligibleSelection(1, { at, kickoffAt: midnight - 1, odds: '4.9999' }),
+    eligibleSelection(2, { at, kickoffAt: midnight - 1, odds: '5.00' }),
+    eligibleSelection(3, { at, kickoffAt: midnight, odds: '4.98' }),
+    eligibleSelection(4, { at, kickoffAt: midnight - 1, odds: '2.00' }),
+    eligibleSelection(5, { at, kickoffAt: midnight - 1, odds: '2.4999' }),
+    eligibleSelection(6, { at, kickoffAt: midnight - 1, odds: '2.20', bookmakerId: 9 }),
   ];
   const build = (band, prior = new Set()) => buildDailyBestSlips(day, band, model, at, { selections }, prior).slips;
   const defaults = build('1.5-5');
@@ -193,8 +195,8 @@ test('Best Slips exact products, same-book eligibility, compact ties and Kampala
 test('Best Slips uses fresh fixtures across bands when available and can reuse a fixture in a different combination', () => {
   const model = { calibrationReference: 'synthetic', correlationReference: 'synthetic',
     validFrom: now - 1000, validUntil: now + 86_400_000, estimate: (selections) => Math.min(...selections.map(({ probability }) => probability)) };
-  const [previous, fresh] = [pricedEditorialSelection(1, { odds: '2.49', probability: 0.8 }), pricedEditorialSelection(2, { odds: '2.35' })];
-  const alternatives = Array.from({ length: 20 }, (_, index) => pricedEditorialSelection(index + 3, { odds: '1.60' }));
+  const [previous, fresh] = [eligibleSelection(1, { odds: '2.49', probability: 0.88 }), eligibleSelection(2, { odds: '2.35' })];
+  const alternatives = Array.from({ length: 20 }, (_, index) => eligibleSelection(index + 3, { odds: '1.60' }));
   const priorFixtures = new Set([previous.fixtureId]);
   const find = (selections) => buildDailyBestSlips(today, '1.5-5', model, now, { selections, priorFixtures }, new Set()).slips;
   const diversified = find([previous, fresh, ...alternatives]);
@@ -208,10 +210,10 @@ test('Best Slips uses fresh fixtures across bands when available and can reuse a
 
 test('final rank uses odds before fewer matches when joint probabilities tie', () => {
   const model = { calibrationReference: 'synthetic', correlationReference: 'synthetic',
-    validFrom: now - 1000, validUntil: now + 86_400_000, estimate: () => 0.75 };
-  const single = pricedEditorialSelection(1), firstLeg = pricedEditorialSelection(2, { odds: '2.00' });
+    validFrom: now - 1000, validUntil: now + 86_400_000, estimate: () => 0.85 };
+  const single = eligibleSelection(1), firstLeg = eligibleSelection(2, { odds: '2.00' });
   const build = (price) => buildDailyBestSlips(today, '1.5-5', model, now,
-    { selections: [single, firstLeg, pricedEditorialSelection(3, { odds: price })] }, new Set()).slips;
+    { selections: [single, firstLeg, eligibleSelection(3, { odds: price })] }, new Set()).slips;
   assert.deepEqual(build('2.00').map((slip) => slip.selections.length), [1, 2]);
   assert.deepEqual(build('2.10').map((slip) => slip.selections.length), [2, 1]);
 });

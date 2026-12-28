@@ -11,7 +11,7 @@ function offer(fixtureId, bookmakerId, odds) {
   const bookmakerName = 'Book ' + bookmakerId;
   return {
     fixtureId, kickoffAt: at + 3_600_000, homeTeam: { id: fixtureId + '-h' }, awayTeam: { id: fixtureId + '-a' },
-    family: 'match-result', selection: 'home-win', probability: 0.8, odds, oddsBasis: 'bookmaker',
+    family: 'match-result', selection: 'home-win', probability: 0.85, odds, oddsBasis: 'bookmaker',
     forecast: { cycleId: fixtureId + '-cycle', revisionId: fixtureId + '-revision', publishedAt: at - 1000 },
     bookmaker: { id: bookmakerId, name: bookmakerName },
     offer: { bookmakerId, bookmakerName, decimal: parseDecimalOdds(odds).text },

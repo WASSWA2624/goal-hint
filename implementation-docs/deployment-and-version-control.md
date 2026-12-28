@@ -1,13 +1,23 @@
 # Deployment and version control
 
 
+
+## 28 December slip quality and Builder release
+
+Staging and production activated `ef45fa89e9df8bf0c29c404ab66955a2fa6fe26e`, Next build `kzJQdQtgDeHHdOQj3egGa`, from archive SHA-256 `050175031314a6c0f0a834493a4e28d14ed2aa11b7ff26d56f7f69dc3b6b4d12`. Both checked the existing 117 migrations and passed hosted Chrome with zero page errors. Production rendered 23 initial combined slip cards and loaded more through 63. Focused staging Chrome checks used simulated member responses and verified Copy Slip ownership, clipboard contents, the earliest-kickoff timestamp and Manual Build's civil-day match filter in both themes at phone and desktop widths. The calendar rollover also passed a controlled-clock test.
+
+The production football and publisher selectors use the same commit. The previous worker completed graceful shutdown at 18:54:46 Kampala. The new worker was ready at 18:55:03, attached the result and live-detail pollers and completed result polling. Read-only publisher preflight verified the Uganda default, enabled daily batch, 85% selection floor and five daily slips per band. It read all 73 historical Uganda slips from 28 December. The next ordinary publisher window is scheduled for 01:45 Kampala on 29 December and its outcome is unverified. Staging provider jobs remain disabled.
+
+The generation, odds bands, kickoff and ownership tests passed with the revised fixtures, along with TypeScript, targeted lint and the isolated MySQL publication checks. The broader suite recorded 58 failures reproduced on the earlier baseline and five fixtures with the old selection floor. The five fixture tests passed after updating them to 85%. Existing version 2 append records retain their original threshold. Keep a reader that understands version 3 when rolling back a worker after it has written new publications.
+
+
 ## 28 December forecast refinement promotion
 
 Staging activated web commit `a490e6fa0dc9462cc6f2fb1c27c582d1ebaae576` with Next build `gU6JGLQxYboXvxyJXkQys`. Its 117-migration ledger and hosted Chrome checks passed, including both feeds with empty staging data. The archive was built from a clean checkout using Node 24.18.1 and npm 11.16.0. Windows denied replacement of the default local ZIP, so the verified artifact used a commit-specific path.
 
 Production received the same candidate and passed migration verification, but the hosted browser gate found more than 20 visible initial Slips cards and rejected activation. Both source feeds can contribute a page of 20 cards to the unified list. The hosted gate in source now accepts up to 40 initial cards for that combined view while retaining the 20-card limit for the single-source view. The receiver restored web commit `7d817712`. Its rollback smoke reported the Matches summary unavailable, although subsequent production and staging Matches routes returned HTTP 200. The subsequent `52bf0b58` release reused the qualified build and passed Chrome on both hosts with zero page errors. Production showed 21 initial combined slip cards and paged to 61.
 
-The remote development, staging and production Git branches were fast-forwarded to `a490e6fa`. Production's active web release is therefore behind its branch. The production football and publisher pair remains `a52fbdd5`, so the five-slip limit and revised automatic discovery and recovery have not been deployed to the scheduled workers. The next ordinary run is unverified. No production worker was switched.
+The remote development, staging and production Git branches were fast-forwarded to `a490e6fa`. At that point the restored production web release was behind its branch, and the production football and publisher pair still ran `a52fbdd5`. The later release recorded above completed the paired deployment.
 
 
 ## 28 December batch and audit recovery
