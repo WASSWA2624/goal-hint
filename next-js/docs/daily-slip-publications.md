@@ -18,7 +18,7 @@ and publication pass across all five bands, ordered by kickoff windows. It
 does not refresh prices or repeat bookmaker discovery during publication.
 Missing forecasts or attached odds exclude those fixtures rather than holding the batch.
 Unfinished jobs or too few eligible combinations can still prevent publication.
-This change is pending deployment.
+Production runs this processing change from `7d817712`; the first ordinary corrected batch remains unverified.
 Unsupported sections remain ineligible after discovery.
 Staging has no hosted publisher runtime; batch and publisher changes are
 qualified with isolated tests. The cutoff remains 02:30 Kampala.

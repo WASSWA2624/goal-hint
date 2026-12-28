@@ -741,7 +741,7 @@ The audit reads the recent private publisher log and records a
 zero-candidate result succeeds. A missed window or missing terminal result
 returns a nonzero status. The current source excludes band results from a different
 parent publication day, and does not let band summaries override a deadline.
-That audit correction is pending deployment. Correlate the audit with the processing receipt,
+Production runs that audit correction from `7d817712`. Correlate the audit with the processing receipt,
 sealed plan and actual append rows before closing the next overnight check.
 
 For confirmed obsolete worker packages, run

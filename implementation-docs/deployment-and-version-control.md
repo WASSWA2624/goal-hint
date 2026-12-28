@@ -1,5 +1,9 @@
 # Deployment and version control
 
+## 28 December batch and audit recovery
+
+Staging and production activated web commit `7d8177126dcc63d20be2397d3e829c0946c05b7a`, build `kvivRD82Nvb-ojcT1Xz2f`. Both verified the existing 117 migrations and passed the hosted Chrome gate. Production paired the matching football and publisher packages; its worker preflight, configured bookmaker rights and budget, corrected audit and both live pollers were verified. The old worker did not exit within 60 seconds of SIGTERM and was stopped after identity verification. Its durable jobs retain their existing recovery mechanisms. The owner approved the restricted football discovery grants documented in the [grant inventory](../next-js/docs/deployment/bookmaker-availability-grants.sql). The 29 December ordinary batch remains the first live verification of the corrected processing gate.
+
 ## Summary cards and unified filters rollout
 
 Staging and production serve web commit `b7b96e11bfbcb2a73c6ea44a723c4602b1f34165`, Next build `Td5tsGB_RD7OtX2Gz2vJE`, from the same archive (SHA-256 `51e0a12c016e5b24ac113cb3706040619087e77c90bea6de2d9af264dc634ffe`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome gate without page errors. Staging had empty feeds and retained `noindex`; production loaded and paged populated Matches and historical Slips.

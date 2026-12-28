@@ -52,10 +52,11 @@ competition("Thai League 2", "Thai League 2", {
 });
 competition("Division 1", "Division 1", {
   "Dibba Al-Fujairah": "Dibba Al Fujairah", "Al Urooba": "Al Urooba (UAE)", "Dubai City": "Dubai City FC",
-  Ittifaq: "AL Ittifaq", "Al Fujairah SC": "Fujairah FC",
+  Ittifaq: "AL Ittifaq", "Al Fujairah SC": "Fujairah FC", "Al Taee": "Al-Tai",
 });
 competition("Division 2", "Second Division", { "Al Najoom": "AL Nojoom FC" });
-competition("Liga 1", "Liga 1", { "Bhayangkara FC": "Bhayangkara Presisi Lampung FC" });
+competition("Liga 1", "Liga 1", { "Bhayangkara FC": "Bhayangkara Presisi Lampung FC", Persita: "Persita Tangerang",
+  "Pusamania Borneo": "Borneo Samarinda", "Persepam Madura Utd": "Madura United" });
 competition("A-League Women", "A-League, Women", {
   "Melbourne City W": "Melbourne City FC Women",
   "Sydney FC W": "Sydney FC Women"
@@ -63,7 +64,9 @@ competition("A-League Women", "A-League, Women", {
 competition("A-League", "A-League", {
   "Melbourne City": "Melbourne City FC",
   "Auckland": "Auckland FC",
-  "Adelaide United": "Adelaide United FC"
+  "Adelaide United": "Adelaide United FC",
+  "Sydney": "Sydney FC",
+  "Macarthur": "Macarthur FC"
 });
 competition("Segunda Liga", "Liga Portugal 2", {
   "Chaves": "GD Chaves",
