@@ -1,5 +1,15 @@
 # Deployment and version control
 
+
+## 28 December forecast refinement promotion
+
+Staging activated web commit `a490e6fa0dc9462cc6f2fb1c27c582d1ebaae576` with Next build `gU6JGLQxYboXvxyJXkQys`. Its 117-migration ledger and hosted Chrome checks passed, including both feeds with empty staging data. The archive was built from a clean checkout using Node 24.18.1 and npm 11.16.0. Windows denied replacement of the default local ZIP, so the verified artifact used a commit-specific path.
+
+Production received the same candidate and passed migration verification, but the hosted browser gate found more than 20 visible initial Slips cards and rejected activation. Both source feeds can contribute a page of 20 cards to the unified list. The hosted gate in source now accepts up to 40 initial cards for that combined view while retaining the 20-card limit for the single-source view. The receiver restored web commit `7d817712`. Its rollback smoke reported the Matches summary unavailable, although subsequent production and staging Matches routes returned HTTP 200. A complete post-rollback browser check and the cause of the list overflow remain outstanding.
+
+The remote development, staging and production Git branches were fast-forwarded to `a490e6fa`. Production's active web release is therefore behind its branch. The production football and publisher pair remains `a52fbdd5`, so the five-slip limit and revised automatic discovery and recovery have not been deployed to the scheduled workers. The next ordinary run is unverified. No production worker was switched.
+
+
 ## 28 December batch and audit recovery
 
 Staging and production activated web commit `7d8177126dcc63d20be2397d3e829c0946c05b7a`, build `kvivRD82Nvb-ojcT1Xz2f`. Both verified the existing 117 migrations and passed the hosted Chrome gate. Production paired the matching football and publisher packages; its worker preflight, configured bookmaker rights and budget, corrected audit and both live pollers were verified. The old worker did not exit within 60 seconds of SIGTERM and was stopped after identity verification. Its durable jobs retain their existing recovery mechanisms. The owner approved the restricted football discovery grants documented in the [grant inventory](../next-js/docs/deployment/bookmaker-availability-grants.sql). The 29 December ordinary batch remains the first live verification of the corrected processing gate.

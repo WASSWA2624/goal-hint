@@ -6,7 +6,7 @@ Goal Hint serves a global audience with an English interface for football inform
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | Staging and production serve web commit `7d817712` and Next build `kvivRD82Nvb-ojcT1Xz2f`. Both verified 117 migrations and passed the hosted Chrome check. [Release evidence](../implementation-docs/deployment-and-version-control.md#28-december-batch-and-audit-recovery). |
+| Web | Staging serves commit `a490e6fa` and build `gU6JGLQxYboXvxyJXkQys`, with 117 migrations and hosted Chrome checks passed. Production was restored to `7d817712` after the candidate failed the initial Slips list bound. Its rollback smoke reported an unavailable Matches summary. Both Matches routes subsequently returned HTTP 200. [Release evidence](../implementation-docs/deployment-and-version-control.md#28-december-forecast-refinement-promotion). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production pairs football and publisher commit `a52fbdd5`, verified on 28 December. Staging provider jobs remain disabled. The batch waits for all forecast jobs and excludes fixtures missing qualifying evidence before bookmaker discovery. The publisher evaluates all five bands using the sealed result. The next ordinary batch remains unverified. [Release evidence](../implementation-docs/deployment-and-version-control.md#28-december-worker-shutdown). |
 

@@ -73,7 +73,9 @@ function feedState({ pathname, phase, staging, diagnose = false }) {
     : staging && emptyDetail === "Best Slips need current bookmaker odds approved for display. You can still browse matches and results."
       ? "staging-odds-not-approved" : null;
   if (rows === 0 && !empty && !noPublication && !incompleteCoverage) return false;
-  if (rows > (isMatches ? 50 : 20)) return { failure: "unbounded-initial-list" };
+  // The unified view merges one page from each of its two sources.
+  const maximumRows = isMatches ? 50 : region.hasAttribute("data-unified-slips") ? 40 : 20;
+  if (rows > maximumRows) return { failure: "unbounded-initial-list" };
   const list = rows > 0 ? "rows" : incompleteCoverage ? "staging-zero-coverage" : noPublication ?? "empty";
   if (phase === "list") return { list, rows };
 
