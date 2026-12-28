@@ -92,7 +92,7 @@ function pick(index, odds = "2.00", selection = "home-win") {
 }
 const slip = selections => ({ selections, id: "test", totalOdds: "4.00", averageProbability: 0.75, oddsBasis: "bookmaker" });
 
-test("automatic selection prioritizes probability and confidence and caps each band at 20", () => {
+test("automatic selection prioritizes probability and confidence and caps each band at five", () => {
   const selections = Array.from({ length: 25 }, (_, index) => ({
     ...pick(index + 1, "3.00"), probability: 0.75 + index / 100,
     kickoffAt: kickoffAt + index * 60_000,
@@ -105,7 +105,7 @@ test("automatic selection prioritizes probability and confidence and caps each b
   const { slips } = automaticChunk(day, "1.5-5", at, { target, selections, partialCoverage: false }, new Set(), () => true, 100);
   assert.equal(slips.length, automaticBestSlipBandLimit);
   assert.deepEqual(new Set(slips.flatMap(s => s.selections.map(p => p.fixtureId))),
-    new Set(selections.slice(5).map(p => p.fixtureId)));
+    new Set(selections.slice(-automaticBestSlipBandLimit).map(p => p.fixtureId)));
   assert.deepEqual(slips.map(s => s.selections[0].kickoffAt),
     [...slips].map(s => s.selections[0].kickoffAt).sort((a, b) => a - b));
 });
@@ -432,7 +432,7 @@ test("a failed band read is isolated and a retry distinguishes empty, partial an
   assert.equal((await publishVerified(context, [{ ...empty, partialCoverage: true }], true)).unavailableReason, "partial-coverage");
   assert.equal((await publishVerified(context, [], true)).unavailableReason, "no-verified-default");
   assert.equal((await publishVerified({ ...context, signal: AbortSignal.abort() }, [pool], true)).status, "unavailable");
-  published = 19;
+  published = automaticBestSlipBandLimit - 1;
   const resumed = await publishVerified(context, [pool], true);
   assert.equal(resumed.stagedBandResults.find(row => row.band === scope.band).planned, 1);
   assert.equal(resumed.newSlips, 0);

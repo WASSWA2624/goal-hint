@@ -32,7 +32,7 @@ export const automaticBestSlipOddsBands = scheduledBestSlipBands.map(({ storageI
   ({ id: storageId, label, minimumTotal, maximumTotal }));
 
 /** Maximum new automatic publications per reporting day and public odds band. */
-export const automaticBestSlipBandLimit = 20;
+export const automaticBestSlipBandLimit = 5;
 
 /** The open-ended public band owns both historical storage families, including on retries. */
 export function scheduledBandReservations(index: ReadonlyMap<BestSlipOddsBand, ReadonlySet<string>> | undefined, band: BestSlipOddsBand) {

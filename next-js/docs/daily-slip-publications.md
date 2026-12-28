@@ -26,7 +26,7 @@ In Africa/Kampala the [publication clock](../src/domain/best-slip-publication-ho
 
 ### Band selection
 
-Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity). The source limits new automatic publications to 20 per public band per day, including historical Above 50 storage families in the count. Older publications remain readable. Each slip uses one target and one outcome per fixture. Within a day, scope and band, a later slip can reuse a fixture only with a different canonical outcome. The claim includes the original kickoff. The reservation transaction checks adjacent days and older unscoped publications. A new price or default cannot reset a claim.
+Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity). The source limits new automatic publications to five per public band per day, including historical Above 50 storage families in the count. Older publications remain readable. Each slip uses one target and one outcome per fixture. Within a day, scope and band, a later slip can reuse a fixture only with a different canonical outcome. The claim includes the original kickoff. The reservation transaction checks adjacent days and older unscoped publications. A new price or default cannot reset a claim.
 
 ### Publication and diagnostics
 
@@ -451,7 +451,7 @@ ceiling was 80 at the time. The reader verified 74 published slips across all fi
 bands, with zero band, fixture, pick or kickoff-order errors. The script is
 root-only and fixed to this date. It must not be used for routine publication.
 
-The automatic selector limits each public band to 20 new daily slips. It
+The automatic selector limits each public band to five new daily slips. It
 uses the probability and confidence ranking [described above](#publication-and-diagnostics)
 and nearby kickoff times without a fixed span. Stored evidence and successful
 booking verification remain required. Search and available credits may limit
