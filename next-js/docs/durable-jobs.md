@@ -40,6 +40,10 @@ claim allowlist. No default prediction handler exists. A rolling deployment
 keeps old handler versions registered until its remaining jobs drain; unknown
 versions stay durable for a compatible worker rather than being discarded.
 
+On shutdown, an in-flight lease renewal cannot schedule a new heartbeat after
+the worker begins finalizing the attempt. The existing retry and fence checks
+still determine the durable outcome. [Worker](../src/server/jobs/job-worker.ts).
+
 | Table | Contract |
 | --- | --- |
 | `DurableJobEnqueueLock` | 64 migration-created control rows, sharded by refresh identity or job key. They serialize first insertion and conflicting refresh keys without one global queue mutex. They are not operational jobs. |

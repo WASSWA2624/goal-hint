@@ -97,11 +97,21 @@ TEST_HMS="02 36 00" expect 1 '"outcome": "deadline"' --audit-window
 printf '%s\n' '{"day":"2026-12-07","status":"no-qualifying","stagedBandResults":[]}' >> "$publisher_root/private/publisher.log"
 TEST_HMS="02 36 00" expect 0 '"outcome": "no-qualifying"' --audit-window
 
-printf '%s\n' '{"bandResults":[{"day":"2026-12-06","band":"5-10","published":0,"reason":"odds-refresh-unavailable"}]}' > "$publisher_root/private/publisher.log"
+printf '%s\n' '{"day":"2026-12-06","bandResults":[{"day":"2026-12-06","band":"5-10","published":0,"reason":"odds-refresh-unavailable"}]}' > "$publisher_root/private/publisher.log"
 TEST_HMS="02 36 00" expect 1 '"outcome": "no-terminal-result"' --audit-window
-printf '%s\n' '{"bandResults":[{"day":"2026-12-06","band":"5-10","published":1,"reason":"published"}]}' >> "$publisher_root/private/publisher.log"
+printf '%s\n' '{"day":"2026-12-06","bandResults":[{"day":"2026-12-06","band":"5-10","published":1,"reason":"published"}]}' >> "$publisher_root/private/publisher.log"
 TEST_HMS="02 36 00" expect 1 '"outcome": "no-terminal-result"' --audit-window
-printf '%s\n' '{"bandResults":[{"day":"2026-12-07","band":"5-10","published":1,"reason":"published"}]}' >> "$publisher_root/private/publisher.log"
+printf '%s\n' '{"day":"2026-12-07","bandResults":[{"day":"2026-12-07","band":"5-10","published":1,"reason":"published"}]}' >> "$publisher_root/private/publisher.log"
 TEST_HMS="02 36 00" expect 0 '"day": "2026-12-07", "outcome": "published"' --audit-window
+
+cat > "$publisher_root/private/publisher.log" <<'LOG'
+{"day":"2026-12-06","status":"no-qualifying","bandResults":[{"day":"2026-12-07","band":"1.5-5","reason":"no-eligible-slip"},{"day":"2026-12-07","band":"5-10","reason":"no-eligible-slip"},{"day":"2026-12-07","band":"10-20","reason":"no-eligible-slip"},{"day":"2026-12-07","band":"20-50","reason":"no-eligible-slip"},{"day":"2026-12-07","band":"50-100","reason":"no-eligible-slip"}]}
+{"day":"2026-12-07","status":"unavailable","unavailableReason":"deadline"}
+LOG
+TEST_HMS="02 36 00" expect 1 '"outcome": "deadline"' --audit-window
+printf '%s\n' '{"day":"2026-12-07","bandResults":[{"day":"2026-12-07","band":"5-10","published":0,"reason":"no-eligible-slip"}]}' >> "$publisher_root/private/publisher.log"
+TEST_HMS="02 36 00" expect 1 '"outcome": "deadline"' --audit-window
+printf '%s\n' '{"day":"2026-12-07","status":"published","stagedBandResults":[]}' >> "$publisher_root/private/publisher.log"
+TEST_HMS="02 36 00" expect 0 '"outcome": "published"' --audit-window
 
 printf 'Hosted publisher launcher checks passed.\n'

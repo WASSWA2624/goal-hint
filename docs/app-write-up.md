@@ -63,7 +63,7 @@ The four base groups are match result, double chance, both teams to score and th
 
 ## 5 The daily schedule in East Africa
 
-Daily fixture selection and publication use the reporting calendar and feature-specific cutoffs. Forecast revisions can update ahead of the final lock. The normal official lock is five minutes before kickoff. The Best Slips publisher checks half-hour slots in the 03:00-to-03:00 operational window and seals the selected record, original prices and rank. Stored match results update each settled leg. Scheduled day checks and live observations follow separate worker cadences. [Fixture and result policy](../implementation-docs/fixtures-and-live-data.md), [publication cycle](../implementation-docs/automatic-slips.md).
+Daily fixture selection and publication use the reporting calendar and feature-specific cutoffs. Forecast revisions can update ahead of the final lock. The normal official lock is five minutes before kickoff. The Best Slips daily batch publishes before 02:30 Kampala for fixtures from 03:00 to 03:00 the next day, sealing the selected record, original prices and rank. Owner-authorized dated exceptions are documented separately. Stored match results update each settled leg. Scheduled day checks and live observations follow separate worker cadences. [Fixture and result policy](../implementation-docs/fixtures-and-live-data.md), [publication cycle](../implementation-docs/automatic-slips.md).
 
 ## 6 Football data and research sources
 

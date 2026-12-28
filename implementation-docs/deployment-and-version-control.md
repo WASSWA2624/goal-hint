@@ -1,5 +1,37 @@
 # Deployment and version control
 
+## 28 December batch and audit recovery
+
+Staging and production activated web commit `7d8177126dcc63d20be2397d3e829c0946c05b7a`, build `kvivRD82Nvb-ojcT1Xz2f`. Both verified the existing 117 migrations and passed the hosted Chrome gate. Production paired the matching football and publisher packages; its worker preflight, configured bookmaker rights and budget, corrected audit and both live pollers were verified. The old worker did not exit within 60 seconds of SIGTERM and was stopped after identity verification. Its durable jobs retain their existing recovery mechanisms. The owner approved the restricted football discovery grants documented in the [grant inventory](../next-js/docs/deployment/bookmaker-availability-grants.sql). The 29 December ordinary batch remains the first live verification of the corrected processing gate.
+
+After verified provider comparison, the paired football and publisher advanced to `c6bca2266fe5400f1937d67e619c439e3a414922` for four specific event-name aliases. Local and isolated Linux booking tests passed, the pair and worker preflight passed, and both live pollers resumed after the previous worker again required a forced stop following an unsuccessful graceful drain. The one-day late publication booked and published six Uganda slips at 03:31 Kampala. The production public archive returned all six; all had verified booking timestamps and stored codes, 30 distinct pick claims and at least 448 minutes between append and kickoff. Provider usage for the date was 16.74 credits. The audit continues to report `deadline` for the missed ordinary window; the successful late run does not rewrite that historical outcome.
+
+## Summary cards and unified filters rollout
+
+Staging and production serve web commit `b7b96e11bfbcb2a73c6ea44a723c4602b1f34165`, Next build `Td5tsGB_RD7OtX2Gz2vJE`, from the same archive (SHA-256 `51e0a12c016e5b24ac113cb3706040619087e77c90bea6de2d9af264dc634ffe`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome gate without page errors. Staging had empty feeds and retained `noindex`; production loaded and paged populated Matches and historical Slips.
+
+Hosted browser checks exercised the new Matches and Slips filters at 320, 390, 1024 and 1440 pixels in light and dark themes with simulated sessions and bookmaker or feed responses. They covered the nested bookmaker selector, default marker, selection, menu borders and multi-band submission. Anonymous bookmaker-catalog requests returned 403 in both environments. A read-only staging MariaDB check accepted the new availability join. Real signed-in hosted catalog queries and bookmaker-filtered data were not exercised. Local lint, typecheck, theme contract, 220 slip tests and 44 focused archive/query tests passed. The broader state suite passed 65 of 66 tests; its existing equal-version price-validation assertion failed. Six feed integration cases were skipped because an isolated MySQL server binary was unavailable.
+
+## 27 December tipster and administrator slip controls
+
+Staging and production serve web commit `bc3dc59175302f5d3139d7d384e19910a704b47f`, Next build `7Xyr0SF08_KO6yaXsh2eJ`, from the same archive (SHA-256 `93af3772e89b9885c6286d32389623b671dd3519320736da029381ae5a240f15`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate with no page errors. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips and completed pagination. The first production transfer timed out; its active release and public endpoints were checked before a fresh preview and successful retry.
+
+Hosted browser checks exercised guest, unsubscribed and subscribed members, tipsters, administrators, and restricted or unconfirmed roles at mobile and desktop widths in both themes, using synthetic sessions and feed responses. They covered per-code copying and editing, owner and non-owner controls, automatic-slip management, keyboard interaction and the administrator action row. Unauthenticated requests to protected slip-copy and booking-code endpoints returned 403 in both environments. Real authenticated hosted workflows and database writes were not exercised. Local checks passed 220 slip tests, focused booking and access tests, typecheck, lint and the theme contract; publication tests passed 133 with two MySQL integration cases skipped because a MySQL server binary was unavailable. The broader rendered-slip fixture stopped at an entitled Best Slips disclosure assertion.
+
+## 27 December subscriber slips
+
+Staging and production serve web commit `f91474d5fcfa00dd9353716903da7d1062e0242b`, Next build `t67cuEW76xnnCVAVW9oc8`, from the same archive (SHA-256 `a20a273c17c6316520cdce81355ebe06e326eb7dde5e3675cec6c2403e947a6a`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate without page errors. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips and completed pagination.
+
+Local and hosted browser checks exercised the slip audience matrix and booking-code dialog at mobile and desktop sizes in both themes using synthetic session and feed responses. They covered administrator and non-administrator Copy Slip visibility, booking-code copying, long-name truncation and dialog focus restoration. Anonymous requests to the slip-copy options endpoint returned 403 in both environments. Real authenticated hosted member and administrator workflows were not exercised. Locally, the slip suite passed 220 tests and focused copy-policy tests passed; unrelated existing failures remain in broader member-auth and tipster-slips tests.
+
+## 27 December shared feed controls
+
+Staging and production serve web commit `d027b0cfa57e2b7083585938fe79e18979acf012`, Next build `8UE3zQrci6-ENLZTp02Nf`, from the same archive (SHA-256 `2bbcefdcdea4a4276d547168ae2cbf02c3809d89cb1b584ca742f637adc3afcf`). Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips, completed pagination and reported no page errors. The first staging attempt missed the Chrome Matches readiness deadline and rolled back; the documented recovery and retry succeeded. Both sites' Matches toolbar was checked at phone and desktop widths in both themes. Synthetic session and feed responses exercised the deployed unsubscribed ordinary-member Slips layout, subscription label and retained tipster performance in both themes at those widths. The full audience matrix was verified locally. Real authenticated hosted accounts were not exercised.
+
+## 27 December guest feed controls
+
+Staging and production serve web commit `c8e2efad36690e55e7bc981b0ec404889e0d6beb`, Next build `c-aAzTzvfYvFr3Bc3dPn2`, from the same archive (SHA-256 `6702c3477cd69c4d4ad8b224562309e7e596c6c0228d50539915131700ddd503`). Both targets verified 117 migrations without a migration change and passed the hosted Chrome feed gate. Staging had empty feeds and retained `noindex`; production had populated Matches and Slips, completed pagination and reported no page errors. Guest Matches controls were checked at phone and desktop widths in both themes on both targets. Production Slips was checked in both themes at those widths; the desktop header unlock and Share measured 28px and an expanded match unlock and status measured 24px. Country selection, cancellation, application and league narrowing were exercised against the synthetic fixture. Hosted signed-in workflows and populated staging slips were not exercised.
+
 ## 27 December complete evidence gate
 
 Staging and production activated commit `e7fb85d854cc73464566ef4bcfb9a2618ee7f6ea`,
@@ -2114,3 +2146,11 @@ errors and verified 117 migrations with no inventory change. Staging had no
 populated slip coverage. Production returned 74 slips in the guest browse check.
 A read-only production API sample returned 20 cards with 330 visible fixture
 previews, zero disclosed picks and no full slip payloads.
+
+### 28 December worker shutdown
+
+Production paired football and publisher commit `a52fbdd576666a8bb6468e0bb2d04329654c00bd` after the candidate's Linux shutdown tests, publisher launcher tests, production policy/database preflight and release-pair check passed. The archived worker source had SHA-256 `5f8482f39cfbe7b062fa8cbc2857f53e64e42afd2867b003451af80f55f343f6`. The previous worker did not exit within 65 seconds of SIGTERM and required a forced stop. No schema migration or web deployment was required.
+
+The replacement reported ready, attached both pollers and completed a result poll. A deliberate SIGTERM then drained its tasks and closed the database in 19 seconds without a forced stop. Maintenance was the last stage to finish. At 03:00 UTC, the five-minute supervisor restarted the same release, which again reported ready, attached both pollers and completed a result poll. The production launcher now gives termination 180 seconds before a forced stop. A single in-flight database query or transaction may still exceed that allowance. [Shutdown behavior](server-management-and-worker-optimization.md#pre-match-batch).
+
+The publisher pair check passed after restart. The ordinary 28 December window audit correctly reported `deadline` and returned a failure status for the missed ordinary cutoff; the separately authorized late publication had already produced six slips. The public API still returned all six on 28 December after the handoff. The next ordinary publication has not yet run. The real MySQL settlement and in-play odds integrations and focused shutdown tests passed locally; a broader live-binding run retained one independently reproduced baseline odds-duration mismatch.

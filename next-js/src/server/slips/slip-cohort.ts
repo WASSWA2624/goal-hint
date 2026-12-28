@@ -46,6 +46,16 @@ function preMatchSlipEligibility(asOf: number, leadMs = 0) {
       (life.issue IS NOT NULL OR (life.actualStartedAt<=${at} AND (c.ordinal=1 OR life.actualStartedAt>=c.openedAt))))`;
 }
 
+/** Restrict a staged cohort to successful linked forecasts with attached prices. */
+export function completedBatchFixtureFilter(runId: string) {
+  return Prisma.sql`AND EXISTS (
+    SELECT 1 FROM RunFixture entry JOIN DurableJob job ON job.id=entry.jobId AND job.refreshRunId=entry.runId
+      AND job.refreshFixtureId=entry.fixtureId AND job.refreshCycleId=entry.cycleId
+    WHERE entry.runId=${runId} AND entry.fixtureId=f.id AND entry.cycleId=c.id AND entry.jobId=rp.jobId
+      AND job.state='succeeded') AND EXISTS (
+    SELECT 1 FROM FixtureOddsPrice price WHERE price.fixtureId=f.id AND price.snapshotId IS NOT NULL AND price.priceDecimal>1)`;
+}
+
 /** A fresh read of only the selected fixtures after Builder's repeatable-read snapshot and search. */
 export async function currentSlipFixtures(database: Pick<DatabaseRuntime, "query">, slips: readonly BuiltSlip[], asOf: number,
   filter?: Readonly<{ state: Availability; country: string | null }>) {
@@ -136,6 +146,9 @@ export function createStoredSlipCohort(options: Readonly<{
           AND (odds.lastProviderUpdatedAt IS NULL OR odds.lastProviderUpdatedAt BETWEEN ${quoteFloor} AND odds.lastRetrievedAt))`
         : Prisma.empty;
       const requiredRun = context.forecastRunId ? Prisma.sql`AND rp.runId=${context.forecastRunId}` : Prisma.empty;
+      // A completed batch may contain abstentions and unpriced fixtures. Only
+      // successful jobs with attached prices can enter bookmaker discovery.
+      const completedBatchFixture = batchRunId ? completedBatchFixtureFilter(batchRunId) : Prisma.empty;
       // Prefilter the strict cohort before hydration. The reader still verifies the audited decision and exact quotes.
       const officialOnly = context.catalogue ? Prisma.empty : batchRunId ? Prisma.sql`AND EXISTS (
         SELECT 1 FROM OfficialBestPickRevision decision WHERE decision.revisionId=rp.id AND decision.decidedAt=rp.publishedAt
@@ -155,7 +168,7 @@ export function createStoredSlipCohort(options: Readonly<{
       const ordering = automatic ? { columns: Prisma.empty, joins: Prisma.empty, order: Prisma.sql`f.kickoff ASC, f.id ASC` }
         : feedFixtureOrder(query, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, sql.displayProbability, sql.searchTerms);
       const readPage = (offset: number) => tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id ${ordering.columns} ${joins} ${sql.searchJoin} ${ordering.joins}
-        WHERE (${where}) AND ${eligibility} ${currentOdds} ${requiredRun} ${officialOnly} ${cursor} ${unused}
+        WHERE (${where}) AND ${eligibility} ${currentOdds} ${requiredRun} ${completedBatchFixture} ${officialOnly} ${cursor} ${unused}
         ORDER BY ${ordering.order} LIMIT ${slipCohortRules.maximumRecords + 1} ${offset ? Prisma.sql`OFFSET ${offset}` : Prisma.empty}`);
       let rows = await readPage(0);
       if (rows.length > slipCohortRules.maximumRecords + 1 || new Set(rows.map((row) => row.id)).size !== rows.length) {

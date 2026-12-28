@@ -33,6 +33,7 @@ export function createJobWorker(input: Readonly<{ queue: JobQueue; registry: Job
     running = true;
     let lease: JobLease | null = null, timeout: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setTimeout> | undefined;
+    let finalizing = false;
     const controller = new AbortController();
     let rejectStop: (error: unknown) => void = () => {};
     const stopped = new Promise<never>((_resolve, reject) => { rejectStop = reject; });
@@ -81,7 +82,7 @@ export function createJobWorker(input: Readonly<{ queue: JobQueue; registry: Job
         });
         return renewChain;
       };
-      const beat = () => { heartbeat = setTimeout(() => {
+      const beat = () => { if (finalizing || controller.signal.aborted) return; heartbeat = setTimeout(() => {
         void renew().then(beat).catch(() => abort("lease-expired"));
       }, Math.max(100, Math.floor(claimed.job.envelope.leaseMs / 3))); };
       beat();
@@ -103,12 +104,12 @@ export function createJobWorker(input: Readonly<{ queue: JobQueue; registry: Job
         return result;
       };
       const result = await Promise.race([execute(), stopped]);
-      clearTimeout(heartbeat); await renewChain;
+      finalizing = true; clearTimeout(heartbeat); await renewChain;
       if (result.status === "succeeded") { await input.queue.acknowledge(lease!); emit("succeeded", lease); }
       else { await input.queue.retry(lease!, result.reason, result.retryable); emit("failed", lease, result.reason); }
       return true;
     } catch (error) {
-      clearTimeout(heartbeat); controller.abort(); await renewChain.catch(() => {});
+      finalizing = true; clearTimeout(heartbeat); controller.abort(); await renewChain.catch(() => {});
       const reason: JobReason = error instanceof WorkerStop ? error.reason :
         error instanceof JobQueueError && error.reason === "invalid-request" ? "invalid-payload" :
         error instanceof JobQueueError && error.reason === "lost-lease" ? "lease-expired" : "handler-failed";
@@ -120,7 +121,7 @@ export function createJobWorker(input: Readonly<{ queue: JobQueue; registry: Job
       } else emit("unavailable", null);
       return lease !== null;
     } finally {
-      clearTimeout(timeout); clearTimeout(heartbeat); controller.abort();
+      finalizing = true; clearTimeout(timeout); clearTimeout(heartbeat); controller.abort();
       if (lease) {
         // Durable completion is authoritative. A repairable progress projection
         // failure must never redispatch an already completed paid job.

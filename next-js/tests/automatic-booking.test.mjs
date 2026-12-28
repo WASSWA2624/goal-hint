@@ -355,3 +355,20 @@ test("BetPawa validates aliases locally and fills missing markets for every exac
   assert.equal(lookups, 2);
   for (const rows of results.values()) assert.equal([...rows.values()].filter(row => row.status === "supported").length, 62);
 });
+
+test("reviewed 28 December aliases still require matching competition and kickoff", () => {
+  const pairs = [
+    ["Sydney", "Macarthur", "A-League", "Sydney FC", "Macarthur FC"],
+    ["Arema FC", "Persita", "Liga 1", "Arema FC", "Persita Tangerang"],
+    ["Pusamania Borneo", "Persepam Madura Utd", "Liga 1", "Borneo Samarinda", "Madura United"],
+    ["Al Taee", "Al Jeel", "Division 1", "Al-Tai", "AL Jeel"],
+  ];
+  for (const [home, away, league, providerHome, providerAway] of pairs) {
+    const source = { ...fixture(1), home, away, league };
+    const found = { ...event(source), home: providerHome, away: providerAway };
+    assert.equal(matchedEvent(source, [found], "betpawa"), found);
+    assert.equal(matchedEvent(source, [{ ...found, league: "Different league" }], "betpawa"), undefined);
+    assert.equal(matchedEvent(source, [{ ...found, kickoff: new Date(kickoffAt + 60_000).toISOString() }], "betpawa"), undefined);
+    assert.equal(matchedEvent(source, [found, found], "betpawa"), undefined);
+  }
+});

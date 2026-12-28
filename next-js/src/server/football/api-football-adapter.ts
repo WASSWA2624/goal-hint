@@ -971,8 +971,8 @@ export function createApiFootballAdapter(options: ApiFootballAdapterOptions) {
         run("oddsBets", [{}], bounds, normalizeOddsCatalogEntry, undefined, workflow),
       bookmakers: (bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow) =>
         run("oddsBookmakers", [{}], bounds, normalizeOddsCatalogEntry, undefined, workflow),
-      inPlay: (bounds: ApiFootballBounds) => run("inPlayOdds", [{}], bounds, normalizeInPlayOdds),
-      inPlayBets: (bounds: ApiFootballBounds) => run("inPlayOddsBets", [{}], bounds, normalizeOddsCatalogEntry),
+      inPlay: (bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow) => run("inPlayOdds", [{}], bounds, normalizeInPlayOdds, undefined, workflow),
+      inPlayBets: (bounds: ApiFootballBounds, workflow?: ApiFootballFallbackWorkflow) => run("inPlayOddsBets", [{}], bounds, normalizeOddsCatalogEntry, undefined, workflow),
     }),
   });
 }

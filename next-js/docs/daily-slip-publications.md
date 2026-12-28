@@ -9,14 +9,16 @@ have separate workflows.
 
 Automatic booking is deployed. The first Uganda slot on 27 December Kampala time evaluated all five bands and found no qualifying combination. [Rollout and fixture audit](../../implementation-docs/deployment-and-version-control.md#27-december-betpawa-uganda-rollout).
 
-The daily batch prepares the Kampala reporting day, starts forecast jobs,
-stores the date odds and catalogs, and waits until every selected fixture has a
-successful forecast from the run and an attached stored price. It then performs bookmaker discovery once and seals the supported
+The current source prepares the Kampala reporting day, starts forecast jobs,
+stores the date odds and catalogs, and waits until all selected forecast jobs finish.
+It admits only successful linked jobs with a current forecast from the run and an attached
+stored price, marks incomplete coverage, then performs bookmaker discovery once and seals the supported
 selections. The publisher reads that sealed result and makes one generation
 and publication pass across all five bands, ordered by kickoff windows. It
 does not refresh prices or repeat bookmaker discovery during publication.
-Missing forecasts or attached odds hold the batch before discovery. If the
-provider cannot supply them before the deadline, the batch cannot publish.
+Missing forecasts or attached odds exclude those fixtures rather than holding the batch.
+Unfinished jobs or too few eligible combinations can still prevent publication.
+Production runs this processing change in worker release `c6bca226`; the first ordinary corrected batch remains unverified.
 Unsupported sections remain ineligible after discovery.
 Staging has no hosted publisher runtime; batch and publisher changes are
 qualified with isolated tests. The cutoff remains 02:30 Kampala.
@@ -122,6 +124,20 @@ intact sealed plan. The preview reads the sealed pool and existing claims locall
 rebuilds candidates and enforces the current slot and overnight deadline.
 A missing plan or a closed window cannot be recovered. Existing publications
 remain intact.
+
+## 28 December late publication
+
+The owner requested publication after the missed 28 December window. The source
+permits verified publication on that date only until Kampala midnight. The
+ordinary generation window is unchanged. The date-specific Uganda worker offers
+`--discover` to populate supported selections under the existing credit limits,
+`--preview` to review stored evidence without writes or bookings, and `--apply`
+to book and publish only verified selections. The web reader must support the
+date exception before any append. Existing fixture, price, code, claim and
+30-minute lead checks remain in force. The worker published six verified slips
+at 03:31 Kampala in the 2–5 band; the public date-scoped archive returned all six.
+The other bands had no qualifying combination. All six retained verified booking
+timestamps and stored codes, with a minimum 448-minute lead at publication.
 
 ## Targeted odds refresh
 

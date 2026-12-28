@@ -638,6 +638,10 @@ On `server2.goalhint.com`, the production account's crontab runs
 `~/goal-hint-worker/private/football-only-cron.sh` every five minutes. The
 launcher starts the worker only when it can take the lock. An active worker
 continues across checks with a 24-hour runtime cap and graceful shutdown.
+The production supervisor allows 180 seconds after its termination signal
+before forcing a stop. A running database query or settlement transaction must
+finish before the worker can exit, so inspect the shutdown-stage log when the
+drain is delayed.
 It reads the private `worker.env` and the active worker release's
 approval register. The dedicated database user has football and job permissions
 and requires TLS. The inspection release needs only approved reads. The
@@ -739,7 +743,9 @@ Retain the existing half-hour and 01:45 publisher invocations. Add the separate
 The audit reads the recent private publisher log and records a
 `best-slips-window-audit` event. A completed publication or a legitimate
 zero-candidate result succeeds. A missed window or missing terminal result
-returns a nonzero status. Correlate that audit with the processing receipt,
+returns a nonzero status. The current source excludes band results from a different
+parent publication day, and does not let band summaries override a deadline.
+Production runs that audit correction from `7d817712`. Correlate the audit with the processing receipt,
 sealed plan and actual append rows before closing the next overnight check.
 
 For confirmed obsolete worker packages, run

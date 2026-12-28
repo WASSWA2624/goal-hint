@@ -128,6 +128,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           if (reason(error) !== "settling") log({ event: "account-check-failed", reason: reason(error), retryAt: accountRetryAt });
         }
       }
+      if (signal.aborted) break;
       if (now - pollerCheckedAt >= POLLER_REVIEW_MS) {
         try {
           const counters = await runtime.quota.counters();
@@ -149,6 +150,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           }
         } catch (error) { log({ event: "capacity-check-failed", reason: reason(error) }); }
       }
+      if (signal.aborted) break;
       const enrichmentMultiplier = capacity?.enrichmentMultiplier ?? 1;
       const occurrence = latestSelectionOccurrence(now);
       const batch = runtime.preMatchBatch?.windowForDate(getReportingDate(utcInstantFromEpochMilliseconds(now)));
@@ -195,6 +197,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           log({ event: "forecast-recovery", ...report });
         } catch (error) { log({ event: "forecast-recovery-failed", reason: reason(error) }); }
       }
+      if (signal.aborted) break;
       // Odds: the UTC day's catalog, then one import per EAT date for each 3-hour slot (nearest date first).
       // Durable idempotency keys make restarts, plan rebuilds and a retried tick re-enqueue the same rows.
       if (runtime.odds.enabled) {
@@ -205,7 +208,10 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           try {
             const envelopes = oddsScheduleEnvelopes(now, runtime.odds.horizonDays, runtime.odds.bookmakerScope,
               { sweepMs, ...(runtime.odds.recoveryEnabled ? { providerLookahead: true } : {}) });
-            for (const envelope of envelopes) await runtime.queue.enqueue(envelope);
+            for (const envelope of envelopes) {
+              if (signal.aborted) break;
+              await runtime.queue.enqueue(envelope);
+            }
             oddsScheduled = slot; log({ event: "odds-scheduled", slot: new Date(slot).toISOString(), dates: envelopes.length - 1 });
           } catch (error) { log({ event: "odds-schedule-failed", reason: reason(error) }); }
           if (runtime.coordinated && oddsScheduled === slot) try {
@@ -220,7 +226,10 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
         if (!runtime.preMatchBatch && runtime.odds.recoveryEnabled && capacity?.archiveAllowed !== false && now >= slot + ODDS_HISTORY_OFFSET_MS &&
             slot !== historicalOddsScheduled && oddsScheduled === slot) {
           try {
-            for (const envelope of oddsHistoryScheduleEnvelopes(now)) await runtime.queue.enqueue(envelope);
+            for (const envelope of oddsHistoryScheduleEnvelopes(now)) {
+              if (signal.aborted) break;
+              await runtime.queue.enqueue(envelope);
+            }
             historicalOddsScheduled = slot;
           } catch (error) { log({ event: "historical-odds-schedule-failed", reason: reason(error) }); }
         }
@@ -252,11 +261,15 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
         const slot = latestHistoryImportSlot(now);
         if (slot !== historyScheduled) {
           try {
-            for (const envelope of historyImportEnvelopes(slot, { includeReference: true })) await runtime.queue.enqueue(envelope);
+            for (const envelope of historyImportEnvelopes(slot, { includeReference: true })) {
+              if (signal.aborted) break;
+              await runtime.queue.enqueue(envelope);
+            }
             historyScheduled = slot;
           } catch (error) { log({ event: "football-history-schedule-failed", reason: reason(error) }); }
         }
       }
+      if (signal.aborted) break;
       // Write-time staleness (and, without verified display rights, hiding every fresh price) makes no provider
       // calls, so it runs even while imports are off.
       if (!runtime.preMatchBatch) try {
@@ -264,9 +277,10 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
         if (expired > 0) log({ event: "odds-expired", fixtures: expired });
       } catch (error) { log({ event: "odds-expire-failed", reason: reason(error) }); }
       try {
-        const inPlay = Math.floor(now / MAINTENANCE_INTERVAL_MS) % enrichmentMultiplier === 0 ? await runtime.inPlayOdds?.poll() : null;
+        const inPlay = Math.floor(now / MAINTENANCE_INTERVAL_MS) % enrichmentMultiplier === 0 ? await runtime.inPlayOdds?.poll(signal) : null;
         if (inPlay && (inPlay.requests > 0 || inPlay.changed > 0)) log({ event: "in-play-odds", ...inPlay });
       } catch (error) { log({ event: "in-play-odds-failed", reason: reason(error) }); }
+      if (signal.aborted) break;
       const reviewPollers = now - pollerCheckedAt >= POLLER_REVIEW_MS;
       if (reviewPollers) pollerCheckedAt = now;
       if (reviewPollers || owned.poller?.stopped) {
@@ -284,6 +298,7 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           }
         } catch (error) { log({ event: "result-poller-failed", reason: reason(error) }); }
       }
+      if (signal.aborted) break;
       if (reviewPollers || owned.details?.stopped) {
         try {
           const current = await runtime.liveMatchPoller(enrichmentMultiplier);
@@ -298,14 +313,16 @@ async function maintain(runtime: LiveRuntime, signal: AbortSignal, rebuild: () =
           }
         } catch (error) { log({ event: "live-details-failed", reason: reason(error) }); }
       }
+      if (signal.aborted) break;
       try {
         let settled = 0;
-        for (let batch = 0; batch < 10; batch++) {
-          const receipts = await runtime.settlement.reconcile(100); settled += receipts.length;
+        for (let batch = 0; batch < 10 && !signal.aborted; batch++) {
+          const receipts = await runtime.settlement.reconcile(100, signal); settled += receipts.length;
           if (receipts.length < 100) break;
         }
         if (settled > 0) log({ event: "settled", fixtures: settled });
       } catch (error) { log({ event: "settlement-failed", reason: reason(error) }); }
+      if (signal.aborted) break;
       try { await runtime.cache.reconcile(); } catch (error) { log({ event: "cache-reconcile-failed", reason: reason(error) }); }
       const finishedAt = Date.now();
       if (finishedAt - heartbeatAt >= POLLER_REVIEW_MS) {
@@ -426,8 +443,29 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
     const storedOdds = (runtime.preMatchBatch ? Promise.resolve(null) : runtime.odds.projectAuthorizedStored()).then((result) => {
       if (result) log({ event: "odds-retained-projected", ...result });
     }, (error) => log({ event: "odds-retained-projection-failed", reason: reason(error) }));
-    const tasks = [...workers, enrichmentWorker, storedOdds, schedulePreMatchBatches(runtime, stop, log),
-      maintain(runtime, stop, () => epoch.abort(), log, localFootball).finally(() => epoch.abort())];
+    const pending = new Set<string>();
+    const track = (stage: string, task: Promise<unknown>) => {
+      pending.add(stage);
+      return task.finally(() => {
+        pending.delete(stage);
+        if (stop.aborted) log({ event: "football-shutdown-stage", stage });
+      });
+    };
+    const tasks = [...workers.map((worker, index) => track(`worker-${index}`, worker)),
+      track("enrichment", enrichmentWorker), track("stored-odds", storedOdds),
+      track("batch-scheduler", schedulePreMatchBatches(runtime, stop, log)),
+      track("maintenance", maintain(runtime, stop, () => epoch.abort(), log, localFootball).finally(() => epoch.abort()))];
+    let shutdownTimer: ReturnType<typeof setInterval> | undefined;
+    const reportShutdown = () => {
+      log({ event: "football-shutdown-waiting", stages: [...pending].join(",") });
+    };
+    const onStop = () => {
+      reportShutdown();
+      shutdownTimer = setInterval(reportShutdown, 10_000);
+      shutdownTimer.unref();
+    };
+    if (stop.aborted) onStop();
+    else stop.addEventListener("abort", onStop, { once: true });
     let failed = false;
     try { await Promise.all(tasks); }
     catch (error) {
@@ -435,7 +473,12 @@ export async function runLive(policy: RuntimePolicy, signal: AbortSignal, log: (
       epoch.abort();
       await Promise.allSettled(tasks);
       log({ event: "football-worker-restarting", reason: reason(error) });
-    } finally { await runtime.close().catch(() => {}); }
+    } finally {
+      await track("database-close", runtime.close()).catch(() => {});
+      stop.removeEventListener("abort", onStop);
+      clearInterval(shutdownTimer);
+      if (stop.aborted) log({ event: "football-shutdown-complete" });
+    }
     if (failed) await pause(MAINTENANCE_INTERVAL_MS, signal);
   }
 }
