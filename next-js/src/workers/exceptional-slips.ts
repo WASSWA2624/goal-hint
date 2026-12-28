@@ -4,7 +4,7 @@ import { bestSlipPublicationOpen, bestSlipGenerationWindow } from "../domain/bes
 import { getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds } from "../domain/calendar.ts";
 import { assertOperationAllowed, getRuntimePolicy } from "../server/config/runtime-policy.ts";
 import { createDatabase, DatabaseRuntime } from "../server/database/client.ts";
-import { evidenceFingerprint } from "../server/evidence/evidence-input.ts";
+import { inspectPreMatchForecastJobs } from "../server/live/pre-match-batch-runtime.ts";
 import { loadOwnerApprovals, ownerEvidenceVerifier } from "../server/live/live-approvals.ts";
 import { approvedOddsDisplay } from "../server/odds/public-odds-policy.ts";
 import { discoverPools } from "../server/slips/automatic-cohort.ts";
@@ -12,7 +12,7 @@ import { publishVerified } from "../server/slips/automatic-publication.ts";
 import { bookingTargets } from "../server/slips/bookmaker-targets.ts";
 
 // The owner authorized a single late publication on this date for BetPawa Uganda.
-const day = parseReportingDate("2026-12-28");
+const day = parseReportingDate("2026-12-29");
 const args = process.argv.slice(2);
 if (args.length !== 1 || !["--discover", "--preview", "--apply"].includes(args[0]!)) throw new Error("Choose --discover, --preview or --apply.");
 const apply = args[0] === "--apply";
@@ -33,15 +33,18 @@ try {
   const now = () => at + Math.floor(performance.now() - started);
   const target = (await database.query(tx => bookingTargets(tx, "UG"))).find(item => item.country === "UG" && item.providerKey === "betpawa");
   if (!target) throw new Error("The verified Uganda target is unavailable.");
-  const context = { database, competitionIds: policy.choices.competitionIds, verifyPublicOdds, day,
-    runId: evidenceFingerprint({ kind: "owner-authorized-late-publication", day }),
-    deadline: Math.min(getReportingDayBounds(day).endExclusive, at + 2 * 3_600_000), now, staged: false, storedOnly: !discover, targetId: target.id };
+  const run = await database.query(tx => tx.dailyRun.findUnique({
+    where: { eatDate_slotHour: { eatDate: new Date(day), slotHour: 0 } }, select: { id: true },
+  }));
+  if (!run || !(await inspectPreMatchForecastJobs(database, run.id)).ready) throw new Error("No accepted forecast batch.");
+  const context = { database, competitionIds: policy.choices.competitionIds, verifyPublicOdds, day, runId: run.id,
+    deadline: Math.min(getReportingDayBounds(day).endExclusive, at + 2 * 3_600_000), now, staged: true, retrySearch: true, storedOnly: !discover, targetId: target.id };
   const pools = await discoverPools(context);
   if (discover) {
     console.log(JSON.stringify({ event: "dated-discovery", day, pools: pools.map(pool => ({ country: pool.target.country,
       eligible: pool.selections.length, partialCoverage: pool.partialCoverage })) }));
   } else {
-    const result = await publishVerified(context, pools, { preview: !apply, reconcileFailed: true });
+    const result = await publishVerified(context, pools, { preview: !apply });
     console.log(JSON.stringify({ event: "dated-publication", mode: apply ? "apply" : "preview", ...result }));
   }
 } finally { await database.disconnect(); }

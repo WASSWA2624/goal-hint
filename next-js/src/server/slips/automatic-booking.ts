@@ -29,7 +29,7 @@ const oddsValue = z.union([z.string(), z.number()]);
 const requestPick = z.object({ event_id: z.string().min(1), key: z.string().min(1), odds: oddsValue });
 const resolvedPick = z.object({ status: z.literal("resolved"), bookable: z.literal(true),
   canonical: z.literal(true), confidence: z.literal("exact"),
-  event: z.object({ id: z.string().min(1), home: z.string(), away: z.string(), league: z.string(), kickoff: z.string() }),
+  event: z.object({ id: z.string().min(1), home: z.string(), away: z.string(), league: z.string().optional(), kickoff: z.string().optional() }),
   market: z.object({ key: z.string(), period: z.literal("full"), sport: z.literal("football"), stat: z.literal("goals"),
     kind: z.string(), subject: z.string(), line: z.union([z.string(), z.number()]).nullish() }),
   outcome: z.object({ canonical: z.string(), odds: oddsValue }),
@@ -72,9 +72,9 @@ function matchesResolvedMarket(result: z.infer<typeof resolvedPick>, selection: 
   const line = "line" in binding ? binding.line : undefined;
   // Direct event-ID bookings can omit all descriptive event fields. exactPicks
   // has already bound the ID to a unique, verified discovery occurrence.
-  const idOnly = [event.home, event.away, event.league, event.kickoff].every(value => value === "");
+  const idOnly = !event.home && !event.away && !event.league && !event.kickoff;
   return (idOnly || sameEvent({ home: selection.homeTeam.name, away: selection.awayTeam.name,
-    league: selection.competition.name, kickoffAt: selection.kickoffAt }, event, bookmaker))
+    league: selection.competition.name }, event, bookmaker))
     && market.key === binding.key && market.kind === binding.key.split(":")[3] && market.subject === binding.key.split(":").at(-1)
     && (line === undefined ? market.line == null || market.line === "" : market.line != null && Number(market.line) === Number(line))
     && !!binding.outcome && normalizeProviderOutcome(outcome.canonical) === normalizeProviderOutcome(binding.outcome);

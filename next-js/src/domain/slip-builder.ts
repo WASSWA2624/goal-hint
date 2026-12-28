@@ -204,7 +204,9 @@ function parseSlipInterval(values: Map<string, string>): SlipDateTimeInterval | 
 }
 
 export function generatedSlipCriteria(criteria: SlipCriteria): SlipCriteria {
-  return { ...criteria, probMin: Math.max(criteria.probMin, minimumGeneratedLegProbability * 100) };
+  const probMin = Math.max(criteria.probMin, minimumGeneratedLegProbability * 100);
+  if (criteria.probMax < probMin) fail("probMax", "invalid-probability-range");
+  return { ...criteria, probMin };
 }
 
 export function parseSlipCriteria(input: FeedParameters, today: string): SlipCriteria {

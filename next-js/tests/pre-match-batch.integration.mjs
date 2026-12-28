@@ -6,7 +6,7 @@ import { inspectPreMatchForecastJobs } from "../src/server/live/pre-match-batch-
 import { completedBatchFixtureFilter } from "../src/server/slips/slip-cohort.ts";
 import { MysqlServerUnavailableError, startIsolatedMysql } from "./helpers/mysql-instance.mjs";
 
-test("daily readiness and discovery exclude failed, unpriced and unrelated jobs on MySQL", { timeout: 180_000 }, async t => {
+test("daily readiness requires prices while discovery includes linked unpriced forecasts on MySQL", { timeout: 180_000 }, async t => {
   let instance, connection, publisher;
   try { instance = await startIsolatedMysql(); }
   catch (error) { if (!(error instanceof MysqlServerUnavailableError)) throw error; t.skip(error.message); return; }
@@ -40,8 +40,8 @@ test("daily readiness and discovery exclude failed, unpriced and unrelated jobs 
     publisher = await mariadb.createConnection({ host: "127.0.0.1", port: instance.port, user: "staged_reader", database: instance.databaseName });
     const database = { query: operation => operation({ $queryRaw: (parts, ...values) => publisher.query(parts.join("?"), values) }) };
     const inspect = () => inspectPreMatchForecastJobs(database, "run", 2);
-    const discover = async () => {
-      const filter = completedBatchFixtureFilter("run");
+    const discover = async (catalogue = false) => {
+      const filter = completedBatchFixtureFilter("run", catalogue);
       const rows = await publisher.query(`SELECT f.id FROM FootballFixture f JOIN PredictionCycle c ON c.id=f.activeCycleId
         JOIN PredictionSet rp ON rp.id=c.currentSetId WHERE rp.runId=? ${filter.sql} ORDER BY f.id`, ["run", ...filter.values]);
       return rows.map(row => row.id);
@@ -56,6 +56,7 @@ test("daily readiness and discovery exclude failed, unpriced and unrelated jobs 
     await connection.query("DELETE FROM ProviderOddsSnapshot WHERE fixtureId='f2'");
     assert.equal((await inspect()).ready, 1);
     assert.deepEqual(await discover(), ["f1"]);
+    assert.deepEqual(await discover(true), ["f1", "f2"]);
     await connection.query("INSERT INTO ProviderOddsSnapshot VALUES ('f2',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 2 DAY)");
     assert.equal((await inspect()).ready, 2);
     assert.deepEqual(await discover(), ["f1", "f2"]);

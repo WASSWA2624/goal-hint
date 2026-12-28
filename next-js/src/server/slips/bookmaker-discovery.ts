@@ -13,7 +13,7 @@ const market = z.object({ key: z.string(), sport: z.literal("football"), period:
   canonical: z.literal(true), subject: z.string(), kind: z.string(), line: z.union([z.string(), z.number()]).nullish(),
   outcomes: z.array(outcome), display: z.string().optional() });
 const eventSchema = z.object({ event_id: z.string().min(1).max(160), home: z.string(), away: z.string(),
-  league: z.string(), kickoff: z.string(), live: z.boolean(), bookable: z.boolean(), markets: z.array(z.unknown()).optional(),
+  league: z.string().optional(), kickoff: z.string().optional(), live: z.boolean(), bookable: z.boolean(), markets: z.array(z.unknown()).optional(),
   markets_complete: z.boolean().optional(), truncated: z.boolean().optional() });
 type Event = z.infer<typeof eventSchema>;
 const pageSchema = z.object({ events: z.array(eventSchema).max(200), has_more: z.boolean(),
@@ -28,47 +28,49 @@ export const unknownFinding = (reason: string): Finding => ({ status: "unverifie
 
 // Only accept reviewed provider spellings within the source competition.
 const names = new Map<string, Map<string, string>>();
-function competition(name: string, providerName: string, teams: Record<string, string>) {
-  names.set(normalizeDiscoveryName(name), new Map(Object.entries({ ...teams, "": providerName })
-    .map(([key, value]) => [normalizeDiscoveryName(key), normalizeDiscoveryName(value)] as const)));
+function competition(name: string, teams: Record<string, string>) {
+  const key = normalizeDiscoveryName(name);
+  const aliases = names.get(key) ?? new Map<string, string>();
+  for (const [source, target] of Object.entries(teams)) aliases.set(normalizeDiscoveryName(source), normalizeDiscoveryName(target));
+  names.set(key, aliases);
 }
-competition("Primera Divisi\u00f3n", "Primera Division, Apertura", {
+competition("Primera Divisi\u00f3n", {
   "LD Alajuelense": "Liga Deportiva Alajuelense"
 });
-competition("Serie B", "Serie B", {
+competition("Serie B", {
   Modena: "Modena FC", Palermo: "Palermo FC", Catanzaro: "US Catanzaro", Empoli: "Empoli FC",
   Arezzo: "SS Arezzo", "Vicenza Virtus": "L.R. Vicenza", Sudtirol: "FC Sudtirol Bolzano",
   Carrarese: "Carrarese Calcio", Benevento: "Benevento Calcio", Mantova: "Mantova 1911",
   Padova: "Calcio Padova", Cremonese: "US Cremonese", Ascoli: "Ascoli Calcio 1898",
   Cesena: "Cesena FC", Pisa: "Pisa SC", Sampdoria: "Sampdoria Genoa",
 });
-competition("Thai League 1", "Thai League 1", {
+competition("Thai League 1", {
   Ratchaburi: "Ratchaburi FC", "Rasi Salai United": "Rasisalai United", "Sisaket United": "Sisaket United FC",
   Pattani: "Pattani FC", "Lamphun Warrior": "Lamphun Warriors FC",
 });
-competition("Thai League 2", "Thai League 2", {
+competition("Thai League 2", {
   "Khon Kaen United": "Khon Kaen United FC", Uttaradit: "Uttaradit Saksiam FC",
   Satun: "PT Satun FC", Songkhla: "Songkhla FC",
 });
-competition("Division 1", "Division 1", {
+competition("Division 1", {
   "Dibba Al-Fujairah": "Dibba Al Fujairah", "Al Urooba": "Al Urooba (UAE)", "Dubai City": "Dubai City FC",
   Ittifaq: "AL Ittifaq", "Al Fujairah SC": "Fujairah FC", "Al Taee": "Al-Tai", "Al-Raed": "Al-Raed Club",
 });
-competition("Division 2", "Second Division", { "Al Najoom": "AL Nojoom FC" });
-competition("Liga 1", "Liga 1", { "Bhayangkara FC": "Bhayangkara Presisi Lampung FC", Persita: "Persita Tangerang",
+competition("Division 2", { "Al Najoom": "AL Nojoom FC" });
+competition("Liga 1", { "Bhayangkara FC": "Bhayangkara Presisi Lampung FC", Persita: "Persita Tangerang",
   "Pusamania Borneo": "Borneo Samarinda", "Persepam Madura Utd": "Madura United" });
-competition("A-League Women", "A-League, Women", {
+competition("A-League Women", {
   "Melbourne City W": "Melbourne City FC Women",
   "Sydney FC W": "Sydney FC Women"
 });
-competition("A-League", "A-League", {
+competition("A-League", {
   "Melbourne City": "Melbourne City FC",
   "Auckland": "Auckland FC",
   "Adelaide United": "Adelaide United FC",
   "Sydney": "Sydney FC",
   "Macarthur": "Macarthur FC"
 });
-competition("Segunda Liga", "Liga Portugal 2", {
+competition("Segunda Liga", {
   "Chaves": "GD Chaves",
   "Torreense": "SCU Torreense",
   "Felgueiras 1932": "FC Felgueiras 1932",
@@ -76,15 +78,15 @@ competition("Segunda Liga", "Liga Portugal 2", {
   "Farense": "SC Farense",
   "Portimonense": "Portimonense SAD"
 });
-competition("C-League", "Cambodian Premier League", {
+competition("C-League", {
   "Phnom Penh Crown": "Phnom Penh Crown FC",
   "Angkor Tiger": "Angkor Tiger FC"
 });
-competition("Premiership", "Premiership", {
+competition("Premiership", {
   "Heart Of Midlothian": "Heart of Midlothian FC",
   "Hibernian": "Hibernian FC"
 });
-competition("Premier League", "Premier League", {
+competition("Premier League", {
   "Welayta Dicha": "Wolaita Dicha SC",
   "Fasil Ketema": "Fasil Kenema SC",
   "Coventry": "Coventry City",
@@ -103,7 +105,7 @@ competition("Premier League", "Premier League", {
   "Ghazl El Mehalla": "Ghazl El Mahallah", "Al Ahly": "AL Ahly SC (EGY)",
   "Al Ittihad": "Al Ittihad Alexandria Club", "Olympic El Qanah": "El Qanah FC", "Petrojet": "Suez Petrojet"
 });
-competition("Jupiler Pro League", "Pro League", {
+competition("Jupiler Pro League", {
   "Anderlecht": "RSC Anderlecht",
   "St. Truiden": "St. Truidense VV",
   "Genk": "KRC Genk",
@@ -113,26 +115,26 @@ competition("Jupiler Pro League", "Pro League", {
   "KV Mechelen": "Yellow-Red KV Mechelen",
   "Zulte Waregem": "SV Zulte Waregem"
 });
-competition("Ligue 1", "Ligue 1", {
+competition("Ligue 1", {
   "Club Africain": "Africain",
   "CS Hammam-Lif": "Club S Hammam-Lif"
 });
-competition("Super League", "Super League", {
+competition("Super League", {
   "Melaka": "Melaka FC"
 });
-competition("FAW Championship", "Cymru Championship South", {
+competition("FAW Championship", {
   "Caerphilly Athletic": "Caerphilly Athletic FC"
 });
-competition("Championship", "Championship", {
+competition("Championship", {
   "Dundela": "Dundela FC",
   "H&W Welders": "Harland And Wolff Welders"
 });
-competition("Primeira Liga", "Liga Portugal", {
+competition("Primeira Liga", {
   "Santa Clara": "Santa Clara Azores",
   "Estrela": "Estrela Amadora", "Maritimo": "Maritimo Madeira", "GIL Vicente": "Gil Vicente Barcelos",
   "Arouca": "FC Arouca", "Nacional": "Nacional da Madeira"
 });
-competition("Botola Pro", "Botola", {
+competition("Botola Pro", {
   "Amal Tiznit": "Union Sportif Amal Tiznit",
   "Raja Casablanca": "Raja Casablanca Athletic",
   "Widad T\u00e9mara": "Wydad Temara",
@@ -141,37 +143,73 @@ competition("Botola Pro", "Botola", {
   "Renaissance Berkane": "Rs Berkane"
 });
 
-competition("Non League Premier - Isthmian", "Isthmian League, Pr. Div", {
+competition("Non League Premier - Isthmian", {
   "Maldon & Tiptree": "Maldon and Tiptree FC", Whyteleafe: "AFC Whyteleafe", "St Albans City": "St. Albans City",
 });
-competition("National League", "National League", {
+competition("National League", {
   "Sutton Utd": "Sutton United", Southend: "Southend United", Scunthorpe: "Scunthorpe United",
   Worthing: "Worthing FC", "Aldershot Town": "Aldershot Town FC", Carlisle: "Carlisle United",
   Hartlepool: "Hartlepool United", Altrincham: "Altrincham FC", Barrow: "Barrow AFC", Woking: "Woking FC",
   "AFC Hornchurch": "Hornchurch FC", "Boreham Wood": "Boreham Wood FC", Gateshead: "Gateshead FC",
   Tamworth: "Tamworth FC", "Kidderminster Harriers": "Kidderminster Harriers FC",
 });
-competition("National League - South", "National League South", {
+competition("National League - South", {
   "Dagenham & Redbridge": "Dagenham and Redbridge FC", "Maidstone Utd": "Maidstone United FC",
   Maidenhead: "Maidenhead United FC", "Walton & Hersham": "Walton and Hersham FC", Horsham: "Horsham FC",
   Farnborough: "Farnborough FC", Braintree: "Braintree Town FC", Dover: "Dover Athletic FC",
   "Ebbsfleet United": "Ebbsfleet United FC", Torquay: "Torquay United", Salisbury: "Salisbury FC",
   "Hampton & Richmond": "Hampton & Richmond Borough",
 });
-competition("National League - North", "National League North", {
+competition("National League - North", {
   "Bedford Town": "Bedford Town Football Club", "Spennymoor Town": "Spennymoor Town FC", Chorley: "Chorley FC",
   Southport: "Southport FC", Chester: "Chester FC", Hereford: "Hereford FC", Buxton: "Buxton FC",
   Radcliffe: "Radcliffe FC", "Harborough Town": "Harborough Town FC", Morecambe: "Morecambe FC", Marine: "Marine FC",
   Macclesfield: "Macclesfield FC", "Brackley Town": "Brackley Town FC",
 });
-competition("NPFL", "NPFL", {
+competition("NPFL", {
   "Doma United": "Doma United FC", "Abia Warriors": "Abia Warriors FC", "Sporting Lagos": "Sporting Lagos FC",
   "Enugu Rangers": "Enugu Rangers International FC", "Inter Lagos": "Inter Lagos FC", "Niger Tornadoes": "Niger Tornadoes FC",
 });
-competition("Premi\u00e8re Division", "Ligue 1", { Djoliba: "Djoliba AC", Bakaridjan: "AS Bakaridjan" });
+competition("Premi\u00e8re Division", { Djoliba: "Djoliba AC", Bakaridjan: "AS Bakaridjan" });
 
-// The source combines two divisions. Bind the provider division to both
-// ordered names so a generic competition alias cannot join the wrong side.
+competition("Premier League", {
+  Leeds: "Leeds United", Tottenham: "Tottenham Hotspur", Brighton: "Brighton & Hove Albion",
+  "El Geish": "Talaea El Gaish", "Asyut Petrol": "Asyut Petroleum", Masr: "Zed FC", "Future FC": "Modern Sport FC",
+});
+competition("Championship", {
+  Blackburn: "Blackburn Rovers", Lincoln: "Lincoln City", Derby: "Derby County", Bolton: "Bolton Wanderers",
+  Norwich: "Norwich City", Charlton: "Charlton Athletic", Swansea: "Swansea City", QPR: "Queens Park Rangers",
+  Wolves: "Wolverhampton Wanderers", "West Brom": "West Bromwich Albion", Preston: "Preston North End",
+  Birmingham: "Birmingham City", Cardiff: "Cardiff City", "West Ham": "West Ham United",
+});
+competition("League One", {
+  Luton: "Luton Town", Bradford: "Bradford City", Doncaster: "Doncaster Rovers", "Leyton Orient": "Leyton Orient London",
+  Leicester: "Leicester City", Plymouth: "Plymouth Argyle", Huddersfield: "Huddersfield Town", Wigan: "Wigan Athletic",
+  Wycombe: "Wycombe Wanderers", Peterborough: "Peterborough United",
+});
+competition("League Two", {
+  "Accrington ST": "Accrington Stanley", Rotherham: "Rotherham United", Colchester: "Colchester United",
+  Crewe: "Crewe Alexandra", Tranmere: "Tranmere Rovers", Grimsby: "Grimsby Town", Oldham: "Oldham Athletic",
+  Shrewsbury: "Shrewsbury Town", Northampton: "Northampton Town", Cheltenham: "Cheltenham Town", York: "York City",
+});
+competition("National League", { "Forest Green": "Forest Green Rovers" });
+competition("National League - North", { "Darlington 1883": "Darlington FC" });
+competition("Primeira Liga", { "Casa Pia": "Casa Pia Lisbon", Benfica: "SL Benfica" });
+competition("Division 1", {
+  "Al Bukayriyah": "Al Bukiryah", "Al Okhdood": "Al-Okhdood Club", "Al Orubah": "Al-Orobah", "Al Wehda Club": "Al-Wehda FC",
+});
+competition("Division 2", { "Mudhar Club": "Mudhar" });
+competition("Pro League", { Khorfakkan: "Khor Fakkan Club", "Al Nasr": "Al-Nasr Dubai CSC", Ajman: "Ajman Club" });
+competition("League", { "Al Hussein": "Al Hussein Irbid", "Al Wihdat": "Al Wehdat", "Al Jazeera": "AL Jazeera Club Amman" });
+competition("Ligue 1", { "T\u00e9mouchent": "CR Temouchent" });
+competition("Ligue 2", {
+  Mostaganem: "ES Mostaganem", Khroub: "AS Khroub", "RC Arba": "RC Arbaa", "Sidi Benali": "Irb Sidi M Hamed Benali",
+  Tiaret: "JSM Tiaret", "Hussein Dey": "NA Hussein Dey",
+});
+competition("Iraqi League", { Mosul: "AL Mosul SC" });
+competition("Ligat Ha'al", { "Ironi Kiryat Shmona": "Hapoel Ironi Kiryat Shmona FC", "Hapoel Katamon": "Hapoel Jerusalem FC" });
+
+// These aliases are specific to an ordered pair across two divisions.
 const ligaAlef = new Map([
   ["ironi nesher/hapoel beit shean", ["Israel Liga Alef North", "Ironi Nesher", "Hapoel Beit Shean Mesilot"]],
   ["tzeirey tira/maccabi kiryat malachi", ["Israel Liga Alef South", "Tzeirey Tira FC", "Maccabi Ironi Kiryat Malakhi"]],
@@ -179,20 +217,31 @@ const ligaAlef = new Map([
   ["maccabi ashdod/hapoel azor", ["Israel Liga Alef South", "Maccabi Ironi Ashdod F.C.", "Hapoel Azur"]],
 ]);
 
-export function sameEvent(fixture: Pick<DiscoveryFixture, "home" | "away" | "league" | "kickoffAt">,
-  event: Pick<Event, "home" | "away" | "league" | "kickoff">, bookmaker: string) {
-  const competition = normalizeDiscoveryName(fixture.league);
-  const aliases = bookmaker === "betpawa" ? names.get(competition) : undefined;
-  const division = bookmaker === "betpawa" && competition === "liga alef"
-    ? ligaAlef.get(normalizeDiscoveryName(fixture.home) + "/" + normalizeDiscoveryName(fixture.away)) : undefined;
-  const matches = (source: string, received: string, league = false) => {
-    const name = normalizeDiscoveryName(source), actual = normalizeDiscoveryName(received);
-    return !!name && (name === actual || aliases?.get(league ? "" : name) === actual);
+// Team labels vary across feeds. Keep squad, gender, age and location tokens.
+function teamName(value: string) {
+  return normalizeDiscoveryName(value).normalize("NFKD").replace(/\p{M}/gu, "")
+    .replace(/[.'\u2019]/gu, "").replace(/&/gu, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+    .replace(/\butd\b/gu, "united").replace(/^(?:afc|fc|sc) | (?:afc|fc|sc)$/gu, "");
+}
+
+type Teams = Pick<DiscoveryFixture, "home" | "away" | "league">;
+function teamAliases(fixture: Teams, bookmaker: string) {
+  if (bookmaker !== "betpawa") return [];
+  const league = normalizeDiscoveryName(fixture.league);
+  const home = normalizeDiscoveryName(fixture.home), away = normalizeDiscoveryName(fixture.away);
+  const division = league === "liga alef" ? ligaAlef.get(home + "/" + away) : undefined;
+  const aliases = names.get(league);
+  return [division?.[1] ?? aliases?.get(home), division?.[2] ?? aliases?.get(away)];
+}
+
+/** The fixture day scopes the search. Only the two ordered teams identify the event. */
+export function sameEvent(fixture: Teams, event: Pick<Event, "home" | "away">, bookmaker: string) {
+  const [homeAlias, awayAlias] = teamAliases(fixture, bookmaker);
+  const matches = (source: string, alias: string | undefined, received: string) => {
+    const name = teamName(source), actual = teamName(received);
+    return !!name && !!actual && (name === actual || !!alias && teamName(alias) === actual);
   };
-  const exact = matches(fixture.home, event.home) && matches(fixture.away, event.away) && matches(fixture.league, event.league, true);
-  const divided = division?.every((name, i) => normalizeDiscoveryName(name) === normalizeDiscoveryName([event.league, event.home, event.away][i]!));
-  return (exact || !!divided)
-    && /(?:Z|[+-]\d\d:\d\d)$/u.test(event.kickoff) && Date.parse(event.kickoff) === fixture.kickoffAt;
+  return matches(fixture.home, homeAlias, event.home) && matches(fixture.away, awayAlias, event.away);
 }
 
 export function matchedEvent(fixture: DiscoveryFixture, events: Event[], bookmaker = "") {
@@ -284,15 +333,14 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
   if (!fixtures.length || fixtures.length > 20) throw new RangeError("Invalid discovery batch");
   const market_filter = filters(fixtures.flatMap(f => f.keys));
   // A two-team text query can miss a listed event when the bookmaker uses a
-  // different spelling. Search by a team only. Verification still requires
-  // the complete ordered pair, competition, kickoff and a unique result.
+  // different spelling. Search by a team, then require a unique ordered pair.
   const term = (name: string) => name.replace(/^(AFC|FC|SC) /u, "").replace(/ (AFC|United|Town|City|Utd|FC|SC)$/u, "").trim();
   const queryText = (f: DiscoveryFixture) => {
     if (bookmaker !== "betpawa") return f.home + " vs " + f.away;
     const home = term(f.home), away = term(f.away);
     return (home.length >= away.length ? home : away) || f.home;
   };
-  const queries = fixtures.map(f => ({ q: queryText(f), ...(bookmaker !== "betpawa" && { league: f.league }),
+  const queries = fixtures.map(f => ({ q: queryText(f),
     from: new Date(f.kickoffAt).toISOString().slice(0, 10), to: new Date(f.kickoffAt + 86_400_000).toISOString().slice(0, 10), limit: 10 }));
   const search = async (batch: typeof queries) => {
     const result = searchSchema.safeParse(await call("discovery", "/events/search", batch.length,
@@ -345,11 +393,9 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
   const retries: { fixture: DiscoveryFixture; query: Query }[] = [];
   for (const [index, fixture] of fixtures.entries()) {
     const query = queries[index]!;
-    if (!await inspect(fixture, query, pages[index]) || bookmaker !== "betpawa" || !fixture.priority.size) continue;
-    const aliases = names.get(normalizeDiscoveryName(fixture.league));
+    if (!await inspect(fixture, query, pages[index])) continue;
     const primary = normalizeDiscoveryName(query.q);
-    const other = [aliases?.get(normalizeDiscoveryName(fixture.home)), aliases?.get(normalizeDiscoveryName(fixture.away)),
-      term(fixture.home), term(fixture.away)].find(name => name && normalizeDiscoveryName(name) !== primary);
+    const other = [...teamAliases(fixture, bookmaker), term(fixture.home), term(fixture.away)].find(name => name && normalizeDiscoveryName(name) !== primary);
     if (other) retries.push({ fixture, query: { ...query, q: other } });
   }
   if (!fallbackStop && retries.length) {

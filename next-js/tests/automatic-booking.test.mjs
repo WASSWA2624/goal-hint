@@ -44,8 +44,8 @@ test("complete catalogue, ordered fixtures and exact native outcomes", () => {
   const f = fixture(1), e = event(f);
   assert.equal(keys.length, 62);
   assert.equal(matchedEvent(f, [e]), e);
-  for (const other of [{ ...e, home: e.away, away: e.home }, { ...e, league: "Other" },
-    { ...e, kickoff: new Date(kickoffAt + 1000).toISOString() }, { ...e, live: true }]) assert.equal(matchedEvent(f, [other]), undefined);
+  for (const other of [{ ...e, home: e.away, away: e.home }, { ...e, home: e.home + " U21" },
+    { ...e, away: e.away + " Women" }, { ...e, live: true }]) assert.equal(matchedEvent(f, [other]), undefined);
   assert.equal(matchedEvent(f, [e, e]), undefined);
   const exact = matchMarkets(e, keys);
   assert.equal(exact.size, 62);
@@ -177,7 +177,10 @@ test("one booking identity, immutable claims and repriced codes require the same
   assert.equal(verifiedCode({ ...live, target: "different" }, request, s), null);
   assert.equal(verifiedCode({ ...live, selections_count: 1 }, request, s), null);
   const right = live.picks[1];
-  for (const replacement of [{ ...right, event: { ...right.event, kickoff: new Date(kickoffAt + 60_000).toISOString() } },
+  const relabelled = { ...right, event: { ...right.event, home: right.event.home + " FC", league: "Other",
+    kickoff: new Date(kickoffAt + 60_000).toISOString() } };
+  assert.equal(verifiedCode({ ...live, picks: [live.picks[0], relabelled] }, request, s), success.code);
+  for (const replacement of [{ ...right, event: { ...right.event, home: "Wrong team" } },
     { ...right, market: { ...right.market, subject: "away" } },
     { ...right, outcome: { canonical: "away", odds: right.outcome.odds } }])
     assert.equal(verifiedCode({ ...live, picks: [live.picks[0], replacement] }, request, s), null);
@@ -355,7 +358,7 @@ test("country visibility, half-open Kampala deadlines and stored filter round tr
 test("BetPawa validates aliases locally and fills missing markets for every exact event", async () => {
   const fixtures = [{ ...fixture(1), home: "Melbourne City", away: "Auckland", league: "A-League" }, fixture(2)];
   const first = { ...event(fixtures[0]), home: "Melbourne City FC", away: "Auckland FC" };
-  assert.equal(matchedEvent(fixtures[0], [first], "other"), undefined);
+  assert.equal(matchedEvent(fixtures[0], [first], "other"), first);
   assert.equal(matchedEvent(fixtures[0], [first, event(fixtures[0])], "betpawa"), undefined);
   assert.equal(matchedEvent(fixtures[0], [{ ...first, away: "Auckland FC Youth" }], "betpawa"), undefined);
   const events = [first, event(fixtures[1])];
@@ -389,8 +392,10 @@ test("BetPawa retries a missing exact event using a reviewed alias and leaves am
   assert.ok([...results.get(second.fixtureId).values()].every(result => result.status === "unverified"));
 });
 
-test("reviewed 28 December aliases still require matching competition and kickoff", () => {
+test("ordered team aliases accept different competition labels and start times but reject ambiguous fixtures", () => {
   const pairs = [
+    ["Tottenham", "Brighton", "Premier League", "Tottenham Hotspur FC", "Brighton and Hove Albion"],
+    ["Derby", "Sheffield Utd", "Championship", "Derby County", "Sheffield United FC"],
     ["Sydney", "Macarthur", "A-League", "Sydney FC", "Macarthur FC"],
     ["Arema FC", "Persita", "Liga 1", "Arema FC", "Persita Tangerang"],
     ["Pusamania Borneo", "Persepam Madura Utd", "Liga 1", "Borneo Samarinda", "Madura United"],
@@ -400,16 +405,17 @@ test("reviewed 28 December aliases still require matching competition and kickof
     const source = { ...fixture(1), home, away, league };
     const found = { ...event(source), home: providerHome, away: providerAway };
     assert.equal(matchedEvent(source, [found], "betpawa"), found);
-    assert.equal(matchedEvent(source, [{ ...found, league: "Different league" }], "betpawa"), undefined);
-    assert.equal(matchedEvent(source, [{ ...found, kickoff: new Date(kickoffAt + 60_000).toISOString() }], "betpawa"), undefined);
+    const renamed = { ...found, league: "Different league", kickoff: new Date(kickoffAt + 60_000).toISOString() };
+    assert.equal(matchedEvent(source, [renamed], "betpawa"), renamed);
+    assert.equal(matchedEvent(source, [found, renamed], "betpawa"), undefined);
     assert.equal(matchedEvent(source, [found, found], "betpawa"), undefined);
   }
 });
 
 test("exact eligibility, confidence ties and whole-slip probability outrank price and count", () => {
   const build = selections => automaticChunk(day, scope.band, at, { target, selections, partialCoverage: false }, new Set(), () => true, 1);
-  const edge = { ...pick(1), probability: 0.85 };
-  assert.equal(build([{ ...edge, probability: 0.849999 }, { ...edge, bookingQuote: undefined }]).slips.length, 0);
+  const edge = { ...pick(1), probability: 0.80 };
+  assert.equal(build([{ ...edge, probability: 0.799999 }, { ...edge, bookingQuote: undefined }]).slips.length, 0);
   assert.equal(build([edge]).slips.length, 1);
   const high = { ...pick(2, "4.80"), probability: .88, confidence: 51 };
   const reliable = { ...pick(3), probability: .88, confidence: 92 };
@@ -568,11 +574,10 @@ test("BetPawa listings use reviewed competition-specific names and require the e
   const results = pairs.map(([, , , league, home, away], i) => {
     const source = fixtures[i], item = { ...event(source), league, home, away };
     assert.equal(matchedEvent(source, [item], "betpawa"), item);
-    for (const patch of [{ league: "Another competition" }, { home: away, away: home }, { live: true },
-      { kickoff: new Date(kickoffAt + 1).toISOString() }, { league: league.endsWith("North") ? "Israel Liga Alef South" : "Israel Liga Alef North" }]) {
+    for (const patch of [{ home: away, away: home }, { live: true }, { home: home + " Reserves" }]) {
       assert.equal(matchedEvent(source, [{ ...item, ...patch }], "betpawa"), undefined);
     }
-    assert.equal(matchedEvent(source, [item], "another-book"), undefined);
+    if (source.home === "Torquay") assert.equal(matchedEvent(source, [item], "another-book"), undefined);
     return { events: [item], has_more: false, total: 1 };
   });
   const found = await discoverBatch(async (action, path, count, body) => {

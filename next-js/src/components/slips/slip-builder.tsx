@@ -115,11 +115,13 @@ function currentDateInZone(zone: string) {
   return getDateInTimeZone(utcInstantFromEpochMilliseconds(Date.now()), zone);
 }
 
-function setExactKickoff(parameters: URLSearchParams, draft: SlipInputs, zone: string) {
-  for (const field of groupFields.kickoff) parameters.delete(field);
-  parameters.set("start", `${draft.dateFrom}T${draft.timeFrom}`);
-  parameters.set("end", `${draft.dateTo}T${draft.timeTo}`);
-  parameters.set("tz", zone);
+function builderParameters(draft: SlipInputs, zone: string | undefined, reuse: boolean) {
+  const parameters = new URLSearchParams({ reuse: reuse ? "1" : "0", build: "1", tz: zone ?? publicPolicy.reportingTimeZone });
+  if (draft.availability) parameters.set("availability", draft.availability);
+  for (const field of slipInputFields) if (!isDateTimeField(field)) parameters.set(field, draft[field] ?? "");
+  parameters.set("start", [draft.dateFrom, draft.timeFrom].join("T"));
+  parameters.set("end", [draft.dateTo, draft.timeTo].join("T"));
+  return parameters;
 }
 
 function issueGroup(issue: BuilderIssue | null): CriteriaGroup | null {
@@ -168,11 +170,15 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
       const saved = sessionStorage.getItem("goal-hint:auto-builder-url");
       if (!window.location.search && saved) {
         const url = new URL(saved, window.location.origin);
-        if (url.origin === window.location.origin && url.pathname === builderHref(locale) && url.searchParams.get("build") === "1")
-          router.replace(url.pathname + url.search, { scroll: false });
+        if (url.origin === window.location.origin && url.pathname === builderHref(locale) && url.searchParams.get("build") === "1") {
+          const parameters = new URLSearchParams(url.search);
+          parameters.delete("configuration");
+          if (generatedSlipCriteria(parseSlipCriteria(parameters, today)).dateTo >= today)
+            router.replace(url.pathname + url.search, { scroll: false });
+        }
       }
     } catch { /* The default Builder remains available without session storage. */ }
-  }, [locale, router]);
+  }, [locale, router, today]);
   const enhanced = useSyncExternalStore(subscribeNever, clientReady, serverReady);
   const formRef = useRef<HTMLFormElement>(null), errorRef = useRef<HTMLParagraphElement>(null), resultsRef = useRef<HTMLElement>(null);
   const [selectedConfiguration, setSelectedConfiguration] = useState<ConfigurationChoice | null>(() => configurationId ? { id: configurationId } : null);
@@ -195,13 +201,11 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     queueMicrotask(() => {
       if (!active) return;
       try {
-        const saved = JSON.parse(sessionStorage.getItem("goal-hint:auto-builder") ?? "null") as { draft?: SlipInputs; parameters?: string; reuse?: boolean } | null;
-        const savedUrl = sessionStorage.getItem("goal-hint:auto-builder-url");
-        const currentUrl = window.location.pathname + window.location.search;
-        if ((!window.location.search || savedUrl === currentUrl) && saved?.draft && saved.parameters && typeof saved.reuse === "boolean" &&
-          slipInputFields.every(field => saved.draft?.[field] === undefined || typeof saved.draft[field] === "string")) {
+        const saved = JSON.parse(sessionStorage.getItem("goal-hint:auto-builder") ?? "null") as { parameters?: string } | null;
+        if (!window.location.search && saved?.parameters) {
           const parsed = generatedSlipCriteria(parseSlipCriteria(new URLSearchParams(saved.parameters), today));
-          setDraft(saved.draft); setAppliedCriteria(parsed); setMarketDraft(slipMarketFilterDraft(parsed)); setReuse(saved.reuse);
+          if (parsed.dateTo < today) throw new RangeError("Expired Builder session");
+          setDraft(criteriaDraft(parsed)); setAppliedCriteria(parsed); setMarketDraft(slipMarketFilterDraft(parsed)); setReuse(parsed.reuse);
           setKickoffZone(parsed.interval?.zone);
         }
       } catch { /* Invalid or unavailable session storage leaves the initial criteria intact. */ }
@@ -213,24 +217,18 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     if (!restoredDraft) return;
     try {
       const parameters = serializeSlipCriteria(appliedCriteria);
-      setSlipMarketFilterParameters(parameters, marketDraft);
-      sessionStorage.setItem("goal-hint:auto-builder", JSON.stringify({ draft, parameters: parameters.toString(), reuse }));
+      sessionStorage.setItem("goal-hint:auto-builder", JSON.stringify({ parameters: parameters.toString() }));
     }
     catch { /* Session storage is optional. */ }
-  }, [restoredDraft, draft, appliedCriteria, marketDraft, reuse]);
+  }, [restoredDraft, appliedCriteria]);
   const missingKickoff = groupFields.kickoff.find((name) => !draft[name]?.trim());
   const marketsId = `${prefix}-markets`, advancedId = `${prefix}-advanced`;
   const currentParameters = useMemo(() => {
     if (!signedIn || missingKickoff) return null;
     try {
-      const parameters = new URLSearchParams();
-      if (draft.availability) parameters.set("availability", draft.availability);
-      for (const field of slipInputFields) parameters.set(field, draft[field] ?? "");
+      const parameters = builderParameters(draft, kickoffZone, reuse);
       if (commitNumericParameters(parameters)) return null;
-      setExactKickoff(parameters, draft, kickoffZone ?? publicPolicy.reportingTimeZone);
       setSlipMarketFilterParameters(parameters, marketDraft);
-      parameters.set("reuse", reuse ? "1" : "0");
-      parameters.set("build", "1");
       const prepared = generatedSlipCriteria(parseSlipCriteria(parameters, today));
       return canonicalSlipConfigurationParameters(serializeSlipCriteria(prepared).toString(), today);
     } catch { return null; }
@@ -368,13 +366,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     }
   }
   function applyDialog(group: BuilderDialog) {
-    const parameters = serializeSlipCriteria(resetCriteria);
-    if (group === "advanced") {
-      if (draft.availability) parameters.set("availability", draft.availability);
-      for (const name of slipInputFields) parameters.set(name, draft[name] ?? "");
-      setExactKickoff(parameters, draft, kickoffZone ?? publicPolicy.reportingTimeZone);
-    }
-    parameters.set("reuse", reuse ? "1" : "0"); parameters.set("build", "1");
+    const parameters = group === "advanced" ? builderParameters(draft, kickoffZone, reuse) : serializeSlipCriteria(resetCriteria);
     const validation = validateCriteria(parameters, group === "advanced");
     if ("issue" in validation) {
       setError(validation.issue);
@@ -383,16 +375,16 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     }
     clearDialogIssue(group);
     if (group === "advanced") {
+      setDraft(criteriaDraft(validation.criteria));
       setAppliedCriteria(validation.criteria);
-      try { sessionStorage.setItem("goal-hint:auto-builder", JSON.stringify({ draft, parameters: serializeSlipCriteria(validation.criteria).toString(), reuse })); }
-      catch { /* Storage is optional. */ }
       setKickoffZone(validation.criteria.interval?.zone);
       setSelectedConfiguration(draftConfiguration);
       setFeedbackKey((current) => current + 1); snapshot.current = null;
       const params = serializeSlipCriteria(validation.criteria);
-      const changedPreset = draftConfiguration?.id !== selectedConfiguration?.id ||
-        !!draftConfiguration && params.toString() !== serializeSlipCriteria(appliedCriteria).toString();
-      if (changedPreset || resetPending.current) {
+      const changedCriteria = params.toString() !== serializeSlipCriteria(appliedCriteria).toString();
+      const changedPreset = draftConfiguration?.id !== selectedConfiguration?.id || !!draftConfiguration && changedCriteria;
+      if (changedPreset || resetPending.current || changedCriteria) {
+        try { sessionStorage.removeItem("goal-hint:auto-builder-url"); } catch { /* Storage is optional. */ }
         setClearedResult(receivedResult);
         if (draftConfiguration) params.set("configuration", draftConfiguration.id);
         if (changedPreset || window.location.search) window.history.replaceState(null, "", `${action}?${params}`);
@@ -404,7 +396,6 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   }
   function resetDialog(group: BuilderDialog) {
     if (group === "advanced") {
-      try { sessionStorage.removeItem("goal-hint:auto-builder-url"); } catch { /* Storage is optional. */ }
       setFeedbackKey((current) => current + 1);
       setKickoffZone(undefined); setDraft(resetDraft); setReuse(resetCriteria.reuse);
       setDraftConfiguration(null);
@@ -417,10 +408,9 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || entryState !== "ready" || premiumOnly) return;
-    const parameters = new URLSearchParams();
-    new FormData(event.currentTarget).forEach((value, key) => { if (typeof value === "string") parameters.append(key, value); });
-    const configuration = parameters.get("configuration");
-    parameters.delete("configuration");
+    // The filter dialog can be closed or portalled. Build with the same state that Apply validated.
+    const parameters = builderParameters(draft, kickoffZone, reuse);
+    const configuration = selectedConfiguration?.id;
     const validation = validateCriteria(parameters, true);
     if ("issue" in validation) {
       setError(validation.issue);
@@ -431,7 +421,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     }
     const next = serializeSlipCriteria(validation.criteria);
     if (next.toString() !== serializeSlipCriteria(appliedCriteria).toString()) setAppliedCriteria(validation.criteria);
-    if (slipConfigurationIdSchema.safeParse(configuration).success) next.set("configuration", configuration!);
+    if (configuration && slipConfigurationIdSchema.safeParse(configuration).success) next.set("configuration", configuration);
     next.set("build", "1"); setError(null); setFeedbackKey((current) => current + 1); trackEvent("slip_build");
     const href = `${action}?${next}`;
     try { sessionStorage.setItem("goal-hint:auto-builder-url", href); } catch { /* Storage is optional. */ }

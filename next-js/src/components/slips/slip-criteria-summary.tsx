@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from "react";
+import { availabilityLabels } from "@/domain/bookmaker-availability";
 import { parseReportingDate } from "@/domain/calendar";
 import { fullDayKickoffTime } from "@/domain/kickoff-time";
 import { formatOddsHundredths } from "@/domain/odds";
@@ -41,6 +42,7 @@ export const SlipCriteriaSummary = memo(function SlipCriteriaSummary({ criteria,
     <Setting field="matches" label={m.text("slips.selectionsRange")} value={range(criteria.teamsMin, criteria.teamsMax)} />
     <Setting field="individual-odds" label={m.text("slips.individualOdds")} value={range(criteria.oddsMin, criteria.oddsMax, formatOddsHundredths)} />
     <Setting field="probability" label={m.text("slips.summary.pickProbability")} value={range(criteria.probMin, criteria.probMax, percent)} />
+    {criteria.availability && <Setting field="availability" label="Bookmaker availability" value={availabilityLabels[criteria.availability]} />}
     <Setting field="reuse" label={m.text("slips.summary.reuseLabel")}
       value={m.text(criteria.reuse ? "slips.summary.reuseEnabled" : "slips.summary.reuseDisabled")} />
     <Setting field="kickoff" label={m.text("slips.summary.kickoffLabel")} value={kickoff} />

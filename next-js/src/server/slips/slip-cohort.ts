@@ -48,12 +48,13 @@ function preMatchSlipEligibility(asOf: number, leadMs = 0) {
 
 /** Verify the linked forecast. Catalogue discovery checks each sealed offer,
  * including markets outside the launch price projection. */
-export function completedBatchFixtureFilter(runId: string) {
-  return Prisma.sql`AND EXISTS (
+export function completedBatchFixtureFilter(runId: string, catalogue = false) {
+  const linked = Prisma.sql`AND EXISTS (
     SELECT 1 FROM RunFixture entry JOIN DurableJob job ON job.id=entry.jobId AND job.refreshRunId=entry.runId
       AND job.refreshFixtureId=entry.fixtureId AND job.refreshCycleId=entry.cycleId
     WHERE entry.runId=${runId} AND entry.fixtureId=f.id AND entry.cycleId=c.id AND entry.jobId=rp.jobId
-      AND job.state='succeeded') AND EXISTS (
+      AND job.state='succeeded')`;
+  return catalogue ? linked : Prisma.sql`${linked} AND EXISTS (
     SELECT 1 FROM ProviderOddsSnapshot price JOIN FixtureOddsState state ON state.fixtureId=price.fixtureId
     WHERE price.fixtureId=f.id AND state.withdrawnAt IS NULL AND price.retrievedAt<f.kickoff
       AND price.retainUntil>=UTC_TIMESTAMP(3))`;
@@ -143,15 +144,14 @@ export function createStoredSlipCohort(options: Readonly<{
       const eligibility = preMatchSlipEligibility(asOf, context.minimumKickoffLeadMs);
       const quoteFloor = new Date(asOf - preMatchOddsFreshMs);
       // Keep forecast-only fixtures from using the Builder read budget. Exact outcomes still require a sealed quote.
-      const currentOdds = allBookmakerPrices || context.catalogue ? Prisma.sql`AND EXISTS (
+      const currentOdds = allBookmakerPrices ? Prisma.sql`AND EXISTS (
         SELECT 1 FROM FixtureOddsState odds WHERE odds.fixtureId=f.id AND odds.withdrawnAt IS NULL
           AND odds.lastRetrievedAt BETWEEN ${quoteFloor} AND ${new Date(asOf)}
           AND (odds.lastProviderUpdatedAt IS NULL OR odds.lastProviderUpdatedAt BETWEEN ${quoteFloor} AND odds.lastRetrievedAt))`
         : Prisma.empty;
       const requiredRun = context.forecastRunId ? Prisma.sql`AND rp.runId=${context.forecastRunId}` : Prisma.empty;
-      // A completed batch may contain abstentions and unpriced fixtures. Only
-      // successful jobs with attached prices can enter bookmaker discovery.
-      const completedBatchFixture = batchRunId ? completedBatchFixtureFilter(batchRunId) : Prisma.empty;
+      // Discovery can check unpriced fixtures. Generating a leg still requires an exact, current source offer.
+      const completedBatchFixture = batchRunId ? completedBatchFixtureFilter(batchRunId, context.catalogue) : Prisma.empty;
       // Prefilter the strict cohort before hydration. The reader still verifies the audited decision and exact quotes.
       const officialOnly = context.catalogue ? Prisma.empty : batchRunId ? Prisma.sql`AND EXISTS (
         SELECT 1 FROM OfficialBestPickRevision decision WHERE decision.revisionId=rp.id AND decision.decidedAt=rp.publishedAt

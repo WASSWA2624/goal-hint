@@ -20,17 +20,24 @@ type Fixture = { fixtureId: string; kickoffAt: number | null };
 type Snapshot = Record<string, { kickoffAt: number; prices: AvailabilityIndex }>;
 const empty: Snapshot = {};
 
-export function useAvailability(fixtures: readonly Fixture[]) {
-  const key = [...new Set(fixtures.map(f => f.fixtureId))].sort().join(",");
+export function useAvailability(fixtures: readonly Fixture[], scope?: {
+  bookmakers?: readonly string[] | undefined; bookmakerCountry?: string | undefined;
+}) {
+  const idsKey = [...new Set(fixtures.map(f => f.fixtureId))].sort().join(",");
+  const selection = scope?.bookmakers?.length ? new URLSearchParams({
+    bookmakers: [...scope.bookmakers].sort().join(","), bookmakerCountry: scope.bookmakerCountry ?? "",
+  }).toString() : "";
+  const key = idsKey ? idsKey + "?" + selection : "";
   const [result, setResult] = useState<{ key: string; snapshot: Snapshot }>();
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
     async function read() {
       const snapshot: Snapshot = {};
-      const ids = key.split(",");
+      const ids = idsKey.split(",");
       for (let start = 0; start < ids.length; start += 100) {
-        const params = new URLSearchParams(ids.slice(start, start + 100).map(id => ["id", id]));
+        const params = new URLSearchParams(selection);
+        for (const id of ids.slice(start, start + 100)) params.append("id", id);
         const response = await fetch("/api/bookmakers/availability?" + params, { cache: "no-store", signal: controller.signal });
         if (!response.ok) break;
         Object.assign(snapshot, await response.json());
@@ -41,7 +48,7 @@ export function useAvailability(fixtures: readonly Fixture[]) {
       if (!controller.signal.aborted) setResult({ key, snapshot });
     });
     return () => controller.abort();
-  }, [key]);
+  }, [key, idsKey, selection]);
   const snapshot = result?.key === key ? result.snapshot : empty;
   function check(fixture: Fixture, family: string, selection: string) {
     const entry = snapshot[fixture.fixtureId];

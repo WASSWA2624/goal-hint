@@ -72,7 +72,7 @@ Enhanced numeric controls preserve typing, deletion and pasted drafts and report
 | Number of slips | 5 requested, with supplied counts from 1 through 100. A submitted blank count is invalid. The returned count can be smaller. |
 | Total odds | 5.00–10.00 by default. The minimum field requires a value. With a supplied minimum, an omitted or blank maximum means Any. Inclusive bounds compare the exact product, with equal values specifying an exact target. |
 | Individual odds | Minimum 1.01 with no default maximum. Odds-filter inputs accept up to two decimal places. Quotes can retain up to four, and displayed totals round half-up after comparison. |
-| Pick probability | 75%–100% by default. The inclusive bounds apply individually to each pick and accept 0%–100% to three decimal places. Current Local Engine picks use the requested bounds. A provisional provider fallback or an older score-distribution extension retains its source floor. |
+| Pick probability | 80%–100% by default. The inclusive bounds apply individually to each pick. A lower minimum is raised to 80%. Current Local Engine picks use the requested bounds. A provisional provider fallback or an older score-distribution extension retains its source floor. |
 | Whole-slip probability | The ordinary form leaves it unrestricted. Restrictive `totalProbMin` or `totalProbMax` requires a qualified joint model. The controls appear with an approved model or when a URL supplies those fields. |
 | Matches per slip | One minimum with an unrestricted maximum by default. Supplied counts are whole numbers and any maximum must be at least the minimum. Available distinct fixtures and search bounds limit the build. |
 | Reuse Matches | Off by default. Every slip contains distinct fixtures. Off also prevents reuse across the returned set. On allows a fixture to appear in multiple different slips. |
@@ -120,7 +120,7 @@ Approved tipsters and authorized administrators can manage booking codes, set th
 
 The [shared actions](../next-js/src/components/slips/tipster-builder-actions.tsx) save before confirmed publication and retain the saved ID if publication fails. The [publication transaction](../next-js/src/server/tipsters/tipster-service.ts) locks the tipster profile and counts publication rows by publication time from Kampala midnight up to the next midnight. Both modes share the configured daily limit, normally three. Drafts and generation do not count. Auto Build keeps its existing request limit of 100 generated slips and its default of five.
 
-Auto Build applies an 85% minimum forecast probability before searching its candidate pool. Stored or linked filters with a lower minimum inherit the floor. Builder uses the qualified whole-slip estimator when enabled and its conservative probability ranking otherwise.
+Auto Build applies an 80% minimum forecast probability before searching its candidate pool. Stored or linked filters with a lower minimum inherit the floor. A maximum below it is invalid. Apply, Save and Build use the same filter values. Applying changed criteria clears stale results, and the session restores only applied criteria with a current or future end date. Per-pick criteria are checked before limiting the stored cohort. Builder uses the qualified whole-slip estimator when enabled and its conservative probability ranking otherwise.
 
 ## Manual Tipster Build
 
@@ -141,7 +141,7 @@ uses all eligible outcomes. Reset restores the current day's upcoming window. A 
 The shared [Markets picker](../next-js/src/components/ui/catalogue-market-picker.tsx)
 is configured for one choice across the settlement-supported
 [Tipster catalogue](../next-js/src/domain/tipster-market-catalogue.ts). **Add to Slip** lists
-62 outcomes in eight searchable groups. Each row shows the outcome name,
+62 outcomes in eight searchable groups before filters. The picker enforces the accepted market, pick, probability, confidence, odds and bookmaker filters for each outcome. The availability endpoint accepts the same optional list of up to 50 active bookmaker IDs and country as the feed. Named bookmakers filter support while preserving the source odds. Only the default-bookmaker mode substitutes the verified price. Each row shows the outcome name,
 the exact decimal price, probability and confidence out of 100 where available.
 A dash marks a missing value. The selection remains editable when a price is
 missing. Apply

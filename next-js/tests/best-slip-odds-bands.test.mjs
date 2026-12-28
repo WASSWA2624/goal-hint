@@ -19,8 +19,8 @@ import { getPublicationDeadline, getReportingDate, getReportingDayBounds, parseR
 
 import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipGenerationWindow } from '../src/domain/best-slip-publication-hour.ts';
 
-test('authorized late publication is limited to 27 and 28 December', () => {
-  for (const date of ['2026-12-27', '2026-12-28']) {
+test('authorized late publication is limited to 27 through 29 December', () => {
+  for (const date of ['2026-12-27', '2026-12-28', '2026-12-29']) {
     const day = parseReportingDate(date);
     const end = getReportingDayBounds(day).endExclusive;
     assert.equal(bestSlipPublicationOpen(day, Date.parse(`${date}T12:00:00+03:00`)), true);
@@ -28,7 +28,7 @@ test('authorized late publication is limited to 27 and 28 December', () => {
     assert.equal(bestSlipPublicationOpen(day, end), false);
     assert.equal(bestSlipGenerationOpen(day, bestSlipGenerationWindow(day).endExclusive), false);
   }
-  for (const date of ['2026-12-26', '2026-12-29']) {
+  for (const date of ['2026-12-26', '2026-12-30']) {
     const ordinary = parseReportingDate(date);
     assert.equal(bestSlipPublicationOpen(ordinary, bestSlipGenerationWindow(ordinary).endExclusive), false);
   }
@@ -149,23 +149,23 @@ test('supervised loop keeps checking the next Kampala half-hour without a filled
 
 const eligibleSelection = (id, options = {}) => pricedEditorialSelection(id, { probability: 0.85, ...options });
 
-test('Best Slips enforces the strict per-selection 85 percent minimum', () => {
+test('Best Slips enforces the strict per-selection 80 percent minimum', () => {
   const model = { calibrationReference: 'synthetic', correlationReference: 'synthetic',
     validFrom: now - 1000, validUntil: now + 86_400_000,
     estimate: (selections) => Math.min(...selections.map(({ probability }) => probability)) };
   const selections = [
     eligibleSelection(1, { odds: '1.6041', probability: 0.72 }),
-    eligibleSelection(2, { odds: '1.60', probability: 0.849999 }),
+    eligibleSelection(2, { odds: '1.60', probability: 0.799999 }),
     eligibleSelection(3, { odds: '1.6042', probability: 0.72 }),
     ...Array.from({ length: 3 }, (_, index) => eligibleSelection(index + 4, { odds: '1.60', probability: 0.66 })),
   ];
   const result = buildDailyBestSlips(today, '1.5-5', model, now, { selections }, new Set());
   assert.equal(result.slips.length, 0);
-  const exact = [eligibleSelection(7, { odds: '1.60', probability: 0.85 }),
-    eligibleSelection(8, { odds: '1.60', probability: 0.85 })];
+  const exact = [eligibleSelection(7, { odds: '1.60', probability: 0.80 }),
+    eligibleSelection(8, { odds: '1.60', probability: 0.80 })];
   const accepted = buildDailyBestSlips(today, '1.5-5', model, now, { selections: exact }, new Set());
   assert.equal(accepted.slips.length, 1);
-  assert.ok(accepted.slips[0].selections.every(({ probability }) => probability === 0.85));
+  assert.ok(accepted.slips[0].selections.every(({ probability }) => probability === 0.80));
   assert.equal(bestSlipOddsBandFor(accepted.slips[0].totalOdds), '1.5-5');
 });
 

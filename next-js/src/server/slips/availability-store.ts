@@ -54,6 +54,29 @@ export async function availabilityRows(tx: Prisma.TransactionClient, occurrences
   return rows.filter(row => +row.kickoff === times.get(row.fixtureId) && row.footballDay.toISOString().slice(0, 10) === row.kickoff.toISOString().slice(0, 10));
 }
 
+/** The same any-of scope as the feed. A different bookmaker cannot stand in for a selected one. */
+export async function selectedAvailability(tx: Prisma.TransactionClient, occurrences: readonly Occurrence[], country: string,
+  bookmakers: readonly string[], at: number) {
+  const byFixture = new Map<string, AvailabilityIndex>();
+  if (!occurrences.length || !bookmakers.length) return byFixture;
+  const times = new Map(occurrences.map(f => [f.fixtureId, f.kickoffAt]));
+  const rows = await tx.$queryRaw<(Pick<BookmakerAvailability, "fixtureId" | "kickoff" | "marketKey" | "pickKey" | "price" | "checkedAt">
+    & { bookmaker: string })[]>(Prisma.sql`SELECT av.fixtureId,av.kickoff,av.marketKey,av.pickKey,av.price,av.checkedAt,b.name bookmaker
+    FROM BookmakerAvailability av JOIN BookmakerVerification v ON v.id=av.targetId
+    JOIN Bookmaker b ON b.manageBetCodesKey=v.providerKey AND b.active=TRUE
+    WHERE av.targetId ${targetPredicate(country, bookmakers)} AND av.status='supported'
+      AND av.fixtureId IN (${Prisma.join([...times.keys()])}) AND av.version=${availabilityVersion}
+      AND av.footballDay=DATE(av.kickoff) AND av.checkedAt<=${new Date(at)} AND av.expiresAt>${new Date(at)}
+    ORDER BY av.checkedAt DESC,av.targetId,b.id`);
+  for (const row of rows) {
+    if (+row.kickoff !== times.get(row.fixtureId)) continue;
+    const index = byFixture.get(row.fixtureId) ?? {};
+    index[discoveryKey(row)] ??= { bookmaker: row.bookmaker, status: "supported", price: row.price, checkedAt: +row.checkedAt };
+    byFixture.set(row.fixtureId, index);
+  }
+  return byFixture;
+}
+
 export async function readAvailability(tx: Prisma.TransactionClient, occurrences: readonly Occurrence[], country: string | null | undefined, at: number) {
   const [target] = await bookingTargets(tx, country ?? null);
   const byFixture = new Map<string, AvailabilityIndex>();

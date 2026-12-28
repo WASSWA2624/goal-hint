@@ -6,9 +6,11 @@ import { startLiveRefresh } from "../src/domain/live-refresh.ts";
 import { defaultSlipCriteria, generatedSlipCriteria } from "../src/domain/slip-builder.ts";
 import { earliestSlipKickoff } from "../src/domain/slip-kickoff-order.ts";
 
-test("Auto Build retains explicit stricter limits and raises weaker limits to 85%", () => {
+test("Auto Build retains explicit stricter limits and raises weaker limits to 80%", () => {
   const defaults = defaultSlipCriteria("2026-12-28");
-  assert.equal(generatedSlipCriteria(defaults).probMin, 85);
+  assert.equal(generatedSlipCriteria(defaults).probMin, 80);
+  assert.throws(() => generatedSlipCriteria({ ...defaults, probMax: 79.999 }), { field: "probMax" });
+  assert.equal(generatedSlipCriteria({ ...defaults, probMax: 80 }).probMax, 80);
   assert.equal(generatedSlipCriteria({ ...defaults, probMin: 93 }).probMin, 93);
   assert.equal(generatedSlipCriteria({ ...defaults, probMax: 82 }).probMax, 82);
 });

@@ -23,6 +23,7 @@ import { qualifiedEditorialSlipRevision, slipRevisionMatches } from "./slip-fore
 import { readSlipGoalExtensions } from "./slip-goal-forecast.ts";
 import { automaticProvider, ProviderStop } from "./automatic-provider.ts";
 
+const catalogueKeys = [...outcomeByKey.keys()];
 type Alternative = Omit<SlipSelection, "bookmaker" | "odds" | "oddsBasis">;
 type Fixture = DiscoveryFixture & { alternatives: Map<string, Alternative> };
 export type TargetPool = { target: BookingTarget; selections: SlipSelection[]; partialCoverage: boolean };
@@ -57,14 +58,13 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
     const { fixtureId } = record;
     const home = record.homeTeam.name, away = record.awayTeam.name, league = record.competition.name;
     const prices = quotes.get(fixtureId);
-    if (!home || !away || !league || !prices || prices.kickoffAt !== kickoffAt || !prices.bookmakers.some(book => book.offers.length)) continue;
-    const official = decisions.get(revisionId), alternatives = new Map<string, Alternative>(), keys = new Set<string>();
+    if (!home || !away || !league) continue;
+    const official = decisions.get(revisionId), alternatives = new Map<string, Alternative>();
     for (const pick of byRevision.get(revisionId) ?? []) {
       const key = discoveryKey(pick), item = outcomeByKey.get(key);
       if (!item || pick.probability === null) continue;
       const offer = exactOffer(prices, { fixtureId, kickoffAt }, item.marketKey, item.pickKey, at);
       if (!offer) continue;
-      keys.add(key);
       if (item.legacy && record.forecast?.markets.some(m => m.market.family === item.legacy!.family && m.outcome && m.outcome.status !== "pending")) continue;
       if (!ref || pick.source !== "local-engine" || pick.probability < automaticSlipMinimumProbability || !item.binding ||
         (runId || official) && official?.status !== "priced") continue;
@@ -75,7 +75,7 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
       if (qualifiedEditorialSlipRevision(candidate, revision, extension, at) &&
         slipRevisionMatches(candidate, revision ?? null, extension, at, { editorial: true })) alternatives.set(key, candidate);
     }
-    if (keys.size) fixtures.push({ fixtureId, kickoffAt, home, away, league, keys: [...keys], priority: new Set(alternatives.keys()), alternatives });
+    fixtures.push({ fixtureId, kickoffAt, home, away, league, keys: catalogueKeys, priority: new Set(alternatives.keys()), alternatives });
   }
   return fixtures;
 }
@@ -135,8 +135,12 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       const cached = await database.query(tx => availabilityRows(tx, fixtures, pool.target.id, now()));
       const present = new Set(cached.map(row => quoteKey(row.fixtureId, discoveryKey(row))));
       pool.hits += present.size;
-      const work = fixtures.filter(f => f.keys.some(key => !present.has(quoteKey(f.fixtureId, key))));
-      return { pool, work: work.sort((left, right) => Number(right.priority.size > 0) - Number(left.priority.size > 0)) };
+      const missing = (f: Fixture, key: string) => !present.has(quoteKey(f.fixtureId, key));
+      const work = fixtures.filter(f => f.keys.some(key => missing(f, key)));
+      // Avoid spending each short pass refreshing incomplete markets on the same fixtures.
+      const checked = new Set(cached.map(row => row.fixtureId));
+      const priority = (f: Fixture) => Number(!checked.has(f.fixtureId)) * 2 + Number([...f.priority].some(key => missing(f, key)));
+      return { pool, work: work.sort((left, right) => priority(right) - priority(left)) };
     }));
     for (let offset = 0; client && hasTime() && pending.some(({ pool, work }) => !pool.stop && work.length > offset); offset += 20) {
       for (const { pool, work } of pending) {
@@ -171,7 +175,7 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
   await context.checkpoint?.();
   if (!hasTime()) for (const pool of pools) pool.stop ||= "deadline";
   for (const pool of pools) console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: pool.target.country,
-    checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
+    fixtures: seen.size, checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
     partialCoverage: pool.partialCoverage, reason: pool.stop || (pool.partialCoverage ? "partial" : "complete"), runUsage: client?.totals }));
   return pools.map(({ target, selections, partialCoverage, stop }) => ({ target, selections, partialCoverage: partialCoverage || !!stop }));
 }

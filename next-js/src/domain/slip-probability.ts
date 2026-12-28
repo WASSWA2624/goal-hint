@@ -1,6 +1,6 @@
 import type { SlipSelection } from "./slip-builder.ts";
 
-export const minimumGeneratedLegProbability = 0.85;
+export const minimumGeneratedLegProbability = 0.8;
 
 /** Fréchet lower bound for all selections winning, without assuming independence. */
 export function slipProbabilityLowerBound(sumOfProbabilities: number, selectionCount: number): number {

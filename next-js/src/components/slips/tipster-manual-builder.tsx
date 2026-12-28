@@ -1,8 +1,7 @@
 "use client";
 
 import { AvailabilityText, AvailabilityWarning, useAvailability } from "@/components/ui/bookmaker-availability";
-import { feedAutomaticMarketGroups, feedPicksForMarketGroup } from "@/domain/feed-market-picks";
-import { filtersPublishedFeedOutcomes, probabilityFraction } from "@/domain/feed-query";
+import { manualMarketFilter } from "@/domain/manual-market-filter";
 
 import { earliestSlipKickoff } from "@/domain/slip-kickoff-order";
 import { useLiveRefresh } from "@/components/match/use-live-refresh";
@@ -484,7 +483,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, privateSlipId: i
   const [sessionKey, setSessionKey] = useState<string | null>(null);
   const [editor, setEditor] = useState<ManualFixture | null>(null), [editorChoice, setEditorChoice] = useState<FeedMarketPick | null>(null);
   const [pickerQuery, setPickerQuery] = useState(initialQuery);
-  const availability = useAvailability(editor && fullAccess ? [editor] : []);
+  const availability = useAvailability(editor && fullAccess ? [editor] : [], pickerQuery);
   const marketRequestId = useRef(0);
   const marketRequest = useRef<AbortController | null>(null);
   const [loadingMarkets, setLoadingMarkets] = useState(false);
@@ -593,26 +592,14 @@ export function TipsterManualBuilder({ draftId: initialDraftId, privateSlipId: i
   const fixturesById = useMemo(() => new Map(Object.entries(fixtureCache)), [fixtureCache]);
   const marketPrices = useMemo(() => new Map(editor?.manualPrices.map(price =>
     [price.marketFamily + ":" + price.outcome, price])), [editor]);
+  const filter = useMemo(() => manualMarketFilter(pickerQuery), [pickerQuery]);
   function marketOption(id: FeedMarketPick) {
     const entry = tipsterCatalogueByPick.get(id);
     const option = entry && marketPrices.get(entry.marketFamily + ":" + entry.outcome);
-    if (!editor || !option || !pickerQuery.availability) return option;
-    const evidence = availability.check(editor, option.marketFamily, option.outcome);
-    if (availability.pending || (evidence?.status ?? "unverified") !== pickerQuery.availability) return;
-    const odds = pickerQuery.availability === "supported" ? evidence?.price ?? null : option.odds;
-    const { probability, odds: bounds, minimumConfidence } = pickerQuery;
-    const min = probabilityFraction(probability.min);
-    if (option.probability == null || option.probability < min || probability.minExclusive && option.probability === min ||
-        option.probability > probabilityFraction(probability.max) ||
-        minimumConfidence !== undefined && (option.confidence ?? -1) < minimumConfidence ||
-        (pickerQuery.oddsRequired || pickerQuery.availability === "supported") && !odds ||
-        bounds && (!odds || Number(odds) < bounds.min / 100 || Number(odds) > bounds.max / 100)) return;
-    return { ...option, odds };
+    if (!editor || !option || pickerQuery.availability && availability.pending) return;
+    return filter(id, option, availability.check(editor, option.marketFamily, option.outcome));
   }
-  const requested = filtersPublishedFeedOutcomes(pickerQuery) ? new Set([...(pickerQuery.marketPicks ?? []),
-    ...[...(pickerQuery.marketAll ?? []), ...feedAutomaticMarketGroups(pickerQuery)].flatMap(feedPicksForMarketGroup)]) : null;
-  const availableIds = !pickerQuery.availability ? catalogueIds :
-    new Set([...catalogueIds].filter(id => (!requested || requested.has(id)) && marketOption(id)));
+  const availableIds = loadingMarkets || !editor ? catalogueIds : new Set([...catalogueIds].filter(id => marketOption(id)));
 
   function removePick(fixtureId: string) {
     setDraftDirty(true);
@@ -631,7 +618,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, privateSlipId: i
       homeTeam: editor.homeTeam.name ?? "Home team", awayTeam: editor.awayTeam.name ?? "Away team",
       competition: editor.competition.name ?? "Competition", country: editor.competition.country ?? null, marketFamily: choice.marketFamily, outcome: choice.outcome,
       line: choice.line ?? null, oddsDecimal: choice.odds, probability: choice.probability ?? null,
-      ...(pickerQuery.availability === "supported" && { defaultBookmakerPrice: true }) };
+      ...(pickerQuery.availability === "supported" && !pickerQuery.bookmakers?.length && { defaultBookmakerPrice: true }) };
     setError(null); setPicks(current => current.some(existing => existing.fixtureId === pick.fixtureId)
       ? current.map(existing => existing.fixtureId === pick.fixtureId ? pick : existing) : [...current, pick]);
     setDraftDirty(true);
@@ -641,7 +628,7 @@ export function TipsterManualBuilder({ draftId: initialDraftId, privateSlipId: i
     const fixture = fixturesById.get(pick.fixtureId);
     void openMarketPicker(fixture ?? { fixtureId: pick.fixtureId, kickoffAt: Date.parse(pick.kickoffAt) || null,
       homeTeam: { name: pick.homeTeam }, awayTeam: { name: pick.awayTeam }, competition: { name: pick.competition, country: pick.country ?? null },
-      forecast: null, cycleId: null });
+      forecast: null, cycleId: null }, initialQuery);
   }
 
   return <div aria-busy={busy || loadingMarkets || undefined}>
