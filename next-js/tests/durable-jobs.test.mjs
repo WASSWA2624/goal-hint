@@ -153,3 +153,10 @@ test('a transient renewal retry is attempted only once', async () => {
   assert.equal(await createJobWorker({ queue, registry, ownerId: jobTestHash('worker') }).runOnce(), true);
   assert.deepEqual(outcome, { renewals: 2, acknowledged: 0, retries: ['handler-failed'] });
 });
+
+test('a hung renewal cannot hold work open past the last confirmed lease', { timeout: 3000 }, async () => {
+  const { queue, outcome } = leaseQueue(() => new Promise(() => {}), 300);
+  const registry = jobTestRegistry(async () => assert.fail('unconfirmed lease'));
+  await createJobWorker({ queue, registry, ownerId: jobTestHash('worker') }).runOnce();
+  assert.deepEqual(outcome, { renewals: 1, acknowledged: 0, retries: ['lease-expired'] });
+});

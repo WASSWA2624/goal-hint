@@ -66,8 +66,12 @@ try:
                     if key and band_outcomes.get(key) != "published":
                         band_outcomes[key] = "published" if band.get("published", 0) > 0 else band.get("reason")
                 continue
-            if event.get("unavailableReason") == "deadline":
-                outcome = "deadline"
+            reason = event.get("unavailableReason")
+            if event.get("status") == "disabled":
+                outcome = "disabled"
+            elif reason in ("deadline", "cancelled", "activation-failed", "process-failed", "process-expired", "partial-coverage",
+                            "search-limited", "no-verified-default", "append-unavailable", "plan-missing"):
+                outcome = reason
             elif isinstance(event.get("stagedBandResults"), list) and event.get("status") in (
                 "published", "already-published", "no-qualifying"
             ):
@@ -85,7 +89,7 @@ if band_outcomes and outcome == "no-terminal-result":
     else:
         outcome = "no-terminal-result"
 print(json.dumps({"event": "best-slips-window-audit", "day": day, "outcome": outcome}))
-sys.exit(1 if outcome in ("deadline", "log-unavailable", "no-terminal-result") else 0)
+sys.exit(0 if outcome in ("published", "already-published", "no-qualifying") else 1)
 PY
 fi
 
@@ -144,7 +148,10 @@ web_profile="$HOME/goal-hint/standalone/.env.production"
 batch=$(/usr/bin/awk -F= '/^[[:space:]]*(export[[:space:]]+)?GOAL_HINT_PRE_MATCH_BATCH_ENABLED[[:space:]]*=/ {
   gsub(/[[:space:]"\047]/, "", $2); value=$2
 } END { print (value == "true" ? "true" : "false") }' "$web_profile" "$profile")
-if [[ "$mode" == --daily-window && "$batch" == false ]]; then exit 0; fi
+if [[ "$mode" == --daily-window && "$batch" == false ]]; then
+  printf '{"event":"best-slips-window","day":"%s","status":"disabled","reason":"pre-match-batch-disabled"}\n' "$eat_day"
+  exit 0
+fi
 compatible_web_profile=$(mktemp "$private/.publisher-web-profile.XXXXXXXX")
 trap 'rm -f -- "$compatible_web_profile"' EXIT
 # The stored publisher does not consume the site's payment or ShuleKeeper settings.

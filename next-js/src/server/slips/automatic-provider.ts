@@ -49,22 +49,25 @@ export function retryDelay(headers: Headers, at: number, retry: number) {
 /** Serialize admission, never network I/O. Count in fiftieths of a credit. A
  * timeout retains its reservation until there is affirmative billing evidence. */
 export function automaticProvider(database: DatabaseRuntime, day: string, runId: string, deadline: number,
-  { policy = getRuntimePolicy(), request = fetch, now = Date.now } = {}) {
+  { policy = getRuntimePolicy(), request = fetch, now = Date.now, signal }: {
+    policy?: ReturnType<typeof getRuntimePolicy>; request?: typeof fetch; now?: () => number; signal?: AbortSignal | undefined;
+  } = {}) {
   const apiKey = policy.secrets.manageBetCodesApiKey?.read();
   const budget = policy.choices.bookingBudget, month = day.slice(0, 7), footballDay = new Date(day);
   let account: z.infer<typeof usage> | undefined, nextAt = 0;
   const totals = { units: 0, credits: 0 };
-  const remaining = () => deadline - now();
+  const remaining = () => signal?.aborted ? 0 : deadline - now();
   async function wait(ms: number) {
     if (ms >= remaining()) throw new ProviderStop("deadline");
-    if (ms > 0) await sleep(ms);
+    if (ms > 0) await sleep(ms, undefined, { signal }).catch(() => { throw new ProviderStop("deadline"); });
   }
   async function send(path: string, body?: unknown, key?: string) {
     if (!apiKey) throw new ProviderStop("configuration");
     await wait(Math.max(0, nextAt - now()));
     try {
+      const timeout = AbortSignal.timeout(Math.min(25_000, Math.max(1, remaining())));
       const response = await request(apiOrigin + path, { cache: "no-store", redirect: "error",
-        signal: AbortSignal.timeout(Math.min(25_000, Math.max(1, remaining()))),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: { "X-API-Key": apiKey, "content-type": "application/json", ...(key && { "Idempotency-Key": key }) },
         ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }) });
       const limit = Number(response.headers.get("x-ratelimit-limit")) || account?.rate_limits.minute.limit || 10;
@@ -72,7 +75,7 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
       if (response.headers.get("x-ratelimit-remaining") === "0")
         nextAt = Math.max(nextAt, Number(response.headers.get("x-ratelimit-reset")) * 1000 || 0);
       return { response, result: await response.json() as unknown };
-    } catch { throw new ProviderStop("timeout"); }
+    } catch { throw new ProviderStop(signal?.aborted ? "inconclusive" : "timeout"); }
   }
   const forTarget = (target: BookingTarget): ProviderCall => async (action, path, units, body, key) => {
     if (!budget.daily || !budget.monthly) throw new ProviderStop("budget");
@@ -106,7 +109,7 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
       let reply;
       try { reply = await send(path, body, key); }
       catch (error) {
-        if (action === "book" || attempt >= 2) throw error;
+        if (action === "book" || signal?.aborted || attempt >= 2) throw error;
         await wait(retryDelay(new Headers(), now(), attempt));
         continue;
       }

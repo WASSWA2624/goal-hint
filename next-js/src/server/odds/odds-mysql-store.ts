@@ -33,7 +33,7 @@ const batchSchema = z.strictObject({
   receivedAt: instant, requestId: hash, slot: instant, date: z.iso.date().nullable(), contractVersion: z.string().min(1).max(64),
   reasons: z.array(z.string().regex(/^[a-z-]{1,64}$/u)).max(64), missingCoverage: z.array(z.string().max(128)).max(5_000),
   pages: z.array(provenanceSchema).max(1_000),
-  recovery: z.literal(true).optional(),
+  recovery: z.literal(true).optional(), frozen: z.literal(true).optional(),
   checkpoint: z.strictObject({ page: z.number().int().positive().max(1000), totalPages: z.number().int().positive() }).optional(),
   fixtures: z.array(z.strictObject({ externalId: z.number().int().positive(), observationHash: hash,
     quoteManifest: quoteManifestSchema.optional(), additionalQuoteManifests: z.array(quoteManifestSchema).max(200).optional(),
@@ -100,7 +100,6 @@ const places = (text: string, count: number) => { const [whole, fraction = ""] =
 const asNumber = (value: unknown) => typeof value === "bigint" ? Number(value) : Number(value);
 const asBoolean = (value: unknown) => value === true || value === 1 || value === 1n || value === "1";
 const time = (value: unknown) => value instanceof Date ? value.getTime() : oddsFail("invalid-state");
-const sameRow = (left: PriceRow, right: PriceRow) => evidenceFingerprint(left) === evidenceFingerprint(right);
 const totalGoalsBet = launchOddsMapping.find(({ family }) => family === "total-goals")!;
 
 type SealedRow = Readonly<{ id: string; body: unknown; validIntegrity: unknown }>;
@@ -197,8 +196,81 @@ export type StoredCurrentBookmakerQuotes = Readonly<{
 }>;
 type BookmakerFixture = Readonly<{ fixtureId: string; kickoffAt: number | null }>;
 
-/** Each group belongs to a bookmaker confirmed by this fixture's latest sealed import.
- * The same sealed snapshot may be reused when a new receipt reconfirms its exact values. */
+async function snapshotReceipts(tx: Tx, rows: readonly { batchId: string }[]) {
+  const receipts = new Map<string, VerifiedBatch>();
+  for (const ids of chunks([...new Set(rows.map(({ batchId }) => batchId))], 250)) {
+    const wanted = new Set(ids);
+    const bodies = historyBatchCache.prepare(Prisma.sql`id`, Prisma.sql`integrity`, Prisma.sql`body`,
+      (id) => wanted.has(id), (row) => indexedBatch(parsedBatch(row)), ids.length);
+    const pages = await tx.$queryRaw<CacheableSealedRow[]>(Prisma.sql`SELECT id,${bodies.body} AS body,integrity,
+      OCTET_LENGTH(CAST(body AS CHAR)) AS bodyBytes,integrity=SHA2(CAST(body AS CHAR),256) AS validIntegrity
+      FROM OddsImportBatch WHERE id IN (${Prisma.join(ids)})`);
+    for (const page of pages) receipts.set(page.id, bodies.read(page));
+  }
+  return receipts;
+}
+
+/** Serialized predecessor links take precedence over tied or out-of-order provider clocks. */
+function chainOrder<T extends { row: { id: string }; snapshot: { previousId?: string | null } | null }>(rows: T[]) {
+  const pending = new Map(rows.map(item => [item.row.id, item]));
+  const ordered: T[] = [];
+  for (const id of pending.keys()) {
+    const path: T[] = [];
+    let current = pending.get(id);
+    while (current) {
+      pending.delete(current.row.id);
+      path.push(current);
+      current = pending.get(current.snapshot?.previousId ?? "");
+    }
+    for (const item of path.reverse()) ordered.push(item);
+  }
+  return ordered;
+}
+
+type FrozenOffer = StoredOddsSnapshot & { batch: OddsBatchBody; receiptId: string; primaryBookmakerId: number };
+type Occurrence = { fixtureId: string; externalId: bigint | number; kickoff: Date };
+
+/** Receipt-backed labels in chain order. A later raw market can prove a missing
+ * line, but cannot supply a new value or observation clock for an existing one. */
+export async function frozenOffers(tx: Tx, fixtures: readonly Occurrence[], at: number, betIds?: readonly number[]) {
+  const occurrences = new Map(fixtures.map(row => [row.fixtureId, row]));
+  const rows = await tx.$queryRaw<(SealedRow & { batchId: string; fixtureId: string })[]>(Prisma.sql`SELECT
+    s.id,s.batchId,s.fixtureId,s.body,s.integrity=SHA2(CAST(s.body AS CHAR),256) AS validIntegrity
+    FROM ProviderOddsSnapshot s WHERE s.fixtureId IN (${Prisma.join([...occurrences.keys()])})
+      AND s.retrievedAt<=${new Date(at)} AND s.retainUntil>=${new Date(at)}
+      ${betIds ? Prisma.sql`AND s.betExternalId IN (${Prisma.join([...betIds])})` : Prisma.empty}
+    ORDER BY s.retrievedAt,s.id`);
+  const receipts = await snapshotReceipts(tx, rows);
+  const result = new Map<string, FrozenOffer[]>(), seen = new Set<string>();
+  for (const { row, snapshot } of chainOrder(rows.map(row => ({ row, snapshot: parsedSnapshot(row) })))) {
+    const fixture = occurrences.get(row.fixtureId)!, receipt = receipts.get(row.batchId);
+    const entry = receipt?.fixtures.get(Number(fixture.externalId)), primary = entry?.quoteManifest;
+    const { bookmakerId, betId, betName, retrievedAt, providerUpdatedAt } = snapshot;
+    if (!receipt || receipt.batch.kind !== "prices" || receipt.batch.status === "failed" || receipt.batch.recovery ||
+      !receipt.pages.has(retrievedAt) || entry?.outcome !== "apply" || primary?.kickoffAt !== +fixture.kickoff ||
+      snapshot.fixtureId !== row.fixtureId || retrievedAt >= +fixture.kickoff ||
+      providerUpdatedAt !== null && (providerUpdatedAt > retrievedAt || providerUpdatedAt < retrievedAt - preMatchOddsFreshMs)) continue;
+    const manifest = [primary, ...(entry.additionalQuoteManifests ?? [])].find(book => book.bookmakerId === bookmakerId);
+    if (manifest?.kickoffAt !== +fixture.kickoff ||
+      !manifest.bets.some(bet => bet.betId === betId && bet.betName === betName && bet.valuesHash === snapshot.valuesHash)
+      || snapshot.valuesHash !== oddsValuesHash(snapshot.values) || snapshot.id !== evidenceFingerprint({
+        fixtureId: row.fixtureId, bookmakerId, bookmakerName: snapshot.bookmakerName, betId, betName,
+        valuesHash: snapshot.valuesHash, previousId: snapshot.previousId })) continue;
+    const values = snapshot.values.filter(({ label, odd }) => {
+      const key = JSON.stringify([row.fixtureId, bookmakerId, betId, betName, label]);
+      if (seen.has(key) || !parseDecimalOdds(odd)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (values.length) {
+      const list = result.get(row.fixtureId) ?? [];
+      list.push({ ...snapshot, values, batch: receipt.batch, receiptId: row.batchId, primaryBookmakerId: primary.bookmakerId });
+      result.set(row.fixtureId, list);
+    }
+  }
+  return result;
+}
+
 async function storedBookmakerQuotes(tx: Tx, fixtures: readonly BookmakerFixture[], asOf: number,
   closing: boolean, betIds?: readonly number[]): Promise<ReadonlyMap<string, StoredCurrentBookmakerQuotes>> {
   const expectedKickoff = new Map(fixtures.flatMap(({ fixtureId, kickoffAt }) =>
@@ -223,80 +295,33 @@ async function storedBookmakerQuotes(tx: Tx, fixtures: readonly BookmakerFixture
     ORDER BY receivedAt DESC,id DESC LIMIT 1`;
   if (!catalogRow) return found;
   const catalog = new Map(parsedBatch(catalogRow).catalog.map(({ id, name }) => [id, name]));
-  const receipts = await tx.$queryRaw<SealedRow[]>(Prisma.sql`SELECT id,body,integrity=SHA2(CAST(body AS CHAR),256) AS validIntegrity
-    FROM OddsImportBatch WHERE id IN (${Prisma.join([...new Set(states.map(({ latestBatchId }) => latestBatchId))])})`);
-  const byReceipt = new Map(receipts.map((row) => {
-    const batch = parsedBatch(row);
-    return [row.id, { batch, fixtures: new Map(batch.fixtures.map((entry) => [entry.externalId, entry])),
-      checkedTimes: new Set(batch.pages.flatMap((page) => page.endpoint === "odds" && !page.fromCache ? [page.retrievedAt] : [])) }];
-  }));
-  const wanted = new Set(betIds);
-  const eligible = new Map(states.flatMap((state) => {
-    const kickoffAt = state.kickoff.getTime(), checkedAt = utcInstantFromEpochMilliseconds(state.lastRetrievedAt.getTime());
-    const providerUpdatedAt = state.lastProviderUpdatedAt ? utcInstantFromEpochMilliseconds(state.lastProviderUpdatedAt.getTime()) : null;
-    const receipt = byReceipt.get(state.latestBatchId), entry = receipt?.fixtures.get(Number(state.externalId));
-    const manifest = entry?.quoteManifest;
-    if (expectedKickoff.get(state.fixtureId) !== kickoffAt || receipt?.batch.kind !== "prices" || receipt.batch.status === "failed" ||
-      receipt.batch.policyHash !== state.policyHash || !receipt.checkedTimes.has(checkedAt) ||
-      entry?.outcome !== "apply" || manifest?.kickoffAt !== kickoffAt || providerUpdatedAt !== null && providerUpdatedAt > checkedAt) return [];
-    const books = new Map([manifest, ...(entry.additionalQuoteManifests ?? [])].flatMap((book) => {
-      if (book.kickoffAt !== kickoffAt) return [];
-      const bets = new Map(book.bets.flatMap((bet) => bet.betName && catalog.get(bet.betId) === bet.betName &&
-        (betIds === undefined || wanted.has(bet.betId)) ? [[bet.betId, bet]] : []));
-      return bets.size ? [[book.bookmakerId, bets]] : [];
-    }));
-    return books.size ? [[state.fixtureId, { kickoffAt, checkedAt, providerUpdatedAt, primaryBookmakerId: manifest.bookmakerId,
-      receiptId: state.latestBatchId, policyHash: state.policyHash, books }]] : [];
-  }));
-  if (!eligible.size) return found;
-  const heads = await tx.$queryRaw<(SealedRow & { fixtureId: string; bookmakerId: number; betId: number })[]>(Prisma.sql`
-    SELECT s.id,s.fixtureId,s.bookmakerExternalId AS bookmakerId,s.betExternalId AS betId,s.body,
-      s.integrity=SHA2(CAST(s.body AS CHAR),256) AS validIntegrity
-    FROM ProviderOddsSnapshot s LEFT JOIN ProviderOddsSnapshot successor ON successor.previousId=s.id
-    WHERE s.fixtureId IN (${Prisma.join([...eligible.keys()])})
-      AND s.bookmakerExternalId IN (${Prisma.join([...new Set([...eligible.values()].flatMap(({ books }) => [...books.keys()]))])})
-      AND s.betExternalId IN (${Prisma.join([...new Set([...eligible.values()].flatMap(({ books }) =>
-        [...books.values()].flatMap((bets) => [...bets.keys()])))])})
-      AND successor.id IS NULL`);
-  const byFixture = new Map<string, Map<string, StoredOddsSnapshot | null>>();
-  for (const row of heads) {
-    const bookmakerId = Number(row.bookmakerId), scope = eligible.get(row.fixtureId), bet = scope?.books.get(bookmakerId)?.get(Number(row.betId));
-    if (!scope || !bet) continue;
-    const group = byFixture.get(row.fixtureId) ?? new Map<string, StoredOddsSnapshot | null>();
-    byFixture.set(row.fixtureId, group);
-    const key = quoteKey(bookmakerId, bet.betId);
-    if (group.has(key)) { group.set(key, null); continue; }
-    const snapshot = parsedSnapshot(row);
-    const sourceUpdate = scope.providerUpdatedAt ?? snapshot.providerUpdatedAt;
-    const freshnessPoint = closing ? scope.kickoffAt : asOf;
-    group.set(key, snapshot.fixtureId === row.fixtureId && snapshot.bookmakerId === bookmakerId &&
-      snapshot.betId === bet.betId && snapshot.betName === bet.betName && snapshot.valuesHash === bet.valuesHash &&
-      snapshot.valuesHash === oddsValuesHash(snapshot.values) && snapshot.retrievedAt <= scope.checkedAt && snapshot.retainUntil >= asOf &&
-      (snapshot.providerUpdatedAt === null || snapshot.providerUpdatedAt <= snapshot.retrievedAt) &&
-      (sourceUpdate === null || sourceUpdate >= freshnessPoint - preMatchOddsFreshMs) ? snapshot : null);
-  }
-  for (const [fixtureId, group] of byFixture) {
-    const scope = eligible.get(fixtureId)!;
-    const verified = [...group.values()].filter((snapshot): snapshot is StoredOddsSnapshot => snapshot !== null)
-      .sort((left, right) => left.betId - right.betId);
-    const grouped = new Map<number, StoredOddsSnapshot[]>();
-    for (const snapshot of verified) {
-      const book = grouped.get(snapshot.bookmakerId);
-      if (book) book.push(snapshot);
-      else grouped.set(snapshot.bookmakerId, [snapshot]);
+  const stored = await frozenOffers(tx, states, asOf, betIds);
+  for (const { fixtureId, kickoff, policyHash } of states) {
+    if (expectedKickoff.get(fixtureId) !== +kickoff) continue;
+    const floor = (closing ? +kickoff : asOf) - preMatchOddsFreshMs;
+    const offers = stored.get(fixtureId)?.filter(offer => offer.batch.policyHash === policyHash && offer.batch.receivedAt <= asOf &&
+      offer.betName && catalog.get(offer.betId) === offer.betName && Math.min(offer.retrievedAt, offer.providerUpdatedAt ?? Infinity) >= floor);
+    if (!offers?.length) continue;
+    const books = new Map<number, Map<number, StoredBookmaker["offers"][number]>>();
+    const names = new Map<number, string | null>();
+    let checked = 0;
+    for (const offer of offers) {
+      const { bookmakerId, bookmakerName, betId, betName, values, retrievedAt, providerUpdatedAt, receiptId } = offer;
+      const markets = books.get(bookmakerId) ?? new Map<number, StoredBookmaker["offers"][number]>();
+      const previous = markets.get(betId), observedAt = utcInstantFromEpochMilliseconds(retrievedAt);
+      const observation = { snapshotId: offer.id, receiptId, observedAt, checkedAt: observedAt,
+        providerUpdatedAt: providerUpdatedAt === null ? null : utcInstantFromEpochMilliseconds(providerUpdatedAt) };
+      markets.set(betId, previous ? { ...previous, values: [...previous.values, ...values.map(value => ({ ...value, observation }))] }
+        : { betId, betName: betName!, values, ...observation });
+      if (!names.has(bookmakerId)) names.set(bookmakerId, bookmakerName);
+      books.set(bookmakerId, markets);
+      checked = Math.max(checked, retrievedAt);
     }
-    const bookmakers = [...grouped.entries()].sort(([left], [right]) => left - right).map(([bookmakerId, snapshots]) => {
-      const bookmakerName = snapshots.reduce<StoredOddsSnapshot | null>((latest, snapshot) => snapshot.bookmakerName !== null &&
-        (latest === null || snapshot.retrievedAt > latest.retrievedAt) ? snapshot : latest, null)?.bookmakerName ?? null;
-      return { bookmakerId, bookmakerName, offers: snapshots.map(({ id, betId, betName, values, retrievedAt, providerUpdatedAt }) =>
-        ({ betId, betName: betName!, values, providerUpdatedAt: scope.providerUpdatedAt ??
-          (providerUpdatedAt === null ? null : utcInstantFromEpochMilliseconds(providerUpdatedAt)),
-        // A current receipt proves these exact snapshot values were observed again.
-        snapshotId: id, observedAt: closing ? utcInstantFromEpochMilliseconds(retrievedAt) : scope.checkedAt,
-        checkedAt: scope.checkedAt, receiptId: scope.receiptId })) };
-    });
-    if (bookmakers.length) found.set(fixtureId, { fixtureId, kickoffAt: scope.kickoffAt, checkedAt: scope.checkedAt,
-      primaryBookmakerId: scope.primaryBookmakerId, policyHash: scope.policyHash, bookmakers });
+    const bookmakers = [...books].sort(([a], [b]) => a - b).map(([bookmakerId, markets]) => ({
+      bookmakerId, bookmakerName: names.get(bookmakerId) ?? null, offers: [...markets.values()].sort((a, b) => a.betId - b.betId),
+    }));
+    found.set(fixtureId, { fixtureId, kickoffAt: +kickoff, checkedAt: utcInstantFromEpochMilliseconds(checked),
+      primaryBookmakerId: offers[0]!.primaryBookmakerId, policyHash, bookmakers });
   }
   return found;
 }
@@ -334,6 +359,7 @@ async function readReplayAvailability(tx: Tx, encounters: ReadonlyMap<number, Re
     ORDER BY b.receivedAt DESC,b.id DESC`);
   for (const row of rows) {
     const batch = parsedBatch(row);
+    if (batch.frozen) continue;
     const captures = batch.pages.filter(({ endpoint, fromCache }) => endpoint === "odds" && !fromCache);
     const first = captures[0];
     const fixtureSelector = first?.requestParameters.fixture;
@@ -457,17 +483,7 @@ async function readHistoricalBookmakerQuotes(tx: Tx, fixtures: readonly Bookmake
       s.integrity=SHA2(CAST(s.body AS CHAR),256) AS validIntegrity,FALSE AS recovered
     FROM FootballFixture f JOIN ProviderOddsSnapshot s ON s.fixtureId=f.id AND s.retrievedAt<f.kickoff ${lifecycle} WHERE ${eligible}`));
   const receipts = await timedRequestPhase("odds-history-receipts", async () => {
-    const receipts = new Map<string, VerifiedBatch>();
-    for (const ids of chunks([...new Set(rows.map(({ batchId }) => batchId))], 250)) {
-      const wanted = new Set(ids);
-      const bodies = historyBatchCache.prepare(Prisma.sql`id`, Prisma.sql`integrity`, Prisma.sql`body`,
-        (id) => wanted.has(id), (row) => indexedBatch(parsedBatch(row)), ids.length);
-      const pages = await tx.$queryRaw<CacheableSealedRow[]>(Prisma.sql`SELECT id,${bodies.body} AS body,integrity,
-        OCTET_LENGTH(CAST(body AS CHAR)) AS bodyBytes,integrity=SHA2(CAST(body AS CHAR),256) AS validIntegrity
-        FROM OddsImportBatch WHERE id IN (${Prisma.join(ids)})`);
-      for (const page of pages) receipts.set(page.id, bodies.read(page));
-    }
-    return receipts;
+    return snapshotReceipts(tx, rows);
   });
   // A quota reset can put a reconfirmation under a different account from its original snapshot.
   const receiptAccounts = new Set([...receipts.values()].map(({ batch }) => batch.accountId));
@@ -488,14 +504,16 @@ async function readHistoricalBookmakerQuotes(tx: Tx, fixtures: readonly Bookmake
   const projected = new Map<string, Fixture>();
   const compareTime = (next: HistoricalObservation, current: HistoricalObservation) =>
     (next.providerUpdatedAt ?? 0) - (current.providerUpdatedAt ?? 0) || next.observedAt - current.observedAt;
-  for (const row of rows) {
-    const recovery = asBoolean(row.recovered), snapshot = recovery ? recoveredBodies.read(row) : originalBodies.read(row);
+  const ordered = chainOrder(rows.map(row => ({ row, snapshot: asBoolean(row.recovered)
+    ? { ...recoveredBodies.read(row), previousId: null } : originalBodies.read(row) })));
+  for (const { row, snapshot } of ordered) {
+    const recovery = asBoolean(row.recovered);
     if (!snapshot) continue;
     const kickoffAt = row.kickoff.getTime(), receipt = receipts.get(row.batchId), entry = receipt?.fixtures.get(Number(row.externalId));
     if (snapshot.fixtureId !== row.fixtureId || expectedKickoff.get(snapshot.fixtureId) !== kickoffAt || !receipt || receipt.batch.kind !== "prices" || receipt.batch.status === "failed" ||
       entry?.outcome !== (recovery ? "recover" : "apply") || !entry.quoteManifest || !receipt.pages.has(snapshot.retrievedAt) ||
       (snapshot.providerUpdatedAt !== null && snapshot.providerUpdatedAt > snapshot.retrievedAt) ||
-      ("kickoffAt" in snapshot && (snapshot.kickoffAt !== kickoffAt || snapshot.batchId !== row.batchId))) continue;
+      ("kickoffAt" in snapshot && (!("batchId" in snapshot) || snapshot.kickoffAt !== kickoffAt || snapshot.batchId !== row.batchId))) continue;
     const { betId, fixtureId, bookmakerId, bookmakerName } = snapshot;
     const decisionAt = decisionTimes?.get(fixtureId) ?? asOf;
     if (decisionTimes && (snapshot.retrievedAt > decisionAt || receipt.batch.receivedAt > decisionAt ||
@@ -505,7 +523,7 @@ async function readHistoricalBookmakerQuotes(tx: Tx, fixtures: readonly Bookmake
     if (!manifest || manifest.kickoffAt !== kickoffAt || !betName ||
       (decisionTimes || snapshot.betName !== null) && snapshot.betName !== betName ||
       !manifest.bets.some((bet) => bet.betId === betId && bet.betName === snapshot.betName && bet.valuesHash === snapshot.valuesHash)) continue;
-    const confirmation = availability && replayOfferConfirmation(snapshot, receipt.batch.receivedAt, availability.get(Number(row.externalId)) ?? []);
+    const confirmation = !receipt.batch.frozen && availability ? replayOfferConfirmation(snapshot, receipt.batch.receivedAt, availability.get(Number(row.externalId)) ?? []) : undefined;
     if (confirmation === false) continue;
     // Identical values reuse their original snapshot. Renew the local clock only from a fresh exact receipt.
     let capturedAt = snapshot.retrievedAt, sealedAt = decisionTimes ? receipt.batch.receivedAt : capturedAt,
@@ -538,7 +556,7 @@ async function readHistoricalBookmakerQuotes(tx: Tx, fixtures: readonly Bookmake
     const book = fixture.books.get(bookmakerId) ?? { name: bookmakerName, checkedAt: observedAt, markets: new Map<number, Market>() };
     if (bookmakerName !== null && (book.name === null || observedAt > book.checkedAt)) { book.name = bookmakerName; book.checkedAt = observedAt; }
     const market: Market = book.markets.get(betId) ?? { betId, betName, values: new Map() };
-    if (decisionTimes) {
+    if (decisionTimes && !receipt.batch.frozen) {
       const previous = market.newestSnapshot;
       if (previous && previous.observedAt > observedAt) continue;
       if (previous?.observedAt === observedAt) {
@@ -549,6 +567,7 @@ async function readHistoricalBookmakerQuotes(tx: Tx, fixtures: readonly Bookmake
       }
     }
     for (const value of snapshot.values) {
+      if (receipt.batch.frozen && market.values.has(value.label)) continue;
       const clocks = market.values.get(value.label) ?? {};
       const stream = observation.providerUpdatedAt === null ? "undated" : "dated";
       const known = clocks[stream], order = known ? compareTime(observation, known.value.observation) : 1;
@@ -648,7 +667,10 @@ export function exactTotal15Odds(values: readonly StoredBookmakerValue[], checke
 export function total15OddsForBookmaker(quotes: StoredCurrentBookmakerQuotes | null | undefined): Total15Odds | null {
   const totals = quotes?.bookmakers.find(({ bookmakerId }) => bookmakerId === quotes.primaryBookmakerId)
     ?.offers.find(({ betId, betName }) => betId === totalGoalsBet.betId && betName === totalGoalsBet.betName);
-  return quotes && totals ? exactTotal15Odds(totals.values, quotes.checkedAt) : null;
+  if (!quotes || !totals) return null;
+  const times = totals.values.filter(value => value.label === "Over 1.5" || value.label === "Under 1.5")
+    .map(value => value.observation?.checkedAt ?? totals.checkedAt ?? quotes.checkedAt);
+  return times.length === 2 ? exactTotal15Odds(totals.values, Math.min(...times)) : null;
 }
 
 /** Odds persistence. Short per-fixture ReadCommitted transactions serialize on FixtureOddsState only:
@@ -776,13 +798,12 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
     return tx.$executeRaw`UPDATE FixtureOddsPrice SET stale = TRUE WHERE fixtureId = ${fixtureId} AND stale = FALSE`;
   }
   async function projectPrices(tx: Tx, fixtureId: string, bookmakerId: number, catalog: ReadonlyMap<number, string> | null,
-    offers: readonly ProjectionOffer[], oldestProviderUpdate: number, confirmedProviderUpdatedAt: number | null): Promise<number> {
+    offers: readonly ProjectionOffer[], oldestProviderUpdate: number): Promise<number> {
     const existing = await prices(tx, fixtureId), desired = new Map<string, PriceRow>();
     for (const mapping of launchOddsMapping) {
-      const offer = offers.find(({ betId, providerUpdatedAt }) => {
-        const update = confirmedProviderUpdatedAt ?? providerUpdatedAt;
-        return betId === mapping.betId && (update === null || update >= oldestProviderUpdate);
-      });
+      const offer = offers.find(item => item.betId === mapping.betId && item.betName === catalog?.get(mapping.betId)
+        && Math.min(item.retrievedAt, item.providerUpdatedAt ?? Infinity) >= oldestProviderUpdate
+        && launchOddsGroup(mapping, item, catalog?.get(mapping.betId)));
       const group = offer ? launchOddsGroup(mapping, offer, catalog?.get(mapping.betId)) : null;
       if (!group || !offer) continue;
       for (const selection of group.selections) desired.set(`${mapping.family}\u0000${selection.selection}`, Object.freeze({
@@ -796,10 +817,10 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
     let changed = 0;
     for (const [key, next] of desired) {
       const previous = existing.get(key);
-      if (previous && sameRow(previous, next)) continue;
+      if (previous && !previous.stale && previous.snapshotId === next.snapshotId) continue;
       await writePrice(tx, fixtureId, next, previous !== undefined); changed++;
     }
-    // A family missing or incomplete in this observation keeps no fresh price; nothing is borrowed.
+    // Only groups with complete, eligible first-value evidence remain public.
     for (const [key, previous] of existing) {
       if (desired.has(key) || previous.stale) continue;
       changed += await tx.$executeRaw`UPDATE FixtureOddsPrice SET stale = TRUE
@@ -860,7 +881,6 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
 
   async function applyFixtureTransaction(tx: Tx, input: OddsFixtureApplication, pageReceipt?: VerifiedBatch): Promise<OddsApplyResult> {
     const { row, policy } = input, retrievedAt = row.source.retrievedAt, providerUpdatedAt = row.source.providerUpdatedAt;
-    const bookmaker = row.bookmakers.find((entry) => entry.id === policy.bookmakerId);
     if (row.kickoff === null) return oddsFail("invalid-request");
     const observationHash = evidenceFingerprint(row);
     // A page receipt may be inserted in this transaction. Only already committed receipts enter the cache here.
@@ -887,7 +907,8 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
     }
     // Pre-match only: after kickoff the last valid price is frozen as the closing price.
     if (!fixture || fixture.kickoff === null || fixture.kickoff.getTime() !== row.kickoff || fixture.status !== "scheduled" ||
-      fixture.kickoff.getTime() <= Math.max(retrievedAt, at)) return "skipped";
+      fixture.kickoff.getTime() <= Math.max(retrievedAt, at) ||
+      providerUpdatedAt !== null && (providerUpdatedAt > retrievedAt || providerUpdatedAt < retrievedAt - preMatchOddsFreshMs)) return "skipped";
     // The fixture key arbitrates first writers without giving the worker UPDATE
     // permission on that identity. Validate the resulting state under lock.
     await tx.$executeRaw`INSERT IGNORE INTO FixtureOddsState (fixtureId, latestBatchId, policyHash, lastRetrievedAt, lastProviderUpdatedAt, withdrawnAt, publicVersion)
@@ -895,34 +916,27 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
         ${providerUpdatedAt === null ? null : new Date(providerUpdatedAt)}, NULL, 0)`;
     const state = await lockState(tx, input.fixtureId);
     if (!state) return oddsFail("invalid-state");
-    // Out-of-order observations never move a fixture backwards.
-    if (state.lastRetrievedAt.getTime() > retrievedAt) return "skipped";
-    const heads = new Map((row.bookmakers.length === 0 ? [] : await tx.$queryRaw<{ id: string; betExternalId: unknown; bookmakerExternalId: unknown; valuesHash: string; bookmakerName: string | null;
-      betName: string | null; retrievedAt: Date; providerUpdatedAt: Date | null; retainUntil: Date }[]>`
-      SELECT s.id, s.bookmakerExternalId, s.betExternalId, s.valuesHash, s.bookmakerName, s.betName, s.retrievedAt, s.providerUpdatedAt, s.retainUntil
-      FROM ProviderOddsSnapshot s
-      LEFT JOIN ProviderOddsSnapshot n ON n.previousId = s.id
-      WHERE s.fixtureId = ${input.fixtureId} AND s.bookmakerExternalId IN (${Prisma.join(row.bookmakers.map(({ id }) => id))}) AND n.id IS NULL`)
-      .map((head) => [quoteKey(asNumber(head.bookmakerExternalId), asNumber(head.betExternalId)), head]));
-    const current = new Map<string, Readonly<{ id: string; retrievedAt: number; providerUpdatedAt: number | null }>>();
+    const prior = (await frozenOffers(tx, [{ fixtureId: input.fixtureId, externalId: row.fixtureId, kickoff: fixture.kickoff }], at))
+      .get(input.fixtureId) ?? [];
+    const captured = new Set(prior.flatMap(offer => offer.values.map(value =>
+      JSON.stringify([offer.bookmakerId, offer.betId, offer.betName, value.label]))));
+    const heads = await tx.$queryRaw<{ id: string; betExternalId: number; bookmakerExternalId: number }[]>`
+      SELECT s.id,s.bookmakerExternalId,s.betExternalId FROM ProviderOddsSnapshot s
+      LEFT JOIN ProviderOddsSnapshot n ON n.previousId=s.id WHERE s.fixtureId=${input.fixtureId} AND n.id IS NULL`;
+    const previous = new Map(heads.map(head => [quoteKey(Number(head.bookmakerExternalId), Number(head.betExternalId)), head.id]));
     const pending: StoredOddsSnapshot[] = [];
     const retainUntil = row.kickoff + policy.retainAfterKickoffMs;
     for (const { id: bookmakerId, name: bookmakerName, bets } of row.bookmakers) for (const bet of bets) {
-      const key = quoteKey(bookmakerId, bet.id);
-      const values = canonicalOddsValues(bet.values), valuesHash = oddsValuesHash(values), head = heads.get(key);
-      // A rescheduled kickoff gives a newly verified offer its own retention window even when the price stays the same.
-      if (head && head.valuesHash === valuesHash && head.betName === bet.name && head.bookmakerName === bookmakerName &&
-          head.retainUntil.getTime() === retainUntil) {
-        current.set(key, { id: head.id, retrievedAt: head.retrievedAt.getTime(), providerUpdatedAt: head.providerUpdatedAt?.getTime() ?? null });
-        continue;
-      }
-      const previousId = head?.id ?? null;
+      if (!bet.values.some(({ label, odd }) => !captured.has(JSON.stringify([bookmakerId, bet.id, bet.name, label])) &&
+        parseDecimalOdds(odd))) continue;
+      const previousId = previous.get(quoteKey(bookmakerId, bet.id)) ?? null;
+      const values = canonicalOddsValues(bet.values), valuesHash = oddsValuesHash(values);
       const id = evidenceFingerprint({ fixtureId: input.fixtureId, bookmakerId, bookmakerName, betId: bet.id,
         betName: bet.name, valuesHash, previousId });
       pending.push({ id, fixtureId: input.fixtureId, previousId, bookmakerId, bookmakerName,
         betId: bet.id, betName: bet.name, valuesHash, retrievedAt, providerUpdatedAt, retainUntil, values });
     }
-    // Changed bets are written together: multi-row INSERT IGNORE statements, then one sealed re-read that must
+    // New labels are written together in multi-row INSERT IGNORE statements, then one sealed re-read must
     // reproduce every body exactly (a concurrent replica may have written the same content-addressed rows).
     for (const part of chunks(pending, SNAPSHOT_CHUNK)) {
       await tx.$executeRaw(Prisma.sql`INSERT IGNORE INTO ProviderOddsSnapshot (id, fixtureId, batchId, previousId, bookmakerExternalId, bookmakerName,
@@ -939,21 +953,21 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
     for (const body of pending) {
       const stored = sealed.get(body.id);
       if (!stored || evidenceFingerprint(stored) !== evidenceFingerprint(body)) return oddsFail("invalid-state");
-      current.set(quoteKey(body.bookmakerId, body.betId), { id: body.id, retrievedAt, providerUpdatedAt });
     }
     const snapshots = pending.length;
-    const offers = (bookmaker?.bets ?? []).flatMap((bet) => {
-      const snapshot = current.get(quoteKey(policy.bookmakerId, bet.id));
-      return snapshot ? [{ ...snapshot, betId: bet.id, betName: bet.name, values: bet.values }] : [];
-    });
+    const additions = pending.map(offer => ({ ...offer, values: offer.values.filter(({ label }) =>
+      !captured.has(JSON.stringify([offer.bookmakerId, offer.betId, offer.betName, label]))) }));
+    const offers = [...prior, ...additions].filter(offer => offer.bookmakerId === policy.bookmakerId);
     const publicChanges = input.publicDisplay ? await projectPrices(tx, input.fixtureId, policy.bookmakerId, input.catalog, offers,
-      at - policy.freshnessMs, providerUpdatedAt)
-      : await staleAll(tx, input.fixtureId);
+      at - policy.freshnessMs) : await staleAll(tx, input.fixtureId);
+    if (!snapshots && !publicChanges) return "unchanged";
     const version = asNumber(state.publicVersion) + (publicChanges > 0 ? 1 : 0);
-    await tx.$executeRaw`UPDATE FixtureOddsState SET latestBatchId = ${input.batchId}, policyHash = ${input.policyHash},
-      lastRetrievedAt = ${new Date(retrievedAt)}, lastProviderUpdatedAt = ${providerUpdatedAt === null ? null : new Date(providerUpdatedAt)},
-      withdrawnAt = NULL, publicVersion = ${version} WHERE fixtureId = ${input.fixtureId}`;
-    if (options.onPreMatchReceipt) await options.onPreMatchReceipt(tx, { fixtureId: input.fixtureId, kickoffAt: row.kickoff,
+    if (snapshots && retrievedAt >= +state.lastRetrievedAt) {
+      await tx.$executeRaw`UPDATE FixtureOddsState SET latestBatchId = ${input.batchId}, policyHash = ${input.policyHash},
+        lastRetrievedAt = ${new Date(retrievedAt)}, lastProviderUpdatedAt = ${providerUpdatedAt === null ? null : new Date(providerUpdatedAt)},
+        withdrawnAt = NULL, publicVersion = ${version} WHERE fixtureId = ${input.fixtureId}`;
+    } else if (publicChanges) await bumpState(tx, input.fixtureId, {}, true);
+    if (snapshots && options.onPreMatchReceipt) await options.onPreMatchReceipt(tx, { fixtureId: input.fixtureId, kickoffAt: row.kickoff,
       decisionAt: await now(tx), receiptId: input.batchId });
     return snapshots > 0 || publicChanges > 0 ? "changed" : "unchanged";
   }
@@ -1060,8 +1074,7 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
         return row !== undefined && await sealedBatch(tx, row.id) !== null;
       });
     },
-    /** Current exact 1.5 quote from the stored bookmaker bet and current receipt.
-     * Unchanged values may reuse an older sealed snapshot only if reconfirmed by the latest receipt. */
+    /** Exact 1.5 quote with its original sealed receipt and clocks. */
     async readCurrentTotal15(fixtureId: string, kickoffAt: number, asOf: number): Promise<Total15Odds | null> {
       return database.transaction(async (tx) => total15OddsForBookmaker(
         (await storedCurrentBookmakerQuotes(tx, [{ fixtureId, kickoffAt }], asOf, [totalGoalsBet.betId])).get(fixtureId)
@@ -1090,67 +1103,22 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
           const [fixture] = await tx.$queryRaw<{ externalId: bigint; kickoff: Date | null; status: string }[]>`
             SELECT externalId, kickoff, status FROM FootballFixture WHERE id = ${candidate.id} AND provider = 'api-football'`;
           if (!fixture?.kickoff || fixture.kickoff.getTime() <= at || fixture.status !== "scheduled") return 0;
-          const receipt = verifiedBatches.get(state.latestBatchId) ?? remember(await sealedBatch(tx, state.latestBatchId));
-          const entry = receipt?.fixtures.get(Number(fixture.externalId)), manifest = entry?.quoteManifest;
-          if (!receipt || receipt.batch.kind !== "prices" || receipt.batch.policyHash !== policyHash
-            || !receipt.pages.has(state.lastRetrievedAt.getTime()) || entry?.outcome !== "apply"
-            || !manifest || manifest.bookmakerId !== policy.bookmakerId || manifest.kickoffAt !== fixture.kickoff.getTime()) return 0;
-          const heads = await tx.$queryRaw<{ id: string }[]>`
-            SELECT s.id FROM ProviderOddsSnapshot s LEFT JOIN ProviderOddsSnapshot next ON next.previousId = s.id
-            WHERE s.fixtureId = ${candidate.id} AND s.bookmakerExternalId = ${policy.bookmakerId}
-              AND s.betExternalId IN (${Prisma.join(launchOddsMapping.map(({ betId }) => betId))}) AND next.id IS NULL`;
-          const snapshots = [...(await sealedSnapshots(tx, heads.map(({ id }) => id))).values()];
-          const offers = snapshots.filter((snapshot) => snapshot.fixtureId === candidate.id && snapshot.bookmakerId === policy.bookmakerId
-            && snapshot.retainUntil >= at && snapshot.retrievedAt <= state.lastRetrievedAt.getTime()
-            && (snapshot.providerUpdatedAt === null || snapshot.providerUpdatedAt <= snapshot.retrievedAt)
-            && snapshot.valuesHash === oddsValuesHash(snapshot.values)
-            && manifest.bets.some((bet) => bet.betId === snapshot.betId && bet.betName === snapshot.betName && bet.valuesHash === snapshot.valuesHash));
+          const offers = (await frozenOffers(tx, [{ fixtureId: candidate.id, externalId: fixture.externalId, kickoff: fixture.kickoff }],
+            at, launchOddsMapping.map(mapping => mapping.betId))).get(candidate.id)?.filter(row => row.bookmakerId === policy.bookmakerId) ?? [];
           if (!offers.length || !provenTrue(input.verify)) return 0;
-          const changes = await projectPrices(tx, candidate.id, policy.bookmakerId, catalog, offers, at - policy.freshnessMs,
-            state.lastProviderUpdatedAt?.getTime() ?? null);
+          const changes = await projectPrices(tx, candidate.id, policy.bookmakerId, catalog, offers, at - policy.freshnessMs);
           if (changes > 0) await bumpState(tx, candidate.id, {}, true);
           return changes > 0 ? 1 : 0;
         });
       }
       return { scanned: candidates.length, updated };
     },
-    /** Applies one validated fixture observation in one short transaction. Changed values, names or retention windows
-     * append chained snapshots. The public projection uses this observation's complete launch groups. The receipt
+    /** A new occurrence or missing label can append sealed evidence. The receipt
      * named by `batchId` must have recorded exactly this observation: its fixture entry (outcome `apply`) carries the
      * row's observation hash and one of its pages carries the row's retrieval time, so every snapshot's `batchId`
      * points at a receipt that observed those values. */
     applyFixture(input: OddsFixtureApplication) {
       return write((tx) => applyFixtureTransaction(tx, input));
-    },
-    /** Only after a COMPLETE sweep of one EAT date: pre-match fixtures absent from it are withdrawn and their prices go stale. */
-    async markWithdrawn(input: Readonly<{ batchId: string; date: string; seenFixtureIds: readonly string[] }>): Promise<number> {
-      // Candidate reads use the same transactional clock as the per-fixture re-check below.
-      const { batch, candidates } = await write(async (tx) => {
-        const batch = await sealedBatch(tx, input.batchId);
-        if (!batch || batch.recovery || batch.checkpoint || batch.kind !== "prices" || batch.status !== "complete" ||
-          !batch.fixtures.some(({ outcome }) => outcome === "apply") || batch.date !== input.date ||
-          !batch.scopeKey.startsWith(`date:${input.date}:`)) return oddsFail("invalid-request");
-        return { batch, candidates: await tx.$queryRaw<{ fixtureId: string }[]>`SELECT s.fixtureId FROM FixtureOddsState s
-          JOIN FootballFixture f ON f.id = s.fixtureId
-          WHERE f.eatDate = ${input.date} AND s.policyHash = ${batch.policyHash} AND s.withdrawnAt IS NULL
-            AND f.kickoff > UTC_TIMESTAMP(3) ORDER BY s.fixtureId` };
-      });
-      const startedAt = Math.min(...batch.pages.map(({ retrievedAt }) => retrievedAt));
-      if (!Number.isFinite(startedAt)) return oddsFail("invalid-request");
-      const seen = new Set(input.seenFixtureIds);
-      let withdrawn = 0;
-      for (const { fixtureId } of candidates.filter((candidate) => !seen.has(candidate.fixtureId))) {
-        withdrawn += await write(async (tx) => {
-          const state = await lockState(tx, fixtureId), at = await now(tx);
-          const fixture = (await tx.$queryRaw<{ kickoff: Date | null }[]>`SELECT kickoff FROM FootballFixture WHERE id = ${fixtureId}`)[0];
-          // A reconfirmation at or after the first page wins over the date sweep's absence.
-          if (!state || state.policyHash !== batch.policyHash || state.withdrawnAt !== null || state.lastRetrievedAt.getTime() >= startedAt ||
-            !fixture?.kickoff || fixture.kickoff.getTime() <= at) return 0;
-          await bumpState(tx, fixtureId, { latestBatchId: input.batchId, withdrawnAt: new Date(at) }, await staleAll(tx, fixtureId) > 0);
-          return 1;
-        });
-      }
-      return withdrawn;
     },
     /** Write-time staleness: prices not reconfirmed within the freshness window before kickoff (or now) go stale.
      * After kickoff the comparison point stays at kickoff, freezing the last valid closing price. */
@@ -1160,18 +1128,18 @@ export function createMysqlOddsStore(database: DatabaseRuntime, options: Readonl
       // Candidate reads use the same transactional clock as the per-fixture re-check below.
       const candidates = await write((tx) => tx.$queryRaw<{ fixtureId: string }[]>`SELECT DISTINCT p.fixtureId FROM FixtureOddsPrice p
         JOIN FixtureOddsState s ON s.fixtureId = p.fixtureId JOIN FootballFixture f ON f.id = p.fixtureId
-        WHERE p.stale = FALSE AND LEAST(s.lastRetrievedAt, COALESCE(s.lastProviderUpdatedAt, s.lastRetrievedAt)) <
+        WHERE p.stale = FALSE AND LEAST(p.retrievedAt, COALESCE(p.providerUpdatedAt, p.retrievedAt)) <
           DATE_SUB(LEAST(UTC_TIMESTAMP(3), COALESCE(f.kickoff, UTC_TIMESTAMP(3))), INTERVAL ${window} MICROSECOND)
         ORDER BY p.fixtureId LIMIT ${limit}`);
       let expired = 0;
       for (const { fixtureId } of candidates) {
         expired += await write(async (tx) => {
           const state = await lockState(tx, fixtureId);
-          const due = (await tx.$queryRaw<{ due: unknown }[]>`SELECT LEAST(s.lastRetrievedAt, COALESCE(s.lastProviderUpdatedAt, s.lastRetrievedAt)) <
-            DATE_SUB(LEAST(UTC_TIMESTAMP(3), COALESCE(f.kickoff, UTC_TIMESTAMP(3))),
-            INTERVAL ${window} MICROSECOND) AS due FROM FixtureOddsState s JOIN FootballFixture f ON f.id = s.fixtureId WHERE s.fixtureId = ${fixtureId}`)[0];
-          if (!state || !asBoolean(due?.due)) return 0;
-          const changed = await staleAll(tx, fixtureId);
+          if (!state) return 0;
+          const changed = await tx.$executeRaw`UPDATE FixtureOddsPrice p JOIN FootballFixture f ON f.id=p.fixtureId
+            SET p.stale=TRUE WHERE p.fixtureId=${fixtureId} AND p.stale=FALSE
+            AND LEAST(p.retrievedAt,COALESCE(p.providerUpdatedAt,p.retrievedAt)) <
+              DATE_SUB(LEAST(UTC_TIMESTAMP(3), COALESCE(f.kickoff, UTC_TIMESTAMP(3))), INTERVAL ${window} MICROSECOND)`;
           if (changed > 0) await bumpState(tx, fixtureId, {}, true);
           return changed > 0 ? 1 : 0;
         });

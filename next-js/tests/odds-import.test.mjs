@@ -175,7 +175,7 @@ test('an unrestricted price sweep resumes sealed pages and withdraws only after 
   assert.equal(complete.timing.startedAt, NOW);
   assert.equal(complete.timing.restarted, true);
   assert.ok(complete.timing.adapterMs >= 0 && complete.timing.writeMs >= 0);
-  assert.equal(withdrawals.length, 1);
+  assert.equal(withdrawals.length, 0);
   assert.deepEqual([...receipts.get(complete.batchId).reasons], ['pagination-restarted']);
   assert.equal(receipts.get(complete.batchId).requestId, request.id, 'the aggregate stays with the durable job');
   assert.equal(pages.size, 3, 'the abandoned page remains sealed with its observations');
@@ -437,10 +437,10 @@ test('reconciliation distinguishes usable odds, missing bets, partial selections
   assert.equal(preMatchOddsCoverage({ ...quote, bookmakers: [{ offers: [{ ...offers[0], values: offers[0].values.slice(1) }, ...offers.slice(1)] }] },
     true, NOW), 'missing-selection');
   assert.equal(preMatchOddsCoverage(quote, true, NOW), 'complete');
-  assert.equal(preMatchOddsCoverage({ ...quote, checkedAt: NOW - 3 * HOUR }, true, NOW), 'stale-near-kickoff');
+  assert.equal(preMatchOddsCoverage({ ...quote, checkedAt: NOW - 3 * HOUR }, true, NOW), 'complete');
   assert.equal(preMatchOddsCoverage({ ...quote, checkedAt: NOW - 3 * HOUR }, false, NOW), 'complete');
   const providerStale = [{ ...offers[0], providerUpdatedAt: NOW - 3 * HOUR }, ...offers.slice(1)];
-  assert.equal(preMatchOddsCoverage({ ...quote, bookmakers: [{ offers: providerStale }] }, true, NOW), 'stale-near-kickoff',
+  assert.equal(preMatchOddsCoverage({ ...quote, bookmakers: [{ offers: providerStale }] }, true, NOW), 'complete',
     'a recent fetch does not refresh the provider clock');
   assert.equal(preMatchOddsCoverage({ ...quote, bookmakers: [{ offers: providerStale }, { offers: [offers[0]] }] }, true, NOW), 'complete',
     'another fresh exact quote fills the same selection');
@@ -571,7 +571,7 @@ test('released-batch reconciliation targets missing prices without refreshing sa
     oddsState: { policyHash, lastRetrievedAt: new Date(checkedAt), withdrawnAt: null } }));
   const values = [{ label: 'Home', odd: '1.85' }], bookmakerId = 8, betId = 1, betName = 'Match Winner';
   const bet = { betId, betName, valuesHash: oddsValuesHash(values) };
-  const sealed = (body) => ({ id: body.id, validIntegrity: 1, body });
+  const sealed = (body) => ({ id: body.id, validIntegrity: 1, integrity: oddsHash(body.id), body });
   const receipt = (kind, additions) => sealed({ id: oddsHash(`released-${kind}`), kind, scopeKey: kind, policyHash,
     accountId: oddsHash('released-account'), requestId: oddsHash('released-request'), status: 'complete', requestsDispatched: 1,
     receivedAt: checkedAt, slot: checkedAt, date: null, contractVersion: 'test', reasons: [], missingCoverage: [],
@@ -583,9 +583,11 @@ test('released-batch reconciliation targets missing prices without refreshing sa
       observationHash: oddsHash(String(externalId)), outcome: 'apply', quoteManifest: { bookmakerId, kickoffAt: kickoff.getTime(), bets: [bet] } })) });
   const states = pricedFixtures.map(({ id: fixtureId, externalId, kickoff }, index) => ({ fixtureId, externalId, kickoff, policyHash,
     latestBatchId: prices.id, lastRetrievedAt: new Date(checkedAt), lastProviderUpdatedAt: new Date(index === 0 ? NOW - 6 * HOUR : checkedAt) }));
-  const snapshots = states.map(({ fixtureId, externalId }) => ({ ...sealed({ id: oddsHash(`snapshot-${externalId}`), fixtureId,
-    bookmakerId, bookmakerName: 'Synthetic bookmaker', previousId: null, ...bet, retrievedAt: checkedAt, providerUpdatedAt: null,
-    retainUntil: NOW + HOUR, values }), fixtureId, bookmakerId, betId }));
+  const snapshots = states.map(({ fixtureId }) => {
+    const identity = { fixtureId, bookmakerId, bookmakerName: 'Synthetic bookmaker', previousId: null, ...bet };
+    return { ...sealed({ ...identity, id: evidenceFingerprint(identity), retrievedAt: checkedAt, providerUpdatedAt: null,
+      retainUntil: NOW + HOUR, values }), batchId: prices.id, fixtureId, bookmakerId, betId };
+  });
   let transactions = 0;
   const tx = {
     footballFixture: { async findMany({ where }) {

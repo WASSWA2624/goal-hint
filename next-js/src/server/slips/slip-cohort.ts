@@ -46,14 +46,17 @@ function preMatchSlipEligibility(asOf: number, leadMs = 0) {
       (life.issue IS NOT NULL OR (life.actualStartedAt<=${at} AND (c.ordinal=1 OR life.actualStartedAt>=c.openedAt))))`;
 }
 
-/** Restrict a staged cohort to successful linked forecasts with attached prices. */
+/** Verify the linked forecast. Catalogue discovery checks each sealed offer,
+ * including markets outside the launch price projection. */
 export function completedBatchFixtureFilter(runId: string) {
   return Prisma.sql`AND EXISTS (
     SELECT 1 FROM RunFixture entry JOIN DurableJob job ON job.id=entry.jobId AND job.refreshRunId=entry.runId
       AND job.refreshFixtureId=entry.fixtureId AND job.refreshCycleId=entry.cycleId
     WHERE entry.runId=${runId} AND entry.fixtureId=f.id AND entry.cycleId=c.id AND entry.jobId=rp.jobId
       AND job.state='succeeded') AND EXISTS (
-    SELECT 1 FROM FixtureOddsPrice price WHERE price.fixtureId=f.id AND price.snapshotId IS NOT NULL AND price.priceDecimal>1)`;
+    SELECT 1 FROM ProviderOddsSnapshot price JOIN FixtureOddsState state ON state.fixtureId=price.fixtureId
+    WHERE price.fixtureId=f.id AND state.withdrawnAt IS NULL AND price.retrievedAt<f.kickoff
+      AND price.retainUntil>=UTC_TIMESTAMP(3))`;
 }
 
 /** A fresh read of only the selected fixtures after Builder's repeatable-read snapshot and search. */

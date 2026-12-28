@@ -62,12 +62,13 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
     for (const pick of byRevision.get(revisionId) ?? []) {
       const key = discoveryKey(pick), item = outcomeByKey.get(key);
       if (!item || pick.probability === null) continue;
+      const offer = exactOffer(prices, { fixtureId, kickoffAt }, item.marketKey, item.pickKey, at);
+      if (!offer) continue;
       keys.add(key);
       if (item.legacy && record.forecast?.markets.some(m => m.market.family === item.legacy!.family && m.outcome && m.outcome.status !== "pending")) continue;
       if (!ref || pick.source !== "local-engine" || pick.probability < automaticSlipMinimumProbability || !item.binding ||
         (runId || official) && official?.status !== "priced") continue;
-      const offer = exactOffer(prices, ref, item.marketKey, item.pickKey, at);
-      if (!offer || official && !officialBestPickQuoteIsEligible(offer, at, official.policy)) continue;
+      if (official && !officialBestPickQuoteIsEligible(offer, at, official.policy)) continue;
       const candidate: Alternative = { ...ref, competition: record.competition, family: item.marketFamily, selection: item.outcome,
         probability: pick.probability, source: "local-engine", offer, ...(pick.confidence !== null && { confidence: pick.confidence }) };
       const revision = revisions.get(revisionId), extension = extensions.get(revisionId);
@@ -80,7 +81,8 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
 }
 
 export type AutomaticContext = { database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds(): boolean;
-  day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean; storedOnly?: boolean; targetId?: number };
+  day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean; storedOnly?: boolean; targetId?: number;
+  signal?: AbortSignal | undefined; checkpoint?: () => Promise<void> };
 
 export async function discoverPools(context: AutomaticContext): Promise<TargetPool[]> {
   const { database, day, runId, now, deadline, competitionIds } = context;
@@ -89,10 +91,10 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
     console.info(JSON.stringify({ event: "automatic-discovery", day, runId, reason: "no-verified-default" }));
     return [];
   }
-  const catalog = context.storedOnly ? [] : await manageBetCodesBookmakers();
+  const catalog = context.storedOnly ? [] : await manageBetCodesBookmakers(context.signal);
   // Preserve time for sealing and booking, including when a provider stalls.
   const discoverUntil = deadline - Math.min(context.staged ? 30_000 : 300_000, Math.ceil((deadline - now()) / 3));
-  const client = context.storedOnly ? null : automaticProvider(database, day, runId, discoverUntil, { now });
+  const client = context.storedOnly ? null : automaticProvider(database, day, runId, discoverUntil, { now, signal: context.signal });
   const pools = targets.flatMap(target => {
     const item = catalog.find(item => item.key === target.providerKey);
     if (!context.storedOnly && !targetSupported(item, target.country)) {
@@ -104,14 +106,15 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       counts: { supported: 0, unverified: 0, unsupported: 0 } }];
   });
   const asOf = utcInstantFromEpochMilliseconds(now()), interval = bestSlipFixtureInterval(day), window = bestSlipFixtureWindow(day);
-  const hasTime = () => now() < discoverUntil && context.verifyPublicOdds();
+  const hasTime = () => !context.signal?.aborted && now() < discoverUntil && context.verifyPublicOdds();
   const read = createStoredSlipCohort({ database: () => database, competitionIds: () => competitionIds, providerOdds: true });
   const query = new URLSearchParams({ start: interval.from, end: interval.to, status: "scheduled",
     market: publicPolicy.markets.join(","), sort: "kickoff", dir: "asc" });
   let after: FeaturedSlipCursor | undefined;
   const seen = new Set<string>();
-  if (!context.storedOnly) await database.query(tx => tx.$executeRaw`DELETE FROM BookmakerAvailability WHERE expiresAt<=UTC_TIMESTAMP(3) LIMIT 10000`);
+  if (!context.storedOnly) await database.query(tx => tx.$executeRaw`DELETE FROM BookmakerAvailability WHERE kickoff<=UTC_TIMESTAMP(3) LIMIT 10000`);
   while (hasTime() && pools.length) {
+    await context.checkpoint?.();
     const page = await read(query, { featured: true, catalogue: true, independentBands: true,
       automaticPage: { day, ...(after && { after }) }, minimumKickoffLeadMs: bestSlipKickoffBufferMs,
       ...(context.staged && { currentForecastsOnly: true, forecastRunId: runId, acceptedBatchOnly: true }) }, { now: () => asOf });
@@ -133,8 +136,13 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
     for (let offset = 0; client && hasTime() && pending.some(({ pool, work }) => !pool.stop && work.length > offset); offset += 20) {
       for (const { pool, work } of pending) {
         if (pool.stop || !hasTime() || work.length <= offset) continue;
+        await context.checkpoint?.();
         try { pool.checked += await checkpointDiscovery(database, day, pool.target, work.slice(offset, offset + 20), pool.call!, pool.resolve, now); }
-        catch (error) { pool.stop = error instanceof ProviderStop ? error.reason : "unavailable"; }
+        catch (error) {
+          if (!(error instanceof ProviderStop)) throw error;
+          pool.partialCoverage = true;
+          if (error.reason !== "inconclusive" && error.reason !== "timeout") pool.stop = error.reason;
+        }
       }
     }
     for (const pool of pools) {
@@ -143,6 +151,7 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       for (const fixture of fixtures) for (const key of fixture.keys) {
         const row = byKey.get(quoteKey(fixture.fixtureId, key)), quote = row && exactBookingQuote(row);
         pool.counts[quote ? "supported" : row?.status === "unsupported" ? "unsupported" : "unverified"]++;
+        if (!quote && row?.status !== "unsupported") pool.partialCoverage = true;
         const candidate = fixture.alternatives.get(key);
         if (quote && candidate) pool.selections.push({ ...candidate, bookingQuote: quote, odds: quote.price, oddsBasis: "bookmaker",
           bookmaker: { id: pool.target.id, name: pool.target.name } });
@@ -154,8 +163,10 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       throw new Error("Invalid automatic cursor.");
     after = { kickoffAt: tail.kickoffAt, fixtureId: tail.fixtureId };
   }
+  await context.checkpoint?.();
+  if (!hasTime()) for (const pool of pools) pool.stop ||= "deadline";
   for (const pool of pools) console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: pool.target.country,
     checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
-    reason: pool.stop || (hasTime() ? "complete" : "deadline"), runUsage: client?.totals }));
+    partialCoverage: pool.partialCoverage, reason: pool.stop || (pool.partialCoverage ? "partial" : "complete"), runUsage: client?.totals }));
   return pools.map(({ target, selections, partialCoverage, stop }) => ({ target, selections, partialCoverage: partialCoverage || !!stop }));
 }

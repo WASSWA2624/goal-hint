@@ -94,6 +94,10 @@ LOG
 TEST_HMS="02 36 00" expect 1 '"outcome": "no-terminal-result"' --audit-window
 printf '%s\n' '{"day":"2026-12-07","status":"unavailable","unavailableReason":"deadline"}' >> "$publisher_root/private/publisher.log"
 TEST_HMS="02 36 00" expect 1 '"outcome": "deadline"' --audit-window
+for reason in process-expired process-failed partial-coverage search-limited cancelled; do
+  printf '{"day":"2026-12-07","status":"unavailable","unavailableReason":"%s"}\n' "$reason" >> "$publisher_root/private/publisher.log"
+  TEST_HMS="02 36 00" expect 1 "$reason" --audit-window
+done
 printf '%s\n' '{"day":"2026-12-07","status":"no-qualifying","stagedBandResults":[]}' >> "$publisher_root/private/publisher.log"
 TEST_HMS="02 36 00" expect 0 '"outcome": "no-qualifying"' --audit-window
 

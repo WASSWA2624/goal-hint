@@ -888,7 +888,7 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
             store: { ...batchStore, async resolveFixtures(ids) {
               const fixtures = await batchStore.resolveFixtures(ids);
               return new Map([...fixtures].filter(([, fixture]) => fixture.kickoff !== null && preMatchBatchIncludesKickoff(window, fixture.kickoff)));
-            }, async markWithdrawn() { return 0; } },
+            } },
             bounds(request) {
               if (request.kind !== "prices") {
                 const deadline = Math.min(collectUntil, Date.now() + ODDS_PROVIDER_WINDOW_MS);
@@ -908,7 +908,8 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
         },
         async collectHistory(window, context) {
           if (window.prepareDeadlineAt <= Date.now()) return;
-          await forecastHistory.definition.handle({ slot: latestForecastHistorySlot(Date.now()), fixtureId: null }, context);
+          const outcome = await forecastHistory.definition.handle({ slot: latestForecastHistorySlot(Date.now()), fixtureId: null }, context);
+          if (outcome.status === "failed") throw new Error("History collection failed.");
         },
         async inspectRun(window) {
           const run = await selectionStore.inspectPreMatchBatch(argumentsFor(window));

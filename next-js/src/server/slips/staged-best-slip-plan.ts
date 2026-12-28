@@ -90,11 +90,11 @@ async function readPlan(tx: Prisma.TransactionClient, window: PreMatchBatchWindo
 }
 
 async function readBestSlipPlanState(database: DatabaseRuntime, window: PreMatchBatchWindow): Promise<
-  { reason: "process-incomplete" | "plan-missing"; plan: null } | { plan: Plan }> {
+  { reason: "process-incomplete" | "process-failed" | "process-expired" | "plan-missing"; plan: null } | { plan: Plan }> {
   return database.query(async tx => {
     const job = await tx.durableJob.findUnique({ where: { id: processJobId(window) }, select: { state: true, finishedAt: true } });
     if (job?.state !== "succeeded" || !job.finishedAt || !preMatchBatchAllowsWork(window, job.finishedAt.getTime())) {
-      return { reason: "process-incomplete", plan: null };
+      return { reason: job?.state === "expired" ? "process-expired" : job?.state === "failed" ? "process-failed" : "process-incomplete", plan: null };
     }
     const plan = await readPlan(tx, window);
     return plan ? { plan } : { reason: "plan-missing", plan: null };
@@ -162,7 +162,11 @@ async function savePlan(dependencies: ProcessDependencies, window: PreMatchBatch
 export async function processBestSlipBatch(dependencies: ProcessDependencies,
   window: PreMatchBatchWindow, context: JobHandlerContext): Promise<JobOutcome> {
   await context.checkpoint();
-  if (window.mode !== "daily" || !provenTrue(dependencies.verifyPublicOdds)) return { status: "succeeded" };
+  if (window.mode !== "daily") return { status: "succeeded" };
+  if (!provenTrue(dependencies.verifyPublicOdds)) {
+    console.warn(JSON.stringify({ event: "pre-match-batch", day: window.date, stage: "discovery", reason: "odds-unavailable" }));
+    return { status: "failed", reason: "non-retryable", retryable: false };
+  }
   if (context.lease.jobId !== processJobId(window)) return { status: "failed", reason: "invalid-payload", retryable: false };
   const existing = await dependencies.database.query(tx => readPlan(tx, window));
   if (existing) return existing.runId === dependencies.runId ? { status: "succeeded" } : { status: "failed", reason: "invalid-payload", retryable: false };
@@ -171,6 +175,7 @@ export async function processBestSlipBatch(dependencies: ProcessDependencies,
   if (at >= deadline || !bestSlipGenerationOpen(window.date, at)) return { status: "failed", reason: "eligibility-expired", retryable: false };
   const started = performance.now();
   const pools = await discoverPools({ ...dependencies, day: window.date, staged: true,
+    signal: context.signal, checkpoint: context.checkpoint,
     deadline, now: () => at + Math.floor(performance.now() - started) });
   const chunks = sealedChunks(pools.map(pool => ({ ...pool, partialCoverage: pool.partialCoverage || dependencies.partialCoverage === true })),
     dependencies.runId);
@@ -184,8 +189,8 @@ export async function processBestSlipBatch(dependencies: ProcessDependencies,
 }
 
 /** Release only staged combinations. The normal append transaction rebinds every forecast and offer at commit. */
-export async function activateBestSlipPlan({ database, competitionIds = [], verifyPublicOdds, now: providedClock }: Readonly<{
-  database: DatabaseRuntime; competitionIds?: readonly number[]; verifyPublicOdds(): boolean; now?: () => number;
+export async function activateBestSlipPlan({ database, competitionIds = [], verifyPublicOdds, signal, now: providedClock }: Readonly<{
+  database: DatabaseRuntime; competitionIds?: readonly number[]; verifyPublicOdds(): boolean; now?: () => number; signal?: AbortSignal;
 }>, window: PreMatchBatchWindow, requestedSlot?: number): Promise<DailySlipPublicationResult> {
   const [clock] = await database.query(tx => tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`);
   const start = performance.now();
@@ -204,7 +209,7 @@ export async function activateBestSlipPlan({ database, competitionIds = [], veri
   if (plan.version === 5) {
     const pools = await readPools(database, plan);
     return publishVerified({ database, verifyPublicOdds, competitionIds, day: window.date, runId: plan.runId,
-      deadline: window.deadlineAt, staged: true, now }, pools);
+      deadline: window.deadlineAt, staged: true, now, signal }, pools);
   }
   // Legacy plan readers remain available for historical diagnostics. They cannot authorize new codes.
   return { ...unavailable, unavailableReason: "plan-missing" };
@@ -218,6 +223,7 @@ export async function runPreMatchSlipPublisher({ windowForDate, activate, signal
   signal: AbortSignal; once: boolean; onResult(result: DailySlipPublicationResult): void; now?: () => number;
   wait?(ms: number, signal: AbortSignal): Promise<unknown>;
 }>) {
+  let retries = 0;
   let completed: ReportingDate | undefined, previous: DailySlipPublicationResult | undefined;
   while (!signal.aborted) {
     const at = now(), date = getReportingDate(utcInstantFromEpochMilliseconds(at)), window = windowForDate(date);
@@ -230,8 +236,12 @@ export async function runPreMatchSlipPublisher({ windowForDate, activate, signal
       }));
       if (once || result.day !== previous?.day || result.status !== previous.status
         || result.unavailableReason !== previous.unavailableReason || result.newSlips) onResult(result);
-      if (result.status === "unavailable") {
-        due = Math.min(at + 5_000, end);
+      if (result.status === "unavailable" && !["no-verified-default", "partial-coverage", "search-limited",
+        "process-failed", "process-expired"].includes(result.unavailableReason ?? "")) {
+        retries = result.newSlips || previous?.day !== date || previous.unavailableReason !== result.unavailableReason
+          ? 0 : Math.min(4, retries + 1);
+        const delay = result.unavailableReason === "process-incomplete" ? 5_000 : Math.min(60_000, 5_000 * 2 ** retries);
+        due = Math.min(now() + delay, end);
       } else {
         completed = date;
       }

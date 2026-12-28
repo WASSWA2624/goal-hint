@@ -151,7 +151,16 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   await assert.rejects(() => store.append({ ...first, booking: undefined }));
   const raced = await Promise.all([store.append(first), store.append(first)]);
   assert.equal(raced.filter(({ status }) => status === 'published').length, 1, JSON.stringify(raced));
+  const resumed = createPublishedSlips(clockedDatabase, { viewerCountry: 'UG' });
+  assert.equal((await resumed.append(first)).status, 'already-published');
   assert.equal((await store.append(second)).status, 'published');
+  const duplicate = band => root.query(`INSERT INTO AutomaticPickClaim
+    (footballDay,country,oddsBand,fixtureId,kickoff,identity,bookingId)
+    SELECT footballDay,country,?,fixtureId,kickoff,identity,? FROM AutomaticPickClaim WHERE bookingId=?`,
+    [band, second.booking.requestId, first.booking.requestId]);
+  await assert.rejects(duplicate(scope.band), /Duplicate entry/);
+  await duplicate("5-10");
+  assert.equal((await root.query("SELECT COUNT(*) AS n FROM AutomaticPickClaim WHERE oddsBand='5-10'"))[0].n, 1n);
   const views = (await store.day(day)).slips;
   assert.deepEqual(views.map(({ bookingCountry, rank }) => [bookingCountry, rank]), [['UG',1],['UG',2]]);
   assert.equal(views[0].slip.selections[0].bookingQuote, undefined);

@@ -32,7 +32,7 @@ export function createJobWorker(input: Readonly<{ queue: JobQueue; registry: Job
     if (stopSignal?.aborted || input.registry.types.length === 0) return false;
     running = true;
     let lease: JobLease | null = null, timeout: ReturnType<typeof setTimeout> | undefined;
-    let heartbeat: ReturnType<typeof setTimeout> | undefined;
+    let heartbeat: ReturnType<typeof setTimeout> | undefined, leaseWatchdog: ReturnType<typeof setTimeout> | undefined;
     let finalizing = false;
     const controller = new AbortController();
     let rejectStop: (error: unknown) => void = () => {};
@@ -58,14 +58,25 @@ export function createJobWorker(input: Readonly<{ queue: JobQueue; registry: Job
       if (!definition) throw new WorkerStop("unknown-handler");
       const payload = definition.parse(claimed.job.envelope.payload);
       let leaseExpiresBy = claimStarted + claimed.leaseExpiresAt - claimed.serverNow;
+      // A blocked database renewal must not keep provider work alive past
+      // the last confirmed lease, even if the attempt deadline is hours away.
+      const watchLease = () => {
+        clearTimeout(leaseWatchdog);
+        if (!finalizing && !controller.signal.aborted && leaseExpiresBy < started + claimed.deadlineAt - claimed.serverNow)
+          leaseWatchdog = setTimeout(() => abort("lease-expired"), Math.max(0, Math.ceil(leaseExpiresBy - performance.now())));
+      };
+      watchLease();
       async function renewOwnedLease() {
         if (controller.signal.aborted) throw new WorkerStop("worker-stopping");
         const renewalStarted = performance.now();
+        if (renewalStarted >= leaseExpiresBy) throw new WorkerStop("lease-expired");
         const renewed = await input.queue.renew(lease!);
+        if (controller.signal.aborted || performance.now() >= leaseExpiresBy) throw new WorkerStop("lease-expired");
         lease = renewed;
         // The server sampled its clock during the request. Use the request's
         // start to conservatively map the confirmed lease into monotonic time.
         leaseExpiresBy = renewalStarted + renewed.leaseExpiresAt - renewed.serverNow;
+        watchLease();
       }
       const renew = () => {
         renewChain = renewChain.then(async () => {
@@ -109,7 +120,10 @@ export function createJobWorker(input: Readonly<{ queue: JobQueue; registry: Job
       else { await input.queue.retry(lease!, result.reason, result.retryable); emit("failed", lease, result.reason); }
       return true;
     } catch (error) {
-      finalizing = true; clearTimeout(heartbeat); controller.abort(); await renewChain.catch(() => {});
+      finalizing = true; clearTimeout(heartbeat); controller.abort();
+      // A late renewal is fenced by the durable job state. Do not await a
+      // stalled transport a second time during shutdown.
+      void renewChain.catch(() => {});
       const reason: JobReason = error instanceof WorkerStop ? error.reason :
         error instanceof JobQueueError && error.reason === "invalid-request" ? "invalid-payload" :
         error instanceof JobQueueError && error.reason === "lost-lease" ? "lease-expired" : "handler-failed";
@@ -121,7 +135,7 @@ export function createJobWorker(input: Readonly<{ queue: JobQueue; registry: Job
       } else emit("unavailable", null);
       return lease !== null;
     } finally {
-      finalizing = true; clearTimeout(timeout); clearTimeout(heartbeat); controller.abort();
+      finalizing = true; clearTimeout(timeout); clearTimeout(heartbeat); clearTimeout(leaseWatchdog); controller.abort();
       if (lease) {
         // Durable completion is authoritative. A repairable progress projection
         // failure must never redispatch an already completed paid job.

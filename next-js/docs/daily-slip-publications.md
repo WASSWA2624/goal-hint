@@ -11,14 +11,13 @@ Automatic booking is deployed. The first Uganda slot on 27 December Kampala time
 
 The current source prepares the Kampala reporting day, starts forecast jobs,
 stores the date odds and catalogs, and waits until all selected forecast jobs finish.
-It admits only successful linked jobs with a current forecast from the run and an attached
-stored price, marks incomplete coverage, then performs bookmaker discovery once and seals the supported
-selections. The publisher reads that sealed result and makes one generation
-and publication pass across all five bands, ordered by kickoff windows. It
-does not refresh prices or repeat bookmaker discovery during publication.
-Missing forecasts or attached odds exclude those fixtures rather than holding the batch.
-Unfinished jobs or too few eligible combinations can still prevent publication.
-Production runs this processing change in worker release `c6bca226`; the first ordinary corrected batch remains unverified.
+It requires a linked successful job and a current run forecast, then looks up
+saved offers per outcome across all supported markets. Only priced picks enter
+discovery. The publisher reads the sealed result and rotates across five bands
+without refreshing prices or repeating discovery. Missing evidence and incomplete
+searches are reported separately. Unfinished jobs can still block the process.
+The active production pair was `a52fbdd5` on 28 December. The changes described
+here await deployment.
 Unsupported sections remain ineligible after discovery.
 Staging has no hosted publisher runtime; batch and publisher changes are
 qualified with isolated tests. The cutoff remains 02:30 Kampala.
@@ -31,13 +30,13 @@ Exact products determine [2, 5), [5, 10), [10, 20), [20, 50) and [50, infinity).
 
 ### Publication and diagnostics
 
-BetPawa searches omit the remote league filter. Discovery and booking verification compare ordered teams, competition and kickoff locally using explicit competition-specific spellings. Ambiguous events stay unverified. Each matched bookable event with missing markets can receive a filtered lookup within budget. Only remaining priority picks use resolution. A visible forecast awaiting an update can supply discovery keys when current odds exist. Automatic slip selection still requires a current forecast. Direct bookings accept structured bookmaker targets and exact event IDs with canonical outcomes. Booking allows price movement; verification still requires the same bookmaker and every exact supported section. Recovery checks the operation, verified receipt and every native selection before reclaiming a previously rejected booking.
+In the revised source, BetPawa searches use one team name without a remote league filter. Other providers retain the team pair and league. Discovery and booking verification compare ordered teams, competition and kickoff locally using explicit competition-specific spellings. Ambiguous events stay unverified. Each matched bookable event with missing markets can receive a filtered lookup within budget. Only remaining priority picks use resolution. A visible forecast awaiting an update can supply discovery keys when current odds exist. Automatic slip selection still requires a current forecast. Direct bookings accept structured bookmaker targets and exact event IDs with canonical outcomes. Booking allows price movement; verification still requires the same bookmaker and every exact supported section. A successful response that is unverified or mismatches the sealed selections stays pending for reconciliation. Five consecutive confirmed booking failures stop the affected band for that run while the other bands continue.
 
 [Discovery](../src/server/slips/bookmaker-discovery.ts) searches up to 20 fixtures at a time. Events require ordered teams, league and the same instant. Only native exact outcomes qualify. Ambiguous matches and missing lines in a partial response stay unverified. Working entries expire at kickoff, with a five-minute lifetime for inconclusive evidence. Discovery leases combine concurrent work. Completed batches remain available to later slots.
 
-[Publication](../src/server/slips/automatic-publication.ts) rotates through countries and bands. It starts with the highest-probability feasible pick, breaks probability ties by exact odds and expands by proximity to the seed kickoff. The resulting batch is ordered by first kickoff. There is no fixed maximum span. Search is bounded and may report limited coverage. Claimed picks are removed independently per band. Watch `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the usage ledger. The run usage repeated on band lines is cumulative. Never sum repeated totals.
+[Publication](../src/server/slips/automatic-publication.ts) rotates through targets and bands. Preview deducts proposed slips from the remaining daily band capacity across targets in memory. The [selector](../src/domain/automatic-slip-selector.ts) uses exact prices for feasibility. It ranks complete candidates by the product of win probabilities, weakest leg, mean confidence and fewer legs. It prefers successive and nearby kickoffs for remaining ties, then earlier times and stable IDs. It can fall back to earlier unused picks. A full-day scan precedes the 15,000-node budget per slip. There is no hard span. Inspect `automatic-discovery`, `automatic-publication`, `DailyBestSlipBandRun` and the ledger. Repeated run totals are cumulative. An unavailable band, partial coverage and a limited search do not establish infeasibility.
 
-[Reservations](../src/server/slips/automatic-booking.ts) seal the proposal, then release locks before strict direct booking. The provider limit is the smaller of 50 and the verified leg limit. The request hash covers target, day, country and sorted event, outcome and price payload. Booking accepts a changed price; verification requires the same bookmaker and exact supported sections, with no failed or dropped legs. A readback proves those same identities. An uncertain attempt stays pending for reconciliation by idempotency key and booking history. Never clear a pending claim to retry a charge. Confirmed failures release claims. The final transaction links code, verification time, scope, shared rank, immutable snapshot, legs and combination. Public cards receive no native keys.
+[Reservations](../src/server/slips/automatic-booking.ts) seal the proposal, then release locks before strict direct booking. The provider limit is the smaller of 50 and the verified leg limit. The request hash covers target, day, country and sorted event, outcome and price payload. Booking accepts a changed price; verification requires the same bookmaker and exact supported sections, with no failed or dropped legs. A readback proves those same identities. An uncertain attempt stays pending for reconciliation by idempotency key and booking history. Never clear a pending claim to retry a charge. Confirmed failures retain the sealed proposal and release claims. The final transaction links code, verification time, scope, shared rank, immutable snapshot, legs and combination. Public cards receive no native keys.
 
 ## Schema and operation
 
@@ -136,9 +135,40 @@ to book and publish only verified selections. The web reader must support the
 date exception before any append. Existing fixture, price, code, claim and
 30-minute lead checks remain in force. The worker published six verified slips
 at 03:31 Kampala in the 2–5 band; the public date-scoped archive returned all six.
-The other bands had no qualifying combination. All six retained verified booking
+At 03:31 the other bands had no qualifying combination. All six retained verified booking
 timestamps and stored codes, with a minimum 448-minute lead at publication.
 
+## 28 December run investigation
+
+A read-only production check on 28 December 2026 at 08:13–08:16 Africa/Kampala (05:13–05:16 UTC) matches the report of six Uganda slips ending at 15:30. This is the identifiable match to the report. The reporter supplied no separate run ID. The reporting interval was 03:00 on the 28th through 03:00 on the 29th, end exclusive. All times below are Kampala time.
+
+- The stored fixture list contained 113 fixtures, 99 later than 15:30. The run selected 110, including 98 later than 15:30 and a last kickoff at 01:05 the following day. Both preparation segments succeeded. All 110 linked forecast jobs succeeded on their first attempt by 01:47:04.640. There were 98 published sets and 12 abstentions. An earlier inspection recorded insufficient valid forecast families. At this later read 77 selected fixtures had a launch price and 74 had both forecast and price. These are post-cutoff counts. Earlier observations were 72 and 71. They cannot establish which individual prices were usable at 02:30.
+- The ordinary process started around 01:44:30, expired at 02:29:59 and had no staged plan. The old all-ready gate could not open with these abstentions. The checkout already waits for terminal jobs instead. The publisher log showed an incomplete process and window expiry. The old empty audit was misleading. The inspected release pair was `a52fbdd5`, with batch and odds enabled, a five-minute worker supervisor, 01:45 publisher and 02:36 audit. Result polling continued. Later job rows included one expired import, one exhausted import, two invalid import outputs and five invalid reconciliation outputs. Their causes and any link to the missed window remain unverified. There is no evidence of an intentional shutdown or a worker stop at 15:30.
+- The separate dated exception published six verified BetPawa Uganda slips at 03:31:24–03:31:36. The retained availability rows showed 214 supported outcomes on six fixtures, 3,968 ambiguous or missing event outcomes on 64 fixtures and 158 incomplete-market outcomes on six fixtures. These fixture groups may overlap. No explicit negative was present. Unknown rows may already have expired. Their latest fixture was at 23:45. Only 43 supported selections on six fixtures qualified. All five band reports recorded 43 offers and six fixtures, with no limited search. There was no ordinary staged plan from which to reconstruct an earlier discovery pass.
+- The six slips had 5, 6, 5, 3, 6 and 5 legs, with 30 distinct claims in [2,5) and zero in each higher band. The supported kickoffs ran from 11:00 to 15:30. Even allowing 50 legs, one outcome per fixture bounds the total at 1.44 × 1.38 × 1.24 × 1.25 × 1.27 × 1.22 = **4.772399904**. All four higher bands recorded no planned slip. The ledger recorded 69 discovery calls, eight market lookups, eight resolutions and six bookings, totaling 16.74 credits including 12 for booking. No new booking was made during verification.
+- The stored publication count agrees with the earlier date-scoped archive check. The reader applies country or global scope, reporting date, exact band, status and viewer access. The six stored slips already explain the last kickoff. No display truncation is needed to explain the result. A different viewer's filters were unavailable.
+
+## 28 December resumed discovery and publication
+
+On 28 December at 13:21–13:34 Kampala, an owner-requested continuation used the existing one-day Uganda authorization, approved provider key and budget. An isolated copy of the active publisher ran the revised discovery and selection code. The active release was not switched. It discovered 1,321 priced supported outcomes and 289 qualifying picks in the current pool. The persisted support cache included 1,353 outcomes on 59 remaining fixtures, with the last kickoff at 23:45. Sixteen fixtures still had ambiguous or missing events and 56 had incomplete markets, with overlapping groups. The remaining fixture window extended to 01:05.
+
+The continuation published 67 verified slips, bringing the total to 73. The public Uganda day reader returned 20, 19, 15, 11 and 8 slips in the five ascending bands. All 73 had stored codes, verified timestamps and intact snapshots. Their 921 legs had no repeated pick within a band, no repeated fixture within a slip, no missing price and no forecast probability below 75%. Every band included a kickoff at 23:45. Search limits and partial discovery mean the unfilled slots do not establish infeasibility. Total dated usage was 205.34 credits.
+
+The provider operation history confirmed success on two 5–10 bookings recorded as failed. Both provider booking receipts said verification was false, and the respective readbacks had 23 of 24 and 19 of 20 recorded selections. Those codes cannot be published as the requested complete slips. The other failures have not been fully explained, since the earlier implementation cleared their proposals and did not retain response details. A temporary provider admission pause stopped a loop after 113 failures. The remaining unsent reservation was checked through the existing recovery path and was rejected without a charge. No pending or reserved booking remained. The revised code keeps successful but unverified responses pending, preserves failed proposals, and stops after five consecutive failures in one band. A later run can reconsider other bands and reconcile ambiguous operations.
+
+## 27 December forecast evaluation
+
+A read-only retrospective check used all 74 verified Uganda publications on 27 December 2026. The snapshot seal, exact kickoff, active cycle and linked revision were checked. Forecast publication preceded booking, booking preceded kickoff and the verified regulation result was observed after kickoff. The canonical settlement function resolved all 981 leg occurrences. Deduplication by fixture, market and outcome left 261 picks on 40 fixtures. No parameter was fitted to these results.
+
+| Forecast range | Picks | Mean forecast | Observed wins |
+| --- | ---: | ---: | ---: |
+| [75%,80%) | 80 | 77.30% | 76.25% |
+| [80%,85%) | 54 | 82.32% | 88.89% |
+| [85%,90%) | 41 | 87.46% | 85.37% |
+| [90%,95%) | 56 | 92.19% | 94.64% |
+| [95%,100%] | 30 | 96.78% | 96.67% |
+
+There were 226 wins (86.59%) against a mean forecast of 85.37%, with Brier score 0.11185. No two distinct picks with equal unrounded probability had different odds. This gives no evidence for a higher-price likelihood tie-break. The independence product averaged 19.05% on the original slips, with 16 of 74 wins and Brier score 0.13062. An exploratory replay using only the archived picks in each original band, their kickoffs, a 50-leg limit and up to 20 slips per band selected 70 combinations. It averaged 21.43%, with 16 wins and Brier score 0.11389. Sixty-one search calls reached a limit. The full candidate pools, rejected bookings and availability at the original decisions were not reconstructed. These are different, selected samples with shared fixtures. This one-day, point-in-time evaluation cannot establish improved accuracy, validate a joint model or justify recalibration.
 ## Targeted odds refresh
 
 This heading is retained for dated release links. Targeted publication-slot
@@ -190,7 +220,7 @@ every market of every original slip leg.
 
 ## Verification
 
-The new suites await execution. Run `node --conditions=react-server --test tests/automatic-booking.test.mjs tests/automatic-booking.integration.mjs`, then `npm run test:publications`, the full project checks and production build. Historical reader tests seed older envelopes directly. Isolated MySQL cases cover competing appends, cross-country reads and cutoff. Verify staging recovery, expired attempts, permission changes, wallet isolation, provider errors and mobile and desktop rendering before release.
+Local checks passed for the focused forecast, odds, job and publication suites, isolated MySQL 8.4 integration tests, the hosted publisher launcher harness, TypeScript and targeted lint. After fixture and receipt test corrections the wider suite still had 58 failures also reproduced on unmodified `35e1421c`. A complete passing suite and a production build remain unverified. Historical reader tests seed older envelopes directly. Isolated MySQL cases cover competing appends, cross-country reads and cutoff. Verify staging recovery, expired attempts, permission changes, wallet isolation, provider errors and mobile and desktop rendering before release.
 
 ## Historical verification
 
@@ -422,8 +452,8 @@ bands, with zero band, fixture, pick or kickoff-order errors. The script is
 root-only and fixed to this date. It must not be used for routine publication.
 
 The automatic selector limits each public band to 20 new daily slips. It
-prioritizes individual forecast probability and exact odds, then expands to
-nearby kickoff times without a fixed span. Stored evidence and successful
+uses the probability and confidence ranking [described above](#publication-and-diagnostics)
+and nearby kickoff times without a fixed span. Stored evidence and successful
 booking verification remain required. Search and available credits may limit
 the number published.
 

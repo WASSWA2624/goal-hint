@@ -4,6 +4,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { outcomeByKey } from "../src/domain/bookmaker-availability.ts";
 import { checkpointDiscovery, readAvailability } from "../src/server/slips/availability-store.ts";
+import { ProviderStop } from "../src/server/slips/automatic-provider.ts";
 import { bookingTargets } from "../src/server/slips/bookmaker-targets.ts";
 import { providerMarket } from "../src/server/slips/manage-bet-codes.ts";
 import { editorialFixtureId } from "./helpers/best-slip-publication-fixtures.mjs";
@@ -58,6 +59,32 @@ test("isolated MySQL combines discovery, preserves old slots and scopes warmed p
   assert.equal((await lookup("KE")).byFixture.size, 0);
   assert.equal((await lookup("UG", { ...match, kickoffAt: match.kickoffAt + 1 })).byFixture.size, 0);
   assert.equal((await lookup("UG", match, match.kickoffAt)).byFixture.size, 0);
+  const retry = async (fixture, call, time) => checkpointDiscovery(database, day, target, [fixture], call, false, () => time);
+  const missing = { ...match, fixtureId: editorialFixtureId(2) };
+  let attempts = 0;
+  const timeout = async () => { attempts++; throw new ProviderStop("timeout"); };
+  await assert.rejects(retry(missing, timeout, now), error => error.reason === "timeout");
+  await retry(missing, timeout, now + 1);
+  assert.equal(attempts, 1);
+  const status = async () => (await root.query("SELECT status,price FROM BookmakerAvailability WHERE fixtureId=?", [missing.fixtureId]))[0];
+  assert.equal((await status()).status, "unverified");
+  const unsupported = async () => {
+    attempts++;
+    return { results: [{ has_more: false, events: [{ ...missing, live: false, bookable: true, event_id: "absent",
+      kickoff: new Date(match.kickoffAt).toISOString(), markets_complete: true, markets: [] }] }] };
+  };
+  await retry(missing, unsupported, now + 300001);
+  assert.equal((await status()).status, "unsupported");
+  await retry(missing, timeout, now + 700000);
+  assert.equal(attempts, 2);
+  assert.equal((await status()).price, null);
+  let clock = now;
+  const delayed = { ...match, fixtureId: editorialFixtureId(3) };
+  await assert.rejects(checkpointDiscovery(database, day, target, [delayed], async () => {
+    clock += 300001;
+    return unsupported();
+  }, false, () => clock), error => error.reason === "inconclusive");
+  assert.equal((await root.query("SELECT * FROM BookmakerAvailability WHERE fixtureId=?", [delayed.fixtureId])).length, 0);
   await root.query("UPDATE BookmakerDefault SET enabled = FALSE WHERE country = 'UG'");
   assert.equal((await lookup("UG")).byFixture.size, 0);
   assert.equal(count, 1);

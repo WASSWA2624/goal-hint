@@ -15,18 +15,18 @@ test("daily readiness and discovery exclude failed, unpriced and unrelated jobs 
     await connection.query(`
       CREATE TABLE RunFixture (runId VARCHAR(36), fixtureId VARCHAR(36), cycleId VARCHAR(36), jobId VARCHAR(36));
       CREATE TABLE DurableJob (id VARCHAR(36), refreshRunId VARCHAR(36), refreshFixtureId VARCHAR(36), refreshCycleId VARCHAR(36), state VARCHAR(16));
-      CREATE TABLE FootballFixture (id VARCHAR(36), activeCycleId VARCHAR(36));
+      CREATE TABLE FootballFixture (id VARCHAR(36), activeCycleId VARCHAR(36), kickoff DATETIME(3));
       CREATE TABLE PredictionCycle (id VARCHAR(36), fixtureId VARCHAR(36), currentSetId VARCHAR(36));
       CREATE TABLE PredictionSet (id VARCHAR(36), runId VARCHAR(36), jobId VARCHAR(36));
       CREATE TABLE FixtureOddsState (fixtureId VARCHAR(36), withdrawnAt DATETIME(3));
-      CREATE TABLE FixtureOddsPrice (fixtureId VARCHAR(36), snapshotId VARCHAR(36), priceDecimal DECIMAL(10,4));
+      CREATE TABLE ProviderOddsSnapshot (fixtureId VARCHAR(36), retrievedAt DATETIME(3), retainUntil DATETIME(3));
       INSERT INTO RunFixture VALUES ('run','f1','c1','j1'),('run','f2','c2','j2');
       INSERT INTO DurableJob VALUES ('j1','run','f1','c1','succeeded'),('j2','run','f2','c2','failed');
-      INSERT INTO FootballFixture VALUES ('f1','c1'),('f2','c2');
+      INSERT INTO FootballFixture VALUES ('f1','c1',UTC_TIMESTAMP()+INTERVAL 1 DAY),('f2','c2',UTC_TIMESTAMP()+INTERVAL 1 DAY);
       INSERT INTO PredictionCycle VALUES ('c1','f1','p1'),('c2','f2','p2');
       INSERT INTO PredictionSet VALUES ('p1','run','j1'),('p2','run','j2');
       INSERT INTO FixtureOddsState VALUES ('f1',NULL),('f2',NULL);
-      INSERT INTO FixtureOddsPrice VALUES ('f1','s1',2),('f2','s2',2);`);
+      INSERT INTO ProviderOddsSnapshot VALUES ('f1',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 2 DAY),('f2',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 2 DAY);`);
     const database = { query: operation => operation({ $queryRaw: (parts, ...values) => connection.query(parts.join("?"), values) }) };
     const inspect = () => inspectPreMatchForecastJobs(database, "run", 2);
     const discover = async () => {
@@ -41,13 +41,14 @@ test("daily readiness and discovery exclude failed, unpriced and unrelated jobs 
     await connection.query("UPDATE FixtureOddsState SET withdrawnAt=UTC_TIMESTAMP(3) WHERE fixtureId='f2'");
     assert.equal((await inspect()).ready, 1);
     await connection.query("UPDATE FixtureOddsState SET withdrawnAt=NULL WHERE fixtureId='f2'");
-    await connection.query("DELETE FROM FixtureOddsPrice WHERE fixtureId='f2'");
+    await connection.query("DELETE FROM ProviderOddsSnapshot WHERE fixtureId='f2'");
     assert.equal((await inspect()).ready, 1);
     assert.deepEqual(await discover(), ["f1"]);
-    await connection.query("INSERT INTO FixtureOddsPrice VALUES ('f2','s2',2)");
+    await connection.query("INSERT INTO ProviderOddsSnapshot VALUES ('f2',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 2 DAY)");
     assert.equal((await inspect()).ready, 2);
     assert.deepEqual(await discover(), ["f1", "f2"]);
     await connection.query("UPDATE PredictionSet SET jobId='j1' WHERE id='p2'");
+    assert.equal((await inspect()).ready, 1);
     assert.deepEqual(await discover(), ["f1"]);
     await connection.query("UPDATE PredictionSet SET jobId='j2' WHERE id='p2'");
     await connection.query("UPDATE PredictionSet SET runId='other' WHERE id='p2'");

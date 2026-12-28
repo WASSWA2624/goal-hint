@@ -61,8 +61,9 @@ function countryCodes(name: string, countries: readonly string[]) {
   return Object.entries(countryByName).flatMap(([label, code]) => lower.includes(label) ? [code] : []);
 }
 
-export async function manageBetCodesBookmakers(): Promise<ManageBetCodesBookmaker[]> {
-  const response = await fetch(`${apiOrigin}/bookmakers`, { cache: "force-cache", signal: AbortSignal.timeout(10_000), next: { revalidate: 300 } });
+export async function manageBetCodesBookmakers(signal?: AbortSignal): Promise<ManageBetCodesBookmaker[]> {
+  const timeout = AbortSignal.timeout(10_000);
+  const response = await fetch(`${apiOrigin}/bookmakers`, { cache: "force-cache", signal: signal ? AbortSignal.any([signal, timeout]) : timeout, next: { revalidate: 300 } });
   if (!response.ok) throw new Error("Manage Bet Codes bookmaker catalog is unavailable.");
   const parsed = catalogSchema.safeParse(await response.json());
   if (!parsed.success) throw new Error("Manage Bet Codes bookmaker catalog is invalid.");

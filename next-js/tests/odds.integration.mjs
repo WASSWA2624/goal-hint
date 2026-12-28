@@ -255,26 +255,26 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.equal(ready.readyAtPreparationClose, 3);
         assert.deepEqual(ready.candidates.map(({ fixtureId }) => fixtureId), [ids.S, ids.E, ids.G]);
         const aging = await batchQuotes(p.now() + 12 * HOUR);
-        assert.equal(aging.readyAtPreparationClose, 0);
-        assert.deepEqual(aging.candidates.map(({ fixtureId }) => fixtureId), [ids.A, ids.B, ids.C, ids.S, ids.E, ids.G]);
+        assert.equal(aging.readyAtPreparationClose, 3);
+        assert.deepEqual(aging.candidates.map(({ fixtureId }) => fixtureId), [ids.S, ids.E, ids.G]);
         assert.deepEqual(await untouched(), baseline);
       });
 
-      await t.test('identical re-imports add nothing; one price change appends one chained snapshot; concurrent applies write once', async () => {
-        advance(3 * HOUR); sweep(nextKeys());
+      await t.test('first values survive different prices, concurrent retries and out-of-order pages', async () => {
+        advance(MINUTE); sweep(nextKeys());
         const repeat = await importDate(NEXT);
         assert.equal(repeat.outcomes.unchanged, 3); assert.equal(repeat.outcomes.changed, 0);
         assert.equal(await count('ProviderOddsSnapshot'), 15);
         const reconfirmed = await state('A');
-        assert.equal(reconfirmed.lastRetrievedAt.getTime(), p.now()); assert.equal(reconfirmed.latestBatchId, repeat.batchId);
-        advance(3 * HOUR); book.A = launchBets({ home: '1.90' }); sweep(nextKeys());
+        assert.equal(reconfirmed.lastRetrievedAt.getTime(), firstRetrieval); assert.equal(reconfirmed.latestBatchId, privateBatch);
+        advance(HOUR); book.A = launchBets({ home: '1.90' }); sweep(nextKeys());
         const changed = await importDate(NEXT);
-        assert.equal(changed.outcomes.changed, 1); assert.equal(changed.outcomes.unchanged, 2);
-        assert.equal(await count('ProviderOddsSnapshot'), 16);
+        assert.equal(changed.outcomes.changed, 0); assert.equal(changed.outcomes.unchanged, 3);
+        assert.equal(await count('ProviderOddsSnapshot'), 15);
         const history = await store.snapshotChain(F.A.id, ODDS_BOOKMAKER, 1);
-        assert.equal(history.length, 2); assert.equal(history[0].previousId, history[1].id);
-        assert.equal(history[0].values.find((value) => value.label === 'Home').odd, '1.9');
-        assert.equal(history[0].retrievedAt, p.now()); assert.equal(history[1].retrievedAt, firstRetrieval);
+        assert.equal(history.length, 1);
+        assert.equal(history[0].values.find(value => value.label === 'Home').odd, '1.85');
+        assert.equal(history[0].retrievedAt, firstRetrieval);
         // A renamed bet is recorded even with identical prices.
         advance(HOUR); book.B = launchBets(); book.B[4] = { ...book.B[4], name: 'Synthetic special (renamed)' }; sweep(nextKeys());
         assert.equal((await importDate(NEXT)).outcomes.changed, 1);
@@ -291,7 +291,7 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
           void _id;
           const next = { ...content, requestId: oddsHash(label), requestsDispatched: 0, receivedAt: pageRetrievedAt,
             pages: [{ ...content.pages[0], retrievedAt: pageRetrievedAt }],
-            fixtures: [{ externalId: row.fixtureId, outcome: 'apply', observationHash: evidenceFingerprint(row) }] };
+            fixtures: [{ externalId: row.fixtureId, outcome: 'apply', observationHash: evidenceFingerprint(row), ...fixtureQuoteManifests(row, ODDS_BOOKMAKER) }] };
           return store.saveBatch({ id: evidenceFingerprint(next), ...next });
         };
         const input = { batchId: (await receiptFor(observed, 'replica')).id, policy, policyHash: oddsPolicyHash(policy), fixtureId: F.A.id,
@@ -304,22 +304,34 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         await assert.rejects(store.applyFixture({ ...input, batchId: pageless.id }), denied('invalid-request'));
         assert.equal(await count('ProviderOddsSnapshot'), snapshotsBefore, 'refused applies write nothing');
         const applied = await Promise.all([store.applyFixture(input), otherStore.applyFixture(input)]);
-        assert.deepEqual(applied.sort(), ['changed', 'unchanged']);
-        assert.equal(await count('ProviderOddsSnapshot'), 18);
-        const chainA = await store.snapshotChain(F.A.id, ODDS_BOOKMAKER, 1);
-        assert.equal(chainA.length, 3);
-        const snapshotBatch = (await a.query((tx) => tx.providerOddsSnapshot.findUnique({ where: { id: chainA[0].id }, select: { batchId: true } }))).batchId;
-        assert.equal(snapshotBatch, input.batchId, 'each snapshot links to the receipt that observed its values');
-        // An older observation never moves the fixture backwards, even under the receipt that recorded it.
+        assert.deepEqual(applied, ['unchanged', 'unchanged']);
+        assert.equal(await count('ProviderOddsSnapshot'), snapshotsBefore);
         const older = { ...observed, source: { ...observed.source, retrievedAt: observed.source.retrievedAt - HOUR, providerUpdatedAt: null } };
-        assert.equal(await store.applyFixture({ ...input, batchId: (await receiptFor(older, 'older-replica')).id, row: older }), 'skipped');
+        assert.equal(await store.applyFixture({ ...input, batchId: (await receiptFor(older, 'older-replica')).id, row: older }), 'unchanged');
+        // Race two different additions to an existing market. Only the winner
+        // supplies the new line. Neither receipt may replace an earlier line.
+        const fill = async (odd) => {
+          const row = structuredClone(observed);
+          const goals = row.bookmakers[0].bets.find(bet => bet.id === 5);
+          goals.values.push({ label: 'Over 8.5', odd });
+          goals.values.find(value => value.label === 'Over 2.5').odd = '3.7';
+          return { ...input, batchId: (await receiptFor(row, 'fill-' + odd)).id, row };
+        };
+        const left = await fill('12'), right = await fill('13');
+        const race = await Promise.all([store.applyFixture(left), otherStore.applyFixture(right)]);
+        assert.deepEqual([...race].sort(), ['changed', 'unchanged']);
+        const read = () => a.query(tx => storedCurrentBookmakerQuotes(tx, [{ fixtureId: F.A.id, kickoffAt: kickoffs.A }], p.now(), [5]));
+        const values = (await read()).get(F.A.id).bookmakers[0].offers[0].values;
+        assert.equal(values.find(v => v.label === 'Over 8.5').odd, race[0] === 'changed' ? '12' : '13');
+        assert.equal(values.find(v => v.label === 'Over 2.5').odd, '1.9');
+        assert.equal(await createMysqlOddsStore(b).applyFixture(race[0] === 'changed' ? right : left), 'unchanged');
+        assert.deepEqual((await read()).get(F.A.id).bookmakers[0].offers[0].values, values);
         // Refusals: another bookmaker, a receipt without this fixture, or a forged receipt body.
         await assert.rejects(store.applyFixture({ ...input, row: { ...observed, bookmakers: [{ ...observed.bookmakers[0], id: 6 }] } }), denied('invalid-request'));
         await assert.rejects(store.applyFixture({ ...input, batchId: privateBatch, row: { ...observed, fixtureId: ids.M } }), denied('invalid-request'));
         assert.equal(await store.applyFixture({ ...input, fixtureId: F.B.id }), 'skipped', 'the catalog identity must match the provider fixture');
         const forged = await store.batch(changed.batchId);
         await assert.rejects(store.saveBatch({ ...forged, status: 'failed' }), denied('invalid-request'));
-        await assert.rejects(store.markWithdrawn({ batchId: privateBatch, date: LATER, seenFixtureIds: [] }), denied('invalid-request'));
         assert.equal(await count('FixtureOddsPrice'), 0);
       });
 
@@ -334,10 +346,10 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         const published = await importDate(NEXT);
         assert.equal(published.outcomes.changed, 3);
         assert.deepEqual(await families('A'), ['both-teams-to-score', 'double-chance', 'match-result', 'total-goals']);
-        assert.deepEqual(await families('B'), ['double-chance', 'match-result', 'total-goals'], 'an incomplete group publishes nothing');
-        assert.deepEqual(await families('C'), ['both-teams-to-score', 'double-chance'], 'a renamed bet or a missing line publishes nothing');
+        assert.deepEqual(await families('B'), await families('A'), 'a partial observation preserves the first complete group');
+        assert.deepEqual(await families('C'), await families('A'), 'a later name mismatch or missing line does not replace saved values');
         const rows = await prices('A'), by = (market, selection) => rows.find((price) => price.marketKey === market && price.selection === selection);
-        const heads = Object.fromEntries(await Promise.all([1, 5, 8, 12].map(async (bet) => [bet, (await store.snapshotChain(F.A.id, ODDS_BOOKMAKER, bet))[0]])));
+        const heads = Object.fromEntries(await Promise.all([1, 5, 8, 12].map(async (bet) => [bet, (await store.snapshotChain(F.A.id, ODDS_BOOKMAKER, bet)).at(-1)])));
         const expectations = [
           ['match-result', ['home-win', 'draw', 'away-win'], ['1.85', '3.4', '4.2'], 1, 1, null],
           ['double-chance', ['home-or-draw', 'away-or-draw', 'home-or-away'], ['1.25', '1.8', '1.3'], 2, 12, null],
@@ -369,54 +381,48 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
 
         // Reconfirming identical prices changes no public row, version or cache generation.
         const snapshot = { A: await prices('A'), B: await prices('B'), C: await prices('C') }, snapshots = await count('ProviderOddsSnapshot');
-        advance(HOUR); sweep(nextKeys());
+        advance(MINUTE); sweep(nextKeys());
         const quiet = await importDate(NEXT);
         assert.equal(quiet.outcomes.unchanged, 3);
         assert.deepEqual(await generations(), after);
         assert.deepEqual({ A: await prices('A'), B: await prices('B'), C: await prices('C') }, snapshot);
         assert.equal(await count('ProviderOddsSnapshot'), snapshots);
-        assert.equal((await state('A')).lastRetrievedAt.getTime(), p.now(), 'staleness follows the last reconfirmation');
-
-        // One family moves: only that fixture and its date invalidate, and only that family's rows change.
+        const saved = await state('A');
         advance(HOUR); book.A = launchBets({ yes: '1.75' }); sweep(nextKeys());
-        assert.equal((await importDate(NEXT)).outcomes.changed, 1);
-        const moved = await generations();
-        assert.deepEqual([moved.A, moved.B, moved.C, moved.next], [after.A + 1, after.B, after.C, after.next + 1]);
-        assert.equal((await state('A')).publicVersion, 2);
-        const movedRows = await prices('A');
-        assert.deepEqual(movedRows.filter((price) => price.marketKey !== 'both-teams-to-score'),
-          snapshot.A.filter((price) => price.marketKey !== 'both-teams-to-score'));
-        assert.equal(movedRows.find((price) => price.selection === 'yes').price, '1.7500');
+        assert.equal((await importDate(NEXT)).outcomes.changed, 0);
+        assert.deepEqual(await generations(), after);
+        assert.deepEqual(await state('A'), saved);
+        assert.deepEqual(await prices('A'), snapshot.A);
 
         // Feed and detail read the same rule: exact family and selection, fresh rows only, nothing borrowed.
         const picks = [{ family: 'match-result', selection: 'home-win' }, { family: 'total-goals', selection: 'under-2.5' },
           { family: 'both-teams-to-score', selection: 'no' }];
         const readPrices = (key, enabled = true) => a.query((tx) => storedFixturePrices(tx, F[key].id, picks, enabled));
-        assert.deepEqual((await readPrices('C')).map((price) => [price.family, price.selection, price.price]), [['both-teams-to-score', 'no', '2.00']]);
+        assert.deepEqual((await readPrices('C')).map((price) => [price.family, price.selection, price.price]), [['match-result', 'home-win', '1.85'], ['total-goals', 'under-2.5', '1.95'], ['both-teams-to-score', 'no', '2.00']]);
         assert.deepEqual((await readPrices('A')).map((price) => price.price), ['1.85', '1.95', '2.00']);
         assert.deepEqual(await readPrices('A', false), [], 'nothing is read while provider odds are publicly off');
         const groups = await a.query((tx) => storedFixtureOddsGroups(tx, F.B.id, true));
         assert.deepEqual(groups.map((group) => [group.label, group.family, group.selections.length]),
-          [['market-implied', 'match-result', 3], ['market-implied', 'double-chance', 3], ['market-implied', 'total-goals', 2]]);
+          [['market-implied', 'match-result', 3], ['market-implied', 'double-chance', 3], ['market-implied', 'total-goals', 2], ['market-implied', 'both-teams-to-score', 2]]);
 
         // A catalog that no longer names the bet exactly withholds that family everywhere; prices never come back by borrowing.
         advance(MINUTE); odds.state.bets = launchBetCatalog().map((entry) => entry.id === 8 ? { id: 8, name: 'Both Teams To Score' } : entry);
         await importCatalog('bets');
-        advance(HOUR); sweep(nextKeys());
+        advance(MINUTE); sweep(nextKeys());
         await importDate(NEXT);
         assert.deepEqual(await families('A'), ['double-chance', 'match-result', 'total-goals']);
-        assert.deepEqual(await families('C'), ['double-chance']);
+        assert.deepEqual(await families('C'), await families('A'));
         assert.ok((await prices('A')).filter((price) => price.marketKey === 'both-teams-to-score').every((price) => price.stale));
-        assert.deepEqual(await readPrices('C'), []);
+        assert.deepEqual(await readPrices('C'), await readPrices('A'));
         advance(MINUTE); odds.state.bets = launchBetCatalog(); await importCatalog('bets');
-        advance(HOUR); sweep(nextKeys());
+        advance(MINUTE); sweep(nextKeys());
         await importDate(NEXT);
         assert.deepEqual(await families('A'), ['both-teams-to-score', 'double-chance', 'match-result', 'total-goals']);
       });
 
-      await t.test('partial and failed sweeps never withdraw; a complete sweep withdraws absent fixtures and stales their prices', async () => {
+      await t.test('partial, failed and complete sweeps preserve absent fixture prices', async () => {
         const freshB = (await prices('B')).filter((price) => !price.stale).length;
-        assert.equal(freshB, 8);
+        assert.equal(freshB, 10);
         advance(HOUR);
         const filler = Array.from({ length: 8 }, (_, index) => [59100 + index, { kickoff: kickoffs.B }]);
         sweep(['A', 'C', ...filler, 'B']);
@@ -439,18 +445,17 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         advance(HOUR); sweep(['A', 'C', ['M', { kickoff: kickoffs.M + 30 * MINUTE }], 'P']);
         const before = await generations(), versionB = (await state('B')).publicVersion;
         const swept = await importDate(NEXT);
-        assert.equal(swept.status, 'complete'); assert.equal(swept.outcomes.withdrawn, 1);
-        const withdrawn = await state('B');
-        assert.equal(withdrawn.withdrawnAt.getTime(), p.now()); assert.equal(withdrawn.latestBatchId, swept.batchId);
-        assert.equal(withdrawn.publicVersion, versionB + 1);
-        assert.ok((await prices('B')).every((price) => price.stale));
-        assert.equal((await generations()).B, before.B + 1);
+        assert.equal(swept.status, 'complete'); assert.equal(swept.outcomes.withdrawn, 0);
+        assert.equal((await state('B')).withdrawnAt, null);
+        assert.equal((await state('B')).publicVersion, versionB);
+        assert.ok((await prices('B')).every(price => !price.stale));
+        assert.equal((await generations()).B, before.B);
         assert.equal((await state('A')).withdrawnAt, null); assert.equal((await state('C')).withdrawnAt, null);
         advance(HOUR); sweep(nextKeys());
         const back = await importDate(NEXT);
         assert.equal(back.outcomes.withdrawn, 0);
         assert.equal((await state('B')).withdrawnAt, null);
-        assert.equal((await prices('B')).filter((price) => !price.stale).length, 8, 'a reconfirmed fixture is fresh again');
+        assert.equal((await prices('B')).filter((price) => !price.stale).length, 10, 'first prices remain available');
 
         advance(MINUTE);
         const resumable = createOddsImportService({ adapter: odds.adapter.odds, store, authority, accountId: () => accountId,
@@ -468,7 +473,7 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
       });
 
       await t.test('write-time staleness stales unconfirmed prices and freezes the last valid closing price', async () => {
-        // A, B and C were last reconfirmed more than 12 hours before their kickoffs; after kickoff they stay stale.
+        // A, B and C were first observed more than 12 hours before their kickoffs; after kickoff they stay stale.
         p.setTime(Date.parse('2026-10-14T00:00:00.000Z'));
         assert.equal(await service.expire(policy.freshnessMs, 500), 3);
         for (const key of ['A', 'B', 'C']) assert.ok((await prices(key)).every((price) => price.stale));
@@ -488,12 +493,16 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.equal((await state('E')).publicVersion, versionE + 1);
         assert.deepEqual([(await generations()).E, (await generations()).later], [before.E + 1, before.later + 1]);
         advance(30 * MINUTE); sweep(['S', 'E']);
-        assert.equal((await importDate(LATER)).outcomes.changed, 1);
+        assert.equal((await importDate(LATER)).outcomes.changed, 0);
+        assert.equal((await state('E')).lastProviderUpdatedAt.getTime(), imported);
+        // Restore the ordinary seven-day display horizon from retained evidence.
+        assert.equal((await createMysqlOddsStore({ ...a, query: op => a.transaction(op) }).projectRetainedPrices({ policy: { ...policy, freshnessMs: 7 * DAY },
+          policyHash: oddsPolicyHash(policy), catalog: await store.latestBetCatalog(), limit: 20, verify: () => true })).updated, 1);
         assert.ok((await prices('E')).every((price) => !price.stale));
-        // After kickoff the comparison point stays at kickoff: the reconfirmed closing price is frozen, not expired.
+        // After kickoff the comparison point stays at kickoff: the original closing price is frozen, not expired.
         p.setTime(Date.parse('2026-10-15T12:00:00.000Z'));
         const closing = await prices('E'), closingVersion = (await state('E')).publicVersion;
-        assert.equal(await service.expire(policy.freshnessMs, 500), 0);
+        assert.equal(await service.expire(7 * DAY, 500), 0);
         book.E = launchBets({ home: '1.40' }); sweep(['S', 'E']);
         const afterKickoff = await importDate(LATER);
         assert.equal(afterKickoff.outcomes['after-kickoff'], 2); assert.equal(afterKickoff.outcomes.changed, 0);
@@ -548,7 +557,7 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.deepEqual(await prices('E'), before); assert.deepEqual(await state('E'), stateBefore);
       });
 
-      await t.test('one counted page seals current quotes for separate bookmakers and a later receipt withdraws an absent book', async () => {
+      await t.test('one counted page seals current quotes for separate bookmakers and a later receipt retains an absent book', async () => {
         const multiPolicy = oddsPolicy({ bookmakerScope: 'all' });
         const multi = createOddsImportService({ adapter: odds.adapter.odds, store, authority: oddsAuthority(display, multiPolicy),
           accountId: () => accountId, bounds: () => oddsBounds(p.now()), clock });
@@ -574,8 +583,8 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         advance(30 * MINUTE);
         odds.state.rows = [row('G', { bookmakerId: 6, bookmakerName: 'Synthetic second bookmaker', bets: launchBets({ home: '2.1003' }) })];
         assert.equal((await refresh()).status, 'complete');
-        assert.deepEqual((await offers()).get(F.G.id).bookmakers.map(bookmaker => bookmaker.bookmakerId), [6]);
-        assert.ok((await prices('G')).every(price => price.stale));
+        assert.deepEqual((await offers()).get(F.G.id).bookmakers.map(bookmaker => bookmaker.bookmakerId), [6, ODDS_BOOKMAKER]);
+        assert.ok((await prices('G')).every(price => !price.stale));
       });
 
       await t.test('coordinated price pages roll back together, restart at the exact page, and never touch forecast state', async () => {
@@ -602,8 +611,7 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.equal(first.continuation, true);
         const [page] = await store.pricePageBatches(request.id, policyHash);
         assert.deepEqual(page.checkpoint, { page: 1, totalPages: 2 });
-        assert.equal((await state('G')).latestBatchId, page.id);
-        await assert.rejects(store.markWithdrawn({ batchId: page.id, date: request.date, seenFixtureIds: [] }), denied('invalid-request'));
+        assert.deepEqual(await state('G'), beforeState);
         const rest = await createOddsImportService({ ...options, store: otherStore }).importDate(request);
         assert.equal(rest.status, 'complete');
         assert.equal(rest.requestsDispatched, 1);
@@ -629,7 +637,7 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.equal(restartedPage.scopeKey, oddsPricePageScopeKey(restartId));
       });
 
-      await t.test('fixture refreshes make fresh quotes available and cannot withdraw a reporting date', async () => {
+      await t.test('a targeted request cannot replace frozen prices', async () => {
         p.setTime(Date.parse('2026-10-16T13:00:00Z'));
         const date = '2026-10-16', multiPolicy = oddsPolicy({ bookmakerScope: 'all' });
         const request = { ...oddsRequest('prices', p.now() + 5 * MINUTE, { date, policy: multiPolicy, id: oddsHash('targeted-prices') }), fixtureId: ids.G };
@@ -638,11 +646,10 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         odds.state.rows = [row('G', { bets: launchBets({ home: '2.15' }) })];
         const result = await targeted.importFixture(request);
         assert.equal(result.status, 'complete');
-        assert.equal(result.outcomes.changed, 1);
+        assert.equal(result.outcomes.changed, 0);
         const target = { fixtureId: F.G.id, kickoffAt: kickoffs.G };
-        const [offers] = (await a.query((tx) => storedCurrentBookmakerQuotes(tx, [target], p.now()))).get(F.G.id).bookmakers;
-        assert.equal(offers.offers.find(({ betId }) => betId === 1).values.find(({ label }) => label === 'Home').odd, '2.15');
-        await assert.rejects(store.markWithdrawn({ batchId: result.batchId, date, seenFixtureIds: [] }), denied('invalid-request'));
+        const offers = (await a.query((tx) => storedCurrentBookmakerQuotes(tx, [target], p.now()))).get(F.G.id).bookmakers.find(book => book.bookmakerId === ODDS_BOOKMAKER);
+        assert.equal(offers.offers.find(({ betId }) => betId === 1).values.find(({ label }) => label === 'Home').odd, '1.85');
 
         const before = await state('G');
         odds.state.respond = (url) => oddsResponse(url, [], { total: 0 });
@@ -748,11 +755,11 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
           values.every(({ observation }) => observation.checkedAt <= decisionAt))));
         assert.equal((await pointInTime(decisionAt - 1)).size, 0, 'the sealed receipt must exist by the declared cutoff');
         const atSuspension = (await pointInTime(decisionAt + 30 * MINUTE)).get(F.G.id);
-        assert.equal(atSuspension.bookmakers.find(({ bookmakerId }) => bookmakerId === ODDS_BOOKMAKER).offers.some(({ betId }) => betId === 1), false);
+        assert.equal(atSuspension.bookmakers.find(({ bookmakerId }) => bookmakerId === ODDS_BOOKMAKER).offers.some(({ betId }) => betId === 1), true, "a later suspension does not alter frozen evidence");
         assert.equal(atSuspension.bookmakers.find(({ bookmakerId }) => bookmakerId === 6).offers.find(({ betId }) => betId === 1)
           .values.find(({ label }) => label === 'Home').odd, '2.1003', 'a one-book receipt cannot withdraw an exact offer from another book');
         const atBookRemoval = (await pointInTime(decisionAt + HOUR)).get(F.G.id);
-        assert.deepEqual(atBookRemoval.bookmakers.map(({ bookmakerId }) => bookmakerId), [6], 'a newer all-book observation can withdraw a book');
+        assert.deepEqual(atBookRemoval.bookmakers.map(({ bookmakerId }) => bookmakerId), [6, ODDS_BOOKMAKER], 'later omissions cannot withdraw frozen quotes');
         assert.deepEqual(await closing(), originalClosing);
         assert.deepEqual(await state('G'), originalState);
         assert.deepEqual(await prices('G'), originalPrices);
@@ -764,7 +771,6 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         const report = { ...data, scopeKey, status: 'complete' };
         await store.saveBatch({ ...report, id: evidenceFingerprint(report) });
         assert.equal((await store.completedRecoveryBatch({ requestId, scopeKey, policyHash })).id, evidenceFingerprint(report));
-        await assert.rejects(store.markWithdrawn({ batchId: evidenceFingerprint(report), date, seenFixtureIds: [] }), denied('invalid-request'));
         await assert.rejects(p.instance.executeAdmin('UPDATE RecoveredPreMatchOddsSnapshot SET retrievedAt = DATE_SUB(kickoffAt, INTERVAL 1 SECOND)'),
           violates(/recovered_pre_match_odds_check/u));
 
@@ -817,7 +823,7 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         assert.equal(dispatched, odds.network.length - directCalls, 'receipts attribute every request the importer dispatched');
       });
 
-      await t.test('archived display fallback renews unchanged values with exact receipt and independent clock evidence', async () => {
+      await t.test('archived display fallback preserves original clocks and ignores missing or different later offers', async () => {
         const date = '2026-10-24', kickoffAt = Date.parse(`${date}T18:00:00Z`), providerFixtureId = 52013, companionFixtureId = 52014;
         const originalAt = kickoffAt - 14 * HOUR, reconfirmedAt = kickoffAt - HOUR, decisionAt = kickoffAt - 5 * MINUTE;
         const seed = createSyntheticCatalogAdapter({ rows: [providerFixtureId, companionFixtureId].map((id, index) => catalogFixture(id,
@@ -846,56 +852,32 @@ test('odds import persistence on isolated genuine MySQL', { timeout: 300_000 }, 
         await importAt(originalAt + MINUTE, [goals], offsetTime(originalAt));
         const locallyFreshAt = kickoffAt - 11 * HOUR, bets = [matchWinner, goals, btts];
         await importAt(locallyFreshAt, [btts], offsetTime(originalAt));
-        const freshReceipt = await importAt(reconfirmedAt, bets);
+        const before = await a.query(tx => tx.fixtureOddsState.findUnique({ where: { fixtureId } }));
+        const unchanged = await importAt(reconfirmedAt, bets);
+        assert.equal(unchanged, before.latestBatchId);
         const [snapshot] = await store.snapshotChain(fixtureId, ODDS_BOOKMAKER, 1);
         assert.equal(snapshot.retrievedAt, originalAt);
-        assert.notEqual(freshReceipt, originalReceipt);
-        assert.equal((await store.snapshotChain(fixtureId, ODDS_BOOKMAKER, 1)).length, 1, 'same values reuse the old snapshot');
-
-        p.setTime(decisionAt + 1);
-        assert.equal((await beforeClose(reconfirmedAt - 1)).size, 0, 'later proof cannot renew the earlier decision');
-        const offer = (await beforeClose(decisionAt)).get(fixtureId).bookmakers[0].offers;
-        assert.deepEqual(offer.map(({ betId }) => betId), [1], 'a stale original dated provider clock cannot be renewed');
-        assert.equal(offer[0].values.find(({ label }) => label === 'Home').odd, '1.85');
-        assert.deepEqual(offer[0].values[0].observation, { snapshotId: snapshot.id, receiptId: freshReceipt,
-          observedAt: reconfirmedAt, checkedAt: reconfirmedAt, providerUpdatedAt: null });
-
-        const staleAt = reconfirmedAt + MINUTE;
-        await importAt(staleAt, bets, offsetTime(originalAt));
-        p.setTime(decisionAt + 1);
-        assert.equal((await beforeClose(decisionAt)).size, 0, 'matching receipt state with a stale provider clock cannot renew a quote');
-
-        const datedAt = staleAt + MINUTE, providerAt = datedAt - MINUTE;
-        const renewedReceipt = await importAt(datedAt, bets, offsetTime(providerAt), nextAccountService);
-        const [datedSnapshot] = await store.snapshotChain(fixtureId, ODDS_BOOKMAKER, 5);
-        const [locallyFresh] = await store.snapshotChain(fixtureId, ODDS_BOOKMAKER, 8);
-        p.setTime(decisionAt + 1);
-        const datedOffer = (await beforeClose(decisionAt)).get(fixtureId).bookmakers[0].offers;
-        assert.deepEqual(datedOffer.map(({ betId }) => betId), [1, 5, 8]);
-        assert.equal(datedSnapshot.retrievedAt, originalAt + MINUTE);
-        assert.deepEqual(datedOffer[1].values[0].observation, { snapshotId: datedSnapshot.id, receiptId: renewedReceipt,
-          observedAt: datedAt, checkedAt: datedAt, providerUpdatedAt: providerAt });
-        assert.equal(locallyFresh.retrievedAt, locallyFreshAt);
-        assert.deepEqual(datedOffer[2].values[0].observation, { ...datedOffer[1].values[0].observation, snapshotId: locallyFresh.id });
-        assert.equal((await a.query((tx) => storedCutoffCohortBookmakerQuotes(tx,
-          [{ fixtureId, kickoffAt, decisionAt }], p.now(), [1, 5]))).size, 0, 'official cutoff pricing does not use mutable reconfirmation state');
-
+        const changed = launchBets({ home: '2.05' })[0];
+        await importAt(reconfirmedAt + MINUTE, [changed], null, nextAccountService);
         await importAt(decisionAt - MINUTE, [goals]);
-        await importAt(decisionAt + MINUTE, bets, offsetTime(decisionAt));
-        assert.equal((await beforeClose(decisionAt)).size, 0, 'a withdrawal before close wins over an exact offer restored after close');
-        const earlierDecision = (await beforeClose(decisionAt - 2 * MINUTE)).get(fixtureId).bookmakers[0].offers;
-        assert.deepEqual(earlierDecision.map(({ betId }) => betId), [1], 'a post-cutoff state cannot renew an earlier dated provider clock');
-        assert.equal(earlierDecision[0].values[0].observation.providerUpdatedAt, null);
-
+        p.setTime(decisionAt + 1);
+        const offers = (await beforeClose(decisionAt)).get(fixtureId).bookmakers[0].offers;
+        assert.deepEqual(offers.map(({ betId }) => betId), [1, 5, 8]);
+        assert.equal(offers[0].values.find(({ label }) => label === 'Home').odd, '1.85');
+        assert.deepEqual(offers[0].values[0].observation, { snapshotId: snapshot.id, receiptId: originalReceipt,
+          observedAt: originalAt, checkedAt: originalAt, providerUpdatedAt: null });
+        assert.equal(offers[1].values[0].observation.providerUpdatedAt, originalAt);
+        assert.equal(offers[2].values[0].observation.observedAt, locallyFreshAt);
+        const cutoff = await a.query(tx => storedCutoffCohortBookmakerQuotes(tx,
+          [{ fixtureId, kickoffAt, decisionAt }], p.now(), [1, 5]));
+        assert.deepEqual(cutoff.get(fixtureId).bookmakers[0].offers, offers.slice(0, 2));
         const sweepAt = decisionAt + 2 * MINUTE;
         p.setTime(sweepAt);
         odds.state.rows = [rawOddsRow(companionFixtureId, kickoffAt, { bets: [matchWinner] })];
         const swept = await importDate(date);
-        assert.equal(swept.outcomes.withdrawn, 1);
+        assert.equal(swept.outcomes.withdrawn, 0);
         p.setTime(sweepAt + 1);
-        assert.equal((await beforeClose(sweepAt)).size, 0, 'a date sweep withdraws absent fixtures even without an apply manifest');
-        assert.deepEqual((await beforeClose(sweepAt - 1)).get(fixtureId).bookmakers[0].offers.map(({ betId }) => betId), [1],
-          'a later date sweep cannot withdraw the quote from an earlier decision');
+        assert.deepEqual((await beforeClose(sweepAt)).get(fixtureId).bookmakers[0].offers, offers);
       });
 
       await t.test('batch date odds replace only an exact sealed stale restarted checkpoint', async () => {

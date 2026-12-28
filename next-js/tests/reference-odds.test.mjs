@@ -114,14 +114,17 @@ test("the protected recommendation loader uses the exact authorized fallback wit
   const policyHash = evidenceHash("preferred-policy"), receiptId = evidenceHash("price-receipt");
   const receipt = { id: receiptId, accountId: evidenceHash("account"), kind: "prices", scopeKey: "date:prices", policyHash,
     status: "complete", requestsDispatched: 1, receivedAt: observedAt, requestId: evidenceHash("request"), slot: observedAt,
-    date: null, contractVersion: "synthetic", reasons: [], missingCoverage: [], pages: [], catalog: [],
+    date: null, contractVersion: "synthetic", reasons: [], missingCoverage: [], pages: [
+      { provider: "api-football", endpoint: "odds", fromCache: false, retrievedAt: observedAt, providerUpdatedAt: null,
+        currentPage: 1, totalPages: 1, requestParameters: {}, contractVersion: "synthetic" }], catalog: [],
     fixtures: [{ externalId: context.externalFixtureId, observationHash: evidenceHash("fixture-obs"), outcome: "apply",
       quoteManifest: { bookmakerId: 8, kickoffAt: context.kickoffAt, bets: [] },
       additionalQuoteManifests: [manifest(fallback), manifest(other)] }],
   };
   const catalogue = { ...receipt, kind: "bets", fixtures: [], catalog: [{ id: 1, name: "Match Winner" }] };
-  const sealed = (body) => ({ body, validIntegrity: 1 });
-  const results = [[sealed(receipt)], [sealed(catalogue)], [sealed(other), sealed(fallback)]];
+  const sealed = body => ({ body, id: body.id, batchId: receiptId, fixtureId: context.fixtureId,
+    validIntegrity: 1, integrity: evidenceHash("synthetic-seal"), bodyBytes: 1024 });
+  const results = [[sealed(catalogue)], [sealed(other), sealed(fallback)], [sealed(receipt)]];
   const read = createRecommendationQuoteLoader({ query: (operation) => operation({
     footballFixture: { async findUnique() { return { provider: context.provider, externalId: BigInt(context.externalFixtureId),
       homeTeamId: context.home.teamId, awayTeamId: context.away.teamId, kickoff: new Date(context.kickoffAt), dataVersion: context.fixtureVersion }; } },

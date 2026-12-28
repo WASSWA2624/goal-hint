@@ -104,8 +104,8 @@ export function verifiedProjectedOdds(price: Prisma.Sql, fixture: Prisma.Sql, as
     AND LEAST(${price}.retrievedAt,COALESCE(${price}.providerUpdatedAt,${price}.retrievedAt))>=
       DATE_SUB(LEAST(${fixture}.kickoff,${at}),INTERVAL ${fresh} MICROSECOND)
     AND EXISTS (SELECT 1 FROM FixtureOddsState priceState
-      JOIN OddsImportBatch priceReceipt ON priceReceipt.id=priceState.latestBatchId AND priceReceipt.policyHash=priceState.policyHash
       JOIN ProviderOddsSnapshot priceSnapshot ON priceSnapshot.fixtureId=priceState.fixtureId
+      JOIN OddsImportBatch priceReceipt ON priceReceipt.id=priceSnapshot.batchId AND priceReceipt.policyHash=priceState.policyHash
       JOIN JSON_TABLE(priceReceipt.body,'$.fixtures[*]' COLUMNS (externalId BIGINT PATH '$.externalId',
         kickoffEpoch BIGINT PATH '$.quoteManifest.kickoffAt', outcome VARCHAR(16) PATH '$.outcome')) observation ON TRUE
       WHERE priceState.fixtureId=${fixture}.id AND priceState.withdrawnAt IS NULL

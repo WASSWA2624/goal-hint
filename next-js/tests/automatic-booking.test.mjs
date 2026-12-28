@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { availabilityVersion, outcomeByKey, visibleBookingScope } from "../src/domain/bookmaker-availability.ts";
 import { automaticBestSlipBandLimit, automaticBestSlipOddsBands } from "../src/domain/best-slip-odds-bands.ts";
-import { compareAutomaticPickPriority } from "../src/domain/automatic-slip-selector.ts";
+import { compareAutomaticPickPriority, selectAutomaticSlip } from "../src/domain/automatic-slip-selector.ts";
 import { bestSlipFixtureWindow, bestSlipGenerationOpen } from "../src/domain/best-slip-publication-hour.ts";
 import { preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from "../src/domain/pre-match-batch.ts";
 import { parseFeedQuery, serializeFeedQuery } from "../src/domain/feed-query.ts";
 import { defaultSlipCriteria, parseSlipCriteria, serializeSlipCriteria } from "../src/domain/slip-builder.ts";
-import { bookingRequest, claimIdentity, reconcile, verifiedCode } from "../src/server/slips/automatic-booking.ts";
-import { automaticChunk, readPools, sealedChunks } from "../src/server/slips/automatic-publication.ts";
+import { bookingRequest, claimIdentity, proveContents, reconcile, verifiedCode } from "../src/server/slips/automatic-booking.ts";
+import { automaticChunk, publishVerified, readPools, sealedChunks } from "../src/server/slips/automatic-publication.ts";
 import { automaticProvider, meteredUnits, retryDelay, ProviderStop } from "../src/server/slips/automatic-provider.ts";
 import { discoverBatch, matchedEvent, matchMarkets } from "../src/server/slips/bookmaker-discovery.ts";
 import { batchForRank } from "../src/server/slips/published-slips.ts";
@@ -92,7 +92,7 @@ function pick(index, odds = "2.00", selection = "home-win") {
 }
 const slip = selections => ({ selections, id: "test", totalOdds: "4.00", averageProbability: 0.75, oddsBasis: "bookmaker" });
 
-test("automatic selection prioritizes probability and price and caps each band at 20", () => {
+test("automatic selection prioritizes probability and confidence and caps each band at 20", () => {
   const selections = Array.from({ length: 25 }, (_, index) => ({
     ...pick(index + 1, "3.00"), probability: 0.75 + index / 100,
     kickoffAt: kickoffAt + index * 60_000,
@@ -174,6 +174,13 @@ test("one booking identity, immutable claims and repriced codes require the same
     { bookmaker: { key: "another" } }, { picks: [a] }, { picks: [a, a] }, { picks: [a, b, b] },
     { picks: [a, { ...b, key: a.key }] }])
     assert.equal(verifiedCode({ ...success, ...change }, request, s), null, JSON.stringify(change));
+  await assert.rejects(proveContents({ ...success, verified: false }, request, s, async () => ({})),
+    error => error instanceof ProviderStop && error.reason === "inconclusive");
+  assert.equal(await proveContents({ ...success, success: false }, request, s, async () => ({})), null);
+  await assert.rejects(proveContents({ ...success, picks: [a] }, request, s, async () => ({})),
+    error => error instanceof ProviderStop && error.reason === "inconclusive");
+  await assert.rejects(proveContents({ ...success, selections_count: 1 }, request, s, async () => ({})),
+    error => error instanceof ProviderStop && error.reason === "inconclusive");
   const calls = [];
   const recovered = await reconcile(async (action, path) => {
     calls.push(action);
@@ -371,4 +378,125 @@ test("reviewed 28 December aliases still require matching competition and kickof
     assert.equal(matchedEvent(source, [{ ...found, kickoff: new Date(kickoffAt + 60_000).toISOString() }], "betpawa"), undefined);
     assert.equal(matchedEvent(source, [found, found], "betpawa"), undefined);
   }
+});
+
+test("exact eligibility, confidence ties and whole-slip probability outrank price and count", () => {
+  const build = selections => automaticChunk(day, scope.band, at, { target, selections, partialCoverage: false }, new Set(), () => true, 1);
+  const edge = { ...pick(1), probability: 0.75 };
+  assert.equal(build([{ ...edge, probability: 0.749999 }, { ...edge, bookingQuote: undefined }]).slips.length, 0);
+  assert.equal(build([edge]).slips.length, 1);
+  const high = { ...pick(2, "4.80"), probability: .88, confidence: 51 };
+  const reliable = { ...pick(3), probability: .88, confidence: 92 };
+  assert.equal(build([high, reliable]).slips[0].selections[0], reliable);
+  assert.equal(compareAutomaticPickPriority(high, { ...high, odds: "2.20" }), 0);
+  const short = { ...pick(4, "1.44"), probability: .91 };
+  const long = { ...pick(5, "1.46"), probability: .92 };
+  assert.deepEqual(build([short, high, long]).slips[0].selections, [high]);
+  assert.deepEqual(new Set(build([short, { ...high, probability: .8 }, long]).slips[0].selections), new Set([short, long]));
+});
+
+test("successive kickoff preference widens to earlier unused picks and includes the last millisecond of the day", () => {
+  const { endExclusive } = bestSlipFixtureWindow(day);
+  const timed = (index, time) => {
+    const candidate = pick(index);
+    return { ...candidate, probability: .9, kickoffAt: time, bookingQuote: { ...candidate.bookingQuote, expiresAt: time } };
+  };
+  const first = timed(1, kickoffAt), last = timed(2, endExclusive - 1);
+  const select = (rows, after) => selectAutomaticSlip(scope.band, rows, 2, new Set(), () => true, after).slip.selections[0];
+  assert.equal(select([first, last], kickoffAt), last);
+  assert.equal(select([first], kickoffAt), first);
+  const result = automaticChunk(day, scope.band, at, { target, selections: [timed(3, endExclusive), last, first],
+    partialCoverage: false }, new Set(), () => true);
+  assert.deepEqual(result.slips.map(s => s.selections[0]), [first, last]);
+  assert.deepEqual(selectAutomaticSlip("5-10", [first, last], 2, new Set(), () => true), { limited: false });
+  assert.deepEqual(selectAutomaticSlip(scope.band, [last], 1, new Set(), () => false), { limited: true });
+});
+
+test("a failed band read is isolated and a retry distinguishes empty, partial and stopped work", async () => {
+  let fail = true, published = 0;
+  const database = { query: async op => op({
+    publishedSlip: { count: ({ where }) => {
+      if (fail && where.publication.oddsBand.in.includes("5-10")) throw new Error("transient");
+      return published;
+    } }, automaticBooking: { findMany: () => [] }, automaticPickClaim: { findMany: () => [] },
+  }) };
+  const context = { database, day, runId: scope.runId, now: () => at, deadline: at + 60000, verifyPublicOdds: () => true };
+  const pool = { target, selections: [pick(1), pick(2)], partialCoverage: false };
+  const attempt = await publishVerified(context, [pool], true);
+  assert.equal(attempt.status, "unavailable");
+  assert.equal(attempt.stagedBandResults.find(row => row.band === "5-10").reason, "unavailable");
+  assert.ok(attempt.stagedBandResults.find(row => row.band === scope.band).planned > 0);
+  fail = false;
+  const empty = { ...pool, selections: [] };
+  assert.equal((await publishVerified(context, [empty], true)).status, "no-qualifying");
+  assert.equal((await publishVerified(context, [{ ...empty, partialCoverage: true }], true)).unavailableReason, "partial-coverage");
+  assert.equal((await publishVerified(context, [], true)).unavailableReason, "no-verified-default");
+  assert.equal((await publishVerified({ ...context, signal: AbortSignal.abort() }, [pool], true)).status, "unavailable");
+  published = 19;
+  const resumed = await publishVerified(context, [pool], true);
+  assert.equal(resumed.stagedBandResults.find(row => row.band === scope.band).planned, 1);
+  assert.equal(resumed.newSlips, 0);
+  assert.equal(resumed.status, "already-published");
+});
+
+test("a malformed fixture page cannot discard a complete sibling or establish support", async () => {
+  const a = fixture(1), b = fixture(2);
+  const { results } = await discoverBatch(async () => ({ results: [
+    { events: [{}], has_more: false }, { events: [event(b)], has_more: false },
+  ] }), "betpawa", [a, b]);
+  assert.ok([...results.get(a.fixtureId).values()].every(row => row.status === "unverified" && row.price === null));
+  assert.ok([...results.get(b.fixtureId).values()].every(row => row.status === "supported"));
+});
+
+test("provider cancellation interrupts an outstanding request without retrying a paid operation", async () => {
+  let calls = 0;
+  const controller = new AbortController();
+  const policy = { choices: { bookingBudget: { daily: 100, monthly: 3000, reserve: 2 } },
+    secrets: { manageBetCodesApiKey: { read: () => "synthetic-key" } } };
+  const request = async (url, { signal }) => {
+    calls++;
+    assert.match(url, /usage$/u);
+    controller.abort();
+    signal.throwIfAborted();
+  };
+  const client = automaticProvider({}, day, scope.runId, at + 60000, { request, policy, now: () => at, signal: controller.signal });
+  await assert.rejects(client.forTarget(target)("book", "/book", 0, {}), error => error.reason === "inconclusive");
+  assert.equal(calls, 1);
+});
+
+test("an exhausted search reports a limit and considers a late close pair before the node cap", () => {
+  const rows = Array.from({ length: 220 }, (_, i) => ({ ...pick(i + 1, "1.50"), probability: .9,
+    kickoffAt: kickoffAt + Math.min(i, 218) * 60_000 }));
+  const result = selectAutomaticSlip(scope.band, rows, 2, new Set(), () => true);
+  assert.equal(result.limited, true);
+  assert.deepEqual(new Set(result.slip.selections), new Set(rows.slice(-2)));
+});
+
+test("BetPawa listings use reviewed competition-specific names and require the exact ordered event", async () => {
+  const pairs = [
+    ["Premier League", "NEC", "Vipers", "Premier League", "NEC FC", "Vipers SC"],
+    ["National League - South", "Torquay", "Salisbury", "National League South", "Torquay United", "Salisbury FC"],
+    ["National League - North", "Southport", "Chester", "National League North", "Southport FC", "Chester FC"],
+    ["Non League Premier - Isthmian", "Stanway Rovers", "Maldon & Tiptree", "Isthmian League, Pr. Div", "Stanway Rovers", "Maldon and Tiptree FC"],
+    ["Liga Alef", "Ironi Nesher", "Hapoel Beit Shean", "Israel Liga Alef North", "Ironi Nesher", "Hapoel Beit Shean Mesilot"],
+    ["Liga Alef", "Maccabi Yavne", "Hapoel Mahane Yehuda", "Israel Liga Alef South", "Maccabi Yavne", "Hapoel Mahane Yehuda"],
+    ["Primeira Liga", "FC Porto", "Nacional", "Liga Portugal", "FC Porto", "Nacional da Madeira"],
+    ["NPFL", "Inter Lagos", "Niger Tornadoes", "NPFL", "Inter Lagos FC", "Niger Tornadoes FC"],
+  ];
+  const fixtures = pairs.map(([league, home, away], i) => ({ ...fixture(i + 1), home, away, league }));
+  const results = pairs.map(([, , , league, home, away], i) => {
+    const source = fixtures[i], item = { ...event(source), league, home, away };
+    assert.equal(matchedEvent(source, [item], "betpawa"), item);
+    for (const patch of [{ league: "Another competition" }, { home: away, away: home }, { live: true },
+      { kickoff: new Date(kickoffAt + 1).toISOString() }, { league: league.endsWith("North") ? "Israel Liga Alef South" : "Israel Liga Alef North" }]) {
+      assert.equal(matchedEvent(source, [{ ...item, ...patch }], "betpawa"), undefined);
+    }
+    assert.equal(matchedEvent(source, [item], "another-book"), undefined);
+    return { events: [item], has_more: false, total: 1 };
+  });
+  const found = await discoverBatch(async (action, path, count, body) => {
+    assert.equal(body.queries[0].q, "Vipers");
+    return { results };
+  }, "betpawa", fixtures);
+  for (const rows of found.results.values()) assert.equal([...rows.values()].filter(row => row.status === "supported").length, 62);
 });

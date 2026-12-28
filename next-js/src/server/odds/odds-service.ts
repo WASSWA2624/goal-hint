@@ -81,7 +81,7 @@ export function createOddsImportService(options: Readonly<{
       date: request.date, contractVersion: request.policy.contractVersion, reasons: valid.reasons,
       missingCoverage: valid.missingCoverage.slice(0, MAX_RETAINED_COVERAGE), pages: valid.provenance, fixtures,
       catalog: valid.catalog.map(({ id, name }) => ({ id, name })), ...(checkpoint && { checkpoint }),
-      ...(request.recovery && { recovery: true as const }) };
+      ...(request.recovery ? { recovery: true as const } : request.kind === "prices" && { frozen: true as const }) };
     return { id: evidenceFingerprint(content), ...content } as OddsBatchBody;
   }
   async function classify(observation: ValidatedOddsObservation, recoverFromCurrentPage = false) {
@@ -206,20 +206,13 @@ export function createOddsImportService(options: Readonly<{
       missingCoverage: verifiedEmpty ? [...new Set([...verifiedEmpty.missingCoverage, "odds-coverage-not-established"])].sort() :
         [...new Set(committed.flatMap((batch) => batch.missingCoverage))].sort().slice(0, MAX_RETAINED_COVERAGE),
       pages: verifiedEmpty?.provenance ?? committed.flatMap((batch) => batch.pages), fixtures, catalog: [],
-      ...(request.recovery && { recovery: true as const }) };
+      ...(request.recovery ? { recovery: true as const } : request.kind === "prices" && { frozen: true as const }) };
     await checkpoint?.();
     if (signal?.aborted) return oddsFail("unavailable");
     const receiptWriteStarted = performance.now();
     const batch = await options.store.saveBatch({ id: evidenceFingerprint(content), ...content });
     writeMs += performance.now() - receiptWriteStarted;
     for (const { outcome } of fixtures) outcomes[outcome]++;
-    if (complete && outcomes.apply > 0 && !request.recovery && request.fixtureId === undefined) {
-      const targets = await options.store.resolveFixtures([...known]);
-      const withdrawalStarted = performance.now();
-      outcomes.withdrawn = await options.store.markWithdrawn({ batchId: batch.id, date: request.date!,
-        seenFixtureIds: [...targets.values()].map((target) => target.fixtureId) });
-      writeMs += performance.now() - withdrawalStarted;
-    }
     const providerEmpty = verifiedEmpty || request.fixtureId !== undefined && outcomes["no-provider-odds"] > 0;
     return Object.freeze({ batchId: batch.id, status: batch.status, requestsDispatched, outcomes: Object.freeze(outcomes), error,
       continuation: error?.retryable === true, ...(providerEmpty && { providerEmpty: true as const }),
@@ -251,9 +244,6 @@ export function createOddsImportService(options: Readonly<{
         outcomes[await options.store.applyFixture({ batchId: batch.id, policy: request.policy, policyHash: observation.policyHash,
           fixtureId: target!.fixtureId, row, publicDisplay, catalog })]++;
       }
-      // Partial sweeps never withdraw: absence from an incomplete response proves nothing.
-      if (batch.status === "complete" && outcomes.apply > 0) outcomes.withdrawn = await options.store.markWithdrawn({ batchId: batch.id, date: request.date,
-        seenFixtureIds: classified.flatMap(({ target }) => target ? [target.fixtureId] : []) });
       return Object.freeze({ batchId: batch.id, status: batch.status, requestsDispatched: batch.requestsDispatched, outcomes: Object.freeze(outcomes),
         error: providerError(result), ...(batch.status === "complete" && classified.length === 0 && { providerEmpty: true as const }) });
     },

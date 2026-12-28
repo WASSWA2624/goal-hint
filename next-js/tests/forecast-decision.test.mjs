@@ -167,6 +167,7 @@ test('supported forecast receipts store exactly 62 probabilities in 26 market ke
     assert.equal(decision.markets.length, 26);
     assert.equal(unavailableForecastMarkets(decision).length, 0);
     assert.equal(rows.length, 62);
+    assert.ok(rows.every(({ confidence }) => Number.isFinite(confidence) && confidence >= 0 && confidence <= 100));
     assert.deepEqual(rows.map(({ marketKey, pickKey }) => [marketKey, pickKey]), supportedPredictionPicks.map(({ marketKey, pickKey }) => [marketKey, pickKey]));
     assert.ok(rows.every(({ probability, status }) => status === 'estimated' && Number.isFinite(probability) && probability >= 0 && probability <= 1));
     const example = rows.find(({ marketKey, pickKey }) => marketKey === 'goal:full-time:combination:double-chance:total:2.5' && pickKey === 'draw-away-over');

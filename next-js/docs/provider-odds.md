@@ -1,7 +1,7 @@
 # Provider odds import
 
-The pre-match importer retains every verified bet and price in its
-API-Football date sweep. Production and owned local development request all
+The pre-match importer retains the first valid value for each exact
+bookmaker selection observed in API-Football date sweeps. Production and owned local development request all
 bookmakers in the same bounded date batches when authorized. The production
 recovery sweep also requests every returned book, market and line.
 The configured primary bookmaker supplies the reviewed four-family projection.
@@ -52,13 +52,11 @@ forecasts retain their source eligibility floors.
 
 Each date sweep records the bookmaker scope in its job and stores
 the observed books and bet hashes in the sealed fixture receipt. The shared
-quota gate admits each resumed page within the active sweep. Current reads accept
-only offers reconfirmed by the latest receipt. A verified current receipt supplies
-the observation time when it reconfirms the exact values of a retained
-snapshot. The receipt and snapshot remain attributable, and an independently
-stale provider update still excludes the quote. Closing and historical
-readers use their point-in-time evidence. A complete sweep can withdraw absent
-fixtures and prices, while a partial sweep preserves fixtures it did not see.
+quota gate admits each resumed page within the active sweep. Current and closing
+reads bind each retained label to its original snapshot and receipt. A later
+receipt cannot move the observation clock or withdraw an existing label.
+Historic receipts without the frozen marker retain their original replay
+rules. Post-kickoff recovery and in-play imports remain independent.
 
 The pre-match catalog can contain an explicitly unnamed ID. The importer
 records its missing name and keeps it out of the mapping. Duplicate IDs still
@@ -149,27 +147,22 @@ replaces that check with a `_v2`.
    live or final status. Unknown identities and kickoff mismatches are counted
    and skipped. A historical date never withdraws an offer.
 5. Current and recovered snapshots bind each fixture observation hash to its
-   page's original retrieval time. The aggregate receipt confirms sweep
-   coverage. Only a complete current date sweep with applied observations can
-   withdraw unseen fixtures in that date. Historical imports and fixture checks
-   keep their own scope.
+   page's original retrieval time. The aggregate receipt records coverage.
+   Empty, partial and complete sweeps preserve existing pre-match prices.
 
 ### Selective price reconciliation
 
-The recovery-enabled worker enqueues `odds.reconcile` at `:05` and `:35` Kampala
-by default. Each attempt selects up to 24 eligible scheduled fixtures through
-day 14 and issues at most one query per selected fixture. It checks the existing
-mapped markets and exact selection prices. A new fixture or a fixture with
-missing odds, markets, or selections can become due. The job also checks prices
-older than three hours within 90 minutes of kickoff. It prioritizes approaching
+The recovery-enabled worker schedules `odds.reconcile` every 15 minutes by
+default. `GOAL_HINT_ODDS_RECONCILIATION_MINUTES` accepts 15, 30 or 60. Each attempt selects up to 24 eligible scheduled fixtures through
+day 14 and issues at most one query per selected fixture. A new fixture or
+one with missing odds, markets or selections can become due. It prioritizes approaching
 kickoffs and older checks, and shares the configured quota admission with broad
 imports. Verified empty responses defer checks for up to three hours away from
 kickoff or 30 minutes near kickoff. Transient failures can use the durable
-job's shorter retry schedule. Stored complete prices skip selective checks
-until a near-kickoff refresh is due.
+job's shorter retry schedule. There is no age-based refresh of complete quotes.
 
 The `odds-reconciliation` event distinguishes missing odds, markets or selections,
-stale near-kickoff prices, empty provider results, request failures, deferred work
+empty provider results, request failures, deferred work
 and backlog. It includes request count, duration and p95 age for observed prices.
 A verified empty response establishes the outcome of that check at its recorded
 time. Coverage with the provider can change on later checks.
@@ -182,15 +175,18 @@ discovery runs once against the stored prices and forecasts. The publisher
 reads the sealed support and quote evidence; it makes no fixture-price request
 and does not repeat bookmaker discovery for a publication slot. Stored prices
 remain eligible throughout the seven-day supported fixture horizon, subject
-to explicit withdrawal, fixture reschedule and provider-clock validation.
+to permissions, retention, fixture identity and original provider-clock validation.
 See the [daily publication flow](daily-slip-publications.md#daily-batch-launcher).
 
 ### Append-only chain
 
-For each bet, the store compares the canonical values, recorded bookmaker and
-bet names, and retention endpoint with the chain head. Matching observations
-reuse the head. A verified quote for a rescheduled kickoff gets a new snapshot
-when its retention endpoint changes, even at the same price. Each new
+The fixture state row serializes first writes in a short Read Committed
+transaction. The key is the fixture and kickoff, source bookmaker, provider
+bet ID and name, and exact label including line. The database predecessor
+chain defines acceptance order even if provider timestamps tie or regress.
+The importer verifies the observation seal and manifest, then checks which
+labels are absent. It compares no incoming price against a saved price.
+A different kickoff opens a separate occurrence. Each additional
 snapshot points to the old head through `previousId`. A fixture's new
 snapshots are inserted together (multi-row `INSERT IGNORE`, up to
 100 rows per statement) and re-read once, sealed, before the apply commits. The
@@ -198,10 +194,13 @@ snapshot id fingerprints the fixture, bookmaker, names, bet, `valuesHash` and
 `previousId`, so a replay is idempotent. Values are sorted by label, so a
 provider reordering never creates a row.
 
-Observations are never applied out of order. An observation retrieved before
-the fixture's `lastRetrievedAt` is skipped. Every applied observation advances
-`lastRetrievedAt`, `latestBatchId` and `lastProviderUpdatedAt`, even when no
-price changed.
+A newly available line can share a raw evidence snapshot with previously
+seen labels. The original values and clocks win for those labels. Exact
+reads can combine labels with individual provenance. Complete-group
+projections still require a coherent single snapshot. Duplicate writes
+do not advance fixture state or invoke the pre-match decision hook. New
+pre-match receipts carry `frozen: true`. Legacy point-in-time decisions
+retain their recorded policy. This change does not rewrite old rows.
 
 ### Public projection
 
@@ -209,18 +208,15 @@ The projection is written only while the odds-rights authority verifies
 `football-odds-rights`. Without it, only private snapshots are stored, and the
 `expire` sweep that runs on every runner tick (even with imports off) marks every
 fresh public row stale. That includes closing prices after kickoff, fixtures that
-are no longer `scheduled`, and fixtures no sweep reaches. The sweep makes no
-provider call, is bounded per tick (500 fixtures) and raises each changed
-fixture's `publicVersion` once, so caches invalidate. Restoring the rights brings
-nothing back by itself: only a new pre-match observation publishes again.
+are no longer scheduled and fixtures that no sweep reaches. The sweep makes
+no provider call and raises each changed fixture's `publicVersion` once.
+A permitted projection can recover still-eligible prices from sealed evidence.
 The web's server-side permission check also withholds public price reads
 when display approval is missing or invalid.
 
-- A family gets rows only when its **whole group** is complete in the current
-  observation, from one bookmaker and one bet. A missing selection, a renamed
-  bet, a missing line or a quarantined bet publishes nothing for that family,
-  and any earlier rows for it go stale. Prices are never borrowed from another
-  line, bet, bookmaker or family.
+- A launch family requires a complete group of first values in one eligible
+  observation from one bookmaker and one bet. A later omission leaves
+  that group intact. No price is borrowed from another line or family.
 - De-margin method `proportional-v1`: implied_i = coverage × (1/o_i) / Σ(1/o_j),
   with exact BigInt arithmetic rounded half-up to 12 places. Double chance uses
   coverage 2 within its own bet, so its probabilities sum to 2. An overround
@@ -235,35 +231,25 @@ when display approval is missing or invalid.
   fixture apply that changed any public row.
 - A price row's `retrievedAt` and `providerUpdatedAt` come from its source
   snapshot, so they show **when that exact price was first observed**.
-  Reconfirmations move `FixtureOddsState.lastRetrievedAt` instead. This keeps an
-  unchanged price from invalidating caches every slot.
+  Filling another label cannot move those clocks.
 
 ## Staleness, withdrawal and closing prices
 
-Staleness is decided **at write time**, never at read time, so pagination
-versions and cached responses stay consistent.
-
-- **Expiry.** Every runner tick calls `expire(500)`, which needs no provider
-  call. A fixture's fresh prices go stale when `lastRetrievedAt` is older than
-  12 hours (`freshnessMs`) before `LEAST(now, kickoff)`. Without verified
-  display rights, the same call first stales every fresh price (see
-  [Public projection](#public-projection)).
-- **Closing price.** After kickoff the comparison point stays at kickoff and no
-  observation is applied. A price reconfirmed within 12 hours before kickoff is
-  therefore frozen as the closing price. A price that was not reconfirmed in that
-  window stays stale.
-- **Withdrawal.** Only a **complete** date sweep withdraws. Pre-match fixtures
-  with odds state on that date that are absent from the sweep get `withdrawnAt`,
-  and their prices go stale. A partial or failed sweep never withdraws, and a
-  later observation of the fixture wins over an earlier sweep's absence. A
-  withdrawn fixture that reappears is fresh again.
+Expiry uses each price's original retrieval and provider clocks, evaluated
+against the earlier of now and kickoff. The normal supported pre-match
+horizon is seven days. A stale row can remain stored without being usable.
+The bounded expiry sweep updates stale flags and public versions. Reads
+also enforce eligibility and permissions. Missing offers on subsequent
+pre-match pages do not remove saved values. Revoked display rights still
+hide all public prices, including closing prices. In-play withdrawal rules
+continue to apply separately.
 
 ## Cache invalidation
 
 The triggers `PublicCache_FixtureOddsState_insert` and
 `PublicCache_FixtureOddsState_update` bump the `fixture:<id>` and
 `date:<EAT kickoff date>` tags. They fire only when `publicVersion` changes, so a
-reconfirmation that moves only `lastRetrievedAt` never invalidates. The insert
+duplicate receipt cannot invalidate an unchanged projection. The insert
 trigger is inert because new rows start at version 0. Neither trigger uses
 `DELIMITER`.
 
@@ -436,17 +422,15 @@ the quota gate) and `tests/odds.integration.mjs` on an owned MySQL 8.4 server. S
 - refusal of `UPDATE` and `DELETE` on append-only tables, and of `DELETE` and
   key updates on state and prices;
 - catalog name retention;
-- private-only imports with receipts and no public rows;
-- an identical re-import adds nothing, one price change adds one chained
-  snapshot, a rename is recorded, concurrent replicas write once, and
-  out-of-order observations are skipped;
+- repeat, concurrent and out-of-order writes preserve each first valid
+  label while allowing the first missing line through
 - an apply under a receipt that did not record the observation's hash or
   retrieval time is refused, and each snapshot links to the receipt that
   observed it;
 - complete-group projection with exact de-margined probabilities;
 - triggers fire once per public change;
 - a catalog name mismatch withholds the price;
-- partial and failed sweeps never withdraw, while a complete sweep does;
+- partial, failed and complete pre-match sweeps preserve absent values
 - expiry, the closing-price freeze, and `CHECK` and composite-key refusals;
 - withdrawn display rights stale every fresh price, closing prices included,
   with one version bump per fixture and no provider call;

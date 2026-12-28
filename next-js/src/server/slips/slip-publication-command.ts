@@ -19,12 +19,12 @@ export type SlipPublicationBinding = Readonly<{
   createPublisher(database: DatabaseRuntime): Pick<ReturnType<typeof createDailySlipPublisher>, "publish">;
 }>;
 
-function storedSlipPublicationBinding(policy: RuntimePolicy): SlipPublicationBinding {
+function storedSlipPublicationBinding(policy: RuntimePolicy, signal: AbortSignal): SlipPublicationBinding {
   const verifyEvidence: EvidenceVerifier = (reference, requirement) => ownerEvidenceVerifier(loadOwnerApprovals())(reference, requirement);
   return {
     authorizeWorker: runtime => Boolean(runtime.choices.competitionIds?.length),
     verifyEvidence,
-    createPublisher: database => createDailySlipPublisher({ database, competitionIds: policy.choices.competitionIds ?? [],
+    createPublisher: database => createDailySlipPublisher({ database, signal, competitionIds: policy.choices.competitionIds ?? [],
       verifyPublicOdds: () => approvedOddsDisplay(policy.choices.odds.rightsRef, verifyEvidence) }),
   };
 }
@@ -48,7 +48,7 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
   if (!stored && (!path || !isAbsolute(path) || !/\.(?:mjs|ts)$/u.test(path))) throw new SlipPublicationError("invalid-input");
 
   const policy = getRuntimePolicy();
-  const binding = stored ? storedSlipPublicationBinding(policy) : await externalSlipPublicationBinding(path!, policy);
+  const binding = stored ? storedSlipPublicationBinding(policy, signal) : await externalSlipPublicationBinding(path!, policy);
   if (!binding || typeof binding.authorizeWorker !== "function" || typeof binding.verifyEvidence !== "function" ||
     typeof binding.createPublisher !== "function") throw new SlipPublicationError("unauthorized");
   const authorize = async () => {
@@ -81,7 +81,7 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
         windowForDate: date => preMatchBatchWindow(date, exceptionDate, batch.processReserveMinutes),
         async activate(window) {
           await authorize();
-          return activateBestSlipPlan({ database, verifyPublicOdds, competitionIds: policy.choices.competitionIds ?? [] }, window);
+          return activateBestSlipPlan({ database, verifyPublicOdds, signal, competitionIds: policy.choices.competitionIds ?? [] }, window);
         } });
     }
     if (recoveryDate !== undefined) throw new SlipPublicationError("unauthorized");

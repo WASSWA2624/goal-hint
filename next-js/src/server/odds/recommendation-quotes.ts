@@ -6,11 +6,10 @@ import { publicPolicy } from "../../domain/public-policy.ts";
 import { resolveReferenceOdds, type ReferenceOddsOffer } from "../../domain/reference-odds.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import type { EvidenceContext } from "../evidence/evidence-contract.ts";
-import { evidenceFingerprint, freezeEvidence } from "../evidence/evidence-input.ts";
-import { Prisma } from "../generated/prisma/client.ts";
+import { freezeEvidence } from "../evidence/evidence-input.ts";
 import { assertHistorySeal, historyJson } from "../predictions/history-read.ts";
 import { provenTrue } from "../shared/authority-proof.ts";
-import { storedOddsBatchSchema, storedOddsSnapshotSchema, oddsValuesHash, type StoredOddsSnapshot } from "./odds-mysql-store.ts";
+import { storedOddsBatchSchema, frozenOffers, oddsValuesHash, type StoredOddsSnapshot } from "./odds-mysql-store.ts";
 import type { OddsBatchBody } from "./odds-contract.ts";
 
 type Sealed = Readonly<{ body: unknown; validIntegrity: unknown }>;
@@ -63,48 +62,22 @@ export function createRecommendationQuoteLoader(database: DatabaseRuntime, optio
       const state = await tx.fixtureOddsState.findUnique({ where: { fixtureId: context.fixtureId } });
       if (!state || state.policyHash !== options.expectedPolicyHash || state.withdrawnAt !== null ||
         state.lastRetrievedAt.getTime() > context.cutoffAt || context.cutoffAt - state.lastRetrievedAt.getTime() > options.freshnessMs) return [];
-      const row = (await tx.$queryRaw<Sealed[]>`SELECT body, integrity=SHA2(CAST(body AS CHAR),256) AS validIntegrity
-        FROM OddsImportBatch WHERE id=${state.latestBatchId}`)[0];
-      if (!row) return [];
-      assertHistorySeal(row.validIntegrity);
-      const batch = storedOddsBatchSchema.parse(historyJson(row.body)) as unknown as OddsBatchBody;
-      if (batch.id !== state.latestBatchId || batch.policyHash !== options.expectedPolicyHash) return [];
-      const current = batch.fixtures.find((entry) => entry.externalId === context.externalFixtureId);
-      if (current?.quoteManifest?.bookmakerId !== options.bookmakerId || current.outcome !== "apply") return [];
-      const bookmakers = [...new Set([options.bookmakerId, ...(current.additionalQuoteManifests ?? []).map(({ bookmakerId }) => bookmakerId)])];
       const catalogRow = (await tx.$queryRaw<Sealed[]>`SELECT body, integrity=SHA2(CAST(body AS CHAR),256) AS validIntegrity
         FROM OddsImportBatch WHERE scopeKey='bets' AND kind='bets' AND status='complete' AND receivedAt<=${new Date(context.cutoffAt)}
         ORDER BY receivedAt DESC,id DESC LIMIT 1`)[0];
       if (!catalogRow) return [];
       assertHistorySeal(catalogRow.validIntegrity);
       const catalog = storedOddsBatchSchema.parse(historyJson(catalogRow.body));
-      const snapshots: StoredOddsSnapshot[] = [];
-      const quoteRows = await tx.$queryRaw<Sealed[]>(Prisma.sql`SELECT body,integrity=SHA2(CAST(body AS CHAR),256) AS validIntegrity
-        FROM (SELECT body,integrity,ROW_NUMBER() OVER (PARTITION BY bookmakerExternalId,betExternalId ORDER BY retrievedAt DESC,id DESC) AS latest
-          FROM ProviderOddsSnapshot WHERE fixtureId=${context.fixtureId} AND bookmakerExternalId IN (${Prisma.join(bookmakers)})
-          AND betExternalId IN (${Prisma.join(launchOddsMapping.map(({ betId }) => betId))})
-          AND retrievedAt BETWEEN ${new Date(context.cutoffAt - Math.min(options.freshnessMs, recommendationPolicy.quoteMaxAgeMs))}
-            AND ${new Date(context.cutoffAt)}) current_quotes WHERE latest=1`);
-      for (const quote of quoteRows) {
-        assertHistorySeal(quote.validIntegrity);
-        const snapshot = storedOddsSnapshotSchema.parse(historyJson(quote.body));
-        const { id, retrievedAt: _retrieved, providerUpdatedAt: _updated, retainUntil: _retain, values: _values, ...identity } = snapshot;
-        void _retrieved; void _updated; void _retain; void _values;
-        if (evidenceFingerprint(identity) !== id) continue;
-        snapshots.push(snapshot);
-      }
+      const snapshots = (await frozenOffers(tx, [{ fixtureId: context.fixtureId, externalId: fixture.externalId,
+        kickoff: fixture.kickoff }], context.cutoffAt, launchOddsMapping.map(mapping => mapping.betId))).get(context.fixtureId) ?? [];
       if (!provenTrue(options.verifyInternalUse)) return [];
       const catalogById = new Map(catalog.catalog.map(({ id, name }) => [id, name]));
-      const byBook = new Map<number, StoredOddsSnapshot[]>();
-      for (const snapshot of snapshots) {
-        const group = byBook.get(snapshot.bookmakerId) ?? [];
-        group.push(snapshot);
-        byBook.set(snapshot.bookmakerId, group);
-      }
       const comparable = new Map<string, (ReferenceOddsOffer & { quote: RecommendationQuote })[]>();
-      for (const [bookmakerId, rows] of byBook) {
+      for (const snapshot of snapshots) {
+        const { batch, bookmakerId, primaryBookmakerId } = snapshot;
+        if (batch.policyHash !== options.expectedPolicyHash || primaryBookmakerId !== options.bookmakerId) continue;
         const quotes = recommendationQuotesFromSnapshots({ context, bookmakerId, freshnessMs: options.freshnessMs,
-          batch, snapshots: rows, catalog: catalogById, permitted: true });
+          batch, snapshots: [snapshot], catalog: catalogById, permitted: true });
         for (const quote of quotes) {
           const mapping = launchOddsMapping.find(({ family }) => family === quote.family)!;
           const key = `${quote.family}:${quote.selection}`;

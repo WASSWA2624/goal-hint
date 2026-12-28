@@ -13,7 +13,7 @@ import { Prisma } from "../generated/prisma/client.ts";
 import { jobInstant, parseJobEnvelope } from "../jobs/job-input.ts";
 import { defineJob, type JobOutcome } from "../jobs/job-registry.ts";
 import { readUpcomingFeaturedCoverage } from "../matches/upcoming-featured-pick.ts";
-import { OddsError, preMatchOddsFreshMs, type OddsPolicy } from "./odds-contract.ts";
+import { OddsError, type OddsPolicy } from "./odds-contract.ts";
 import { oddsPolicyHash, oddsScopeKey } from "./odds-input.ts";
 import { oddsJobOutcome, oddsQuotaAllows, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS, type OddsQuotaAllowance, type OddsQuotaUsage } from "./odds-jobs.ts";
 import { storedCurrentBookmakerQuotes, type StoredCurrentBookmakerQuotes } from "./odds-mysql-store.ts";
@@ -67,19 +67,16 @@ type BatchOddsScope = Readonly<{ window: Pick<PreMatchBatchWindow, "startAt" | "
   officialPolicy: OfficialBestPickPolicy }>;
 
 /** Existing mapped markets and exact labels, across the same recorded books available to price consumers. */
-export function preMatchOddsCoverage(quote: StoredCurrentBookmakerQuotes | undefined, nearKickoff: boolean, now: number): Coverage {
+export function preMatchOddsCoverage(quote: StoredCurrentBookmakerQuotes | undefined): Coverage {
   if (!quote?.bookmakers.some(({ offers }) => offers.length)) return "missing-odds";
   const offers = quote.bookmakers.flatMap(book => book.offers);
   const available = requiredMarkets.map(({ betId, betName, labels }) => {
     const markets = offers.filter(offer => offer.betId === betId && offer.betName === betName);
     const observations = labels.map(label => markets.filter(({ values }) => values.some(value => value.label === label)));
-    return { present: markets.length > 0, priced: observations.every(offers => offers.length > 0),
-      fresh: !nearKickoff || observations.every(offers => offers.some(({ providerUpdatedAt, checkedAt }) =>
-        now - Math.min(checkedAt ?? quote.checkedAt, providerUpdatedAt ?? Infinity) < PROVIDER_UPDATE_MS)) };
+    return { present: markets.length > 0, priced: observations.every(offers => offers.length > 0) };
   });
   if (available.some(({ present }) => !present)) return "missing-market";
   if (available.some(({ priced }) => !priced)) return "missing-selection";
-  if (available.some(({ fresh }) => !fresh)) return "stale-near-kickoff";
   return "complete";
 }
 
@@ -168,7 +165,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
         for (const fixture of batch) {
           const { id, fixtureId, kickoffAt, date, scopeKey, activeCycle, lifecycleState } = fixture;
           const stored = quotes.get(id), quote = stored?.policyHash === policyHash ? stored : undefined;
-          const reason = preMatchOddsCoverage(quote, kickoffAt - now <= ODDS_RECONCILIATION_NEAR_KICKOFF_MS, now);
+          const reason = preMatchOddsCoverage(quote);
           coverage[reason]++;
           if (quote) {
             counts.captured++;
@@ -192,11 +189,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
           const check = lastChecks.get(scopeKey);
           const lastCheck = check && check.receivedAt.getTime() >= scheduleAt ? check : undefined;
           if (releasedBatch) {
-            if (!forecast) continue;
-            // Give half the freshness window to recover a missing or aging quote after an incomplete date sweep.
-            const needsRefresh = !quote || quote.bookmakers.some(({ offers }) => offers.some(({ checkedAt, providerUpdatedAt }) =>
-              now - Math.min(checkedAt ?? quote.checkedAt, providerUpdatedAt ?? Infinity) >= preMatchOddsFreshMs / 2));
-            if (!needsRefresh) continue;
+            if (!forecast || quote) continue;
             if (!hasCatalog) { counts.catalogUnavailable++; continue; }
             if (!oddsReconciliationDue(now, { kickoffAt, observedAt, ...(lastCheck && { lastCheck }) })) {
               counts.deferred++;

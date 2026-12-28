@@ -1,113 +1,117 @@
 import { scheduledBestSlipRange, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
-import { slipCombinationIdentity, slipSelectionIdentity } from "./slip-builder.ts";
+import { slipCombinationIdentity, slipSelectionIdentity, type BuiltSlip, type SlipSelection } from "./slip-builder.ts";
+import { slipKickoffProximity } from "./slip-kickoff-flow.ts";
 import { parseDecimalOdds } from "./odds.ts";
-import type { BuiltSlip, SlipSelection } from "./slip-builder.ts";
 
 const scale = 10_000n;
-const maximumNodesPerSeed = 1_500;
 const maximumNodesPerSlip = 15_000;
 
 export function compareAutomaticPickPriority(left: SlipSelection, right: SlipSelection) {
-  const a = parseDecimalOdds(left.odds)?.scaled ?? 0n, b = parseDecimalOdds(right.odds)?.scaled ?? 0n;
-  return right.probability - left.probability || (a > b ? -1 : a < b ? 1 : 0)
+  return right.probability - left.probability || (right.confidence ?? -1) - (left.confidence ?? -1)
     || left.kickoffAt - right.kickoffAt || slipSelectionIdentity(left).localeCompare(slipSelectionIdentity(right));
 }
 
-/** Prefer the strongest feasible seed, then expand to the closest kickoffs. */
+type Rank = ReturnType<typeof slipKickoffProximity> & {
+  probability: number; weakest: number; confidence: number; successive: boolean; slip: BuiltSlip;
+};
+
+function compare(a: Rank, b: Rank) {
+  return b.probability - a.probability || b.weakest - a.weakest || b.confidence - a.confidence
+    || a.slip.selections.length - b.slip.selections.length || Number(b.successive) - Number(a.successive)
+    || a.largestGap - b.largestGap || a.span - b.span || a.first - b.first || a.slip.id.localeCompare(b.slip.id);
+}
+
+/** Rank by the product of stored win probabilities as an independence proxy.
+ * It is not a calibrated joint prediction. Prices only constrain feasibility. */
 export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: readonly SlipSelection[], legLimit: number,
-  excluded: ReadonlySet<string>, shouldContinue: () => boolean): { slip?: BuiltSlip; limited: boolean } {
+  excluded: ReadonlySet<string>, shouldContinue: () => boolean, previousEnd = -Infinity): { slip?: BuiltSlip; limited: boolean } {
   const range = scheduledBestSlipRange(band);
   const lower = BigInt(range.minimum), upper = range.maximum === undefined ? null : BigInt(range.maximum);
-  const candidates = priorityOrdered.flatMap((pick, priority) => {
+  const candidates = priorityOrdered.flatMap(pick => {
     const price = parseDecimalOdds(pick.odds)?.scaled;
-    return price === undefined ? [] : [{ pick, price, priority }];
+    return price === undefined || upper !== null && price * 100n >= upper * scale ? [] : [{ pick, price }];
   });
   const maximumLegs = Math.min(50, legLimit);
-  let nodes = 0, limited = false;
-  for (const seed of candidates) {
-    if (!shouldContinue() || nodes >= maximumNodesPerSlip) return { limited: true };
-    const nearby = candidates.filter(item => item.pick.fixtureId !== seed.pick.fixtureId)
-      .sort((a, b) => Math.abs(a.pick.kickoffAt - seed.pick.kickoffAt) - Math.abs(b.pick.kickoffAt - seed.pick.kickoffAt)
-        || a.priority - b.priority);
-    const selected = [seed.pick], fixtures = new Set([seed.pick.fixtureId]);
-    const seedStart = nodes;
-    function materialize(product: bigint, denominator: bigint): BuiltSlip | undefined {
-      const scaled = product * 100n;
-      if (scaled < lower * denominator || upper !== null && scaled >= upper * denominator) return;
-      const id = slipCombinationIdentity(selected);
-      if (excluded.has(id)) return;
-      const selections = [...selected].sort((a, b) => a.kickoffAt - b.kickoffAt || a.fixtureId.localeCompare(b.fixtureId));
-      const cents = (scaled * 2n + denominator) / (2n * denominator);
-      return { id, selections, totalOdds: `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`,
-        oddsBasis: "bookmaker", averageProbability: selections.reduce((sum, pick) => sum + pick.probability, 0) / selections.length };
-    }
-    const single = materialize(seed.price, scale);
-    if (single) return { slip: single, limited };
-    // Find the closest feasible neighborhood, then use the highest prices
-    // inside it to avoid consuming unnecessary picks.
-    const maxima = new Map<string, number>();
-    for (let end = 0; end < nearby.length && shouldContinue(); end++) {
-      const item = nearby[end]!, price = Number(item.price) / Number(scale);
-      if (price <= (maxima.get(item.pick.fixtureId) ?? 0)) continue;
-      maxima.set(item.pick.fixtureId, price);
-      const optimistic = [...maxima.values()].sort((a, b) => b - a).slice(0, maximumLegs - 1)
-        .reduce((value, next) => value * next, Number(seed.price) / Number(scale));
-      if (optimistic * 100 * (1 + 1e-12) < range.minimum) continue;
-      let product = seed.price, denominator = scale;
-      const closest = nearby.slice(0, end + 1).sort((a, b) =>
-        a.price > b.price ? -1 : a.price < b.price ? 1 : a.priority - b.priority);
-      for (const candidate of closest) {
-        if (selected.length >= maximumLegs) break;
-        if (fixtures.has(candidate.pick.fixtureId)) continue;
-        const next = product * candidate.price, nextDenominator = denominator * scale;
-        if (upper !== null && next * 100n >= upper * nextDenominator) continue;
-        selected.push(candidate.pick); fixtures.add(candidate.pick.fixtureId);
-        product = next; denominator = nextDenominator;
-        const slip = materialize(product, denominator);
-        if (slip) return { slip, limited };
-      }
-      selected.splice(1); fixtures.clear(); fixtures.add(seed.pick.fixtureId);
-    }
-    // Try the nearest eligible legs first. A price-ordered pass handles bands
-    // that need higher prices to fit within the bookmaker's leg limit.
-    for (const ordered of [nearby, [...nearby].sort((a, b) => a.price > b.price ? -1 : a.price < b.price ? 1 : a.priority - b.priority)]) {
-      let product = seed.price, denominator = scale;
-      const initial = materialize(product, denominator);
-      if (initial) return { slip: initial, limited };
-      for (const candidate of ordered) {
-        if (selected.length >= maximumLegs || !shouldContinue()) break;
-        if (fixtures.has(candidate.pick.fixtureId)) continue;
-        const next = product * candidate.price, nextDenominator = denominator * scale;
-        if (upper !== null && next * 100n >= upper * nextDenominator) continue;
-        selected.push(candidate.pick); fixtures.add(candidate.pick.fixtureId);
-        product = next; denominator = nextDenominator;
-        const slip = materialize(product, denominator);
-        if (slip) return { slip, limited };
-      }
-      selected.splice(1); fixtures.clear(); fixtures.add(seed.pick.fixtureId);
-    }
-    function visit(start: number, product: bigint, denominator: bigint): BuiltSlip | undefined {
-      const found = materialize(product, denominator);
-      if (found) return found;
-      if (selected.length >= maximumLegs) return;
-      for (let index = start; index < nearby.length; index++) {
-        if (nodes >= maximumNodesPerSlip || nodes - seedStart >= maximumNodesPerSeed || nodes % 128 === 0 && !shouldContinue()) {
-          limited = true;
-          return;
-        }
-        nodes++;
-        const candidate = nearby[index]!;
-        if (fixtures.has(candidate.pick.fixtureId)) continue;
-        const next = product * candidate.price, nextDenominator = denominator * scale;
-        if (upper !== null && next * 100n >= upper * nextDenominator) continue;
-        fixtures.add(candidate.pick.fixtureId); selected.push(candidate.pick);
-        const found = visit(index + 1, next, nextDenominator);
-        selected.pop(); fixtures.delete(candidate.pick.fixtureId);
-        if (found) return found;
-      }
-    }
-    const slip = visit(0, seed.price, scale);
-    if (slip) return { slip, limited };
+  if (!candidates.length || maximumLegs < 1) return { limited: false };
+  const selected: SlipSelection[] = [], fixtures = new Set<string>();
+  let best: Rank | undefined, nodes = 0, limited = false;
+  function consider(product: bigint, denominator: bigint, probability: number) {
+    if (product < lower * denominator) return false;
+    if (best && probability < best.probability - 1e-14) return true;
+    // Multiply in one order even when the seed came from the price or time scan.
+    probability = [...selected].sort(compareAutomaticPickPriority).reduce((value, pick) => value * pick.probability, 1);
+    const id = slipCombinationIdentity(selected);
+    if (excluded.has(id)) return false;
+    const selections = [...selected].sort((a, b) => a.kickoffAt - b.kickoffAt || a.fixtureId.localeCompare(b.fixtureId));
+    const clocks = slipKickoffProximity(selections);
+    const cents = (product * 2n + denominator) / (2n * denominator);
+    const slip: BuiltSlip = { id, selections, totalOdds: String(cents / 100n) + "." + String(cents % 100n).padStart(2, "0"),
+      oddsBasis: "bookmaker", averageProbability: selections.reduce((sum, pick) => sum + pick.probability, 0) / selections.length };
+    const rank = { ...clocks, slip, probability, successive: clocks.first > previousEnd,
+      weakest: Math.min(...selections.map(pick => pick.probability)),
+      confidence: selections.reduce((sum, pick) => sum + (pick.confidence ?? 0), 0) / selections.length };
+    if (!best || compare(rank, best) < 0) best = rank;
+    return true;
   }
-  return { limited };
+
+  // Full-day bounds and starting solutions precede the bounded search. A late
+  // fixture can be indispensable even when thousands of earlier picks exist.
+  const byPrice = [...candidates].sort((a, b) => Number(b.price - a.price));
+  const maxima = [100n];
+  for (const { pick, price } of byPrice) {
+    if (fixtures.has(pick.fixtureId)) continue;
+    fixtures.add(pick.fixtureId);
+    maxima.push(maxima.at(-1)! * price);
+    if (fixtures.size === maximumLegs) break;
+  }
+  const depth = maxima.length - 1;
+  if (maxima[depth]! < lower * scale ** BigInt(depth)) return { limited: false };
+  fixtures.clear();
+  function seed(ordered: typeof candidates, start: number, end: number) {
+    let product = 100n, denominator = 1n, probability = 1;
+    for (let i = start; i < end; i++) {
+      if (i % 64 === 0 && !shouldContinue()) return false;
+      const { pick, price } = ordered[i]!;
+      if (fixtures.has(pick.fixtureId) || upper !== null && product * price >= upper * denominator * scale) continue;
+      selected.push(pick); fixtures.add(pick.fixtureId);
+      product *= price; denominator *= scale; probability *= pick.probability;
+      if (consider(product, denominator, probability) || selected.length === depth) break;
+    }
+    selected.length = 0; fixtures.clear();
+    return true;
+  }
+  if (!seed(candidates, 0, candidates.length) || !seed(byPrice, 0, byPrice.length)) return { limited: true };
+
+  // Give each kickoff an opportunity before the depth-first budget can
+  // be spent on ties near the start. This scan does not constrain the search.
+  const chronological = [...candidates].sort((a, b) => a.pick.kickoffAt - b.pick.kickoffAt);
+  for (let start = 0; start < chronological.length; start++) {
+    if (!seed(chronological, start, Math.min(start + 50, chronological.length))) return { limited: true };
+  }
+
+  // Every extension can only reduce win probability. Bound the number of
+  // additional legs optimistically, allowing even already-used maxima.
+  function visit(start: number, product: bigint, denominator: bigint, probability: number) {
+    const remaining = depth - selected.length;
+    if (!remaining) return;
+    let needed = 1, divisor = denominator * scale;
+    while (needed <= remaining && product * maxima[needed]! < lower * divisor * 100n) {
+      needed++; divisor *= scale;
+    }
+    if (needed > remaining) return;
+    for (let i = start; i <= candidates.length - needed; i++) {
+      if (++nodes > maximumNodesPerSlip || nodes % 128 === 1 && !shouldContinue()) { limited = true; return; }
+      const { pick, price } = candidates[i]!;
+      const chance = probability * pick.probability;
+      if (best && chance * pick.probability ** (needed - 1) < best.probability - 1e-14) break;
+      const next = product * price, divisor = denominator * scale;
+      if (fixtures.has(pick.fixtureId) || upper !== null && next >= upper * divisor) continue;
+      selected.push(pick); fixtures.add(pick.fixtureId);
+      if (!consider(next, divisor, chance)) visit(i + 1, next, divisor, chance);
+      selected.pop(); fixtures.delete(pick.fixtureId);
+      if (limited) return;
+    }
+  }
+  visit(0, 100n, 1n, 1);
+  return best ? { slip: best.slip, limited } : { limited };
 }

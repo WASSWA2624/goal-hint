@@ -4,12 +4,12 @@ import { availabilityVersion, targetSchema, type BookingTarget } from "../../dom
 import { bookmakerBookingCode } from "../../domain/bookmaker-codes.ts";
 import { bestSlipPublicationOpen } from "../../domain/best-slip-publication-hour.ts";
 import { automaticBestSlipBandLimit, bestSlipBrowseBandForExactTotal, scheduledBestSlipBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
-import { bestSlipExactTotal } from "../../domain/best-slips.ts";
+import { automaticSlipSelectionsEligible, bestSlipExactTotal } from "../../domain/best-slips.ts";
 import { addReportingDays, type ReportingDate } from "../../domain/calendar.ts";
 import { preMatchBatchSlipPlanDeadline, preMatchBatchWindow } from "../../domain/pre-match-batch.ts";
 import { parseDecimalOdds } from "../../domain/odds.ts";
 import type { BuiltSlip, SlipSelection } from "../../domain/slip-builder.ts";
-import { slipSnapshotSchema } from "../../domain/slip-snapshot.ts";
+import { slipSelectionSnapshotSchema, slipSnapshotSchema } from "../../domain/slip-snapshot.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint, evidenceSerialize } from "../evidence/evidence-input.ts";
 import { Prisma } from "../generated/prisma/client.ts";
@@ -19,7 +19,7 @@ import { sameEvent, normalizeProviderOutcome } from "./bookmaker-discovery.ts";
 import { providerMarket } from "./manage-bet-codes.ts";
 import { verifyFeaturedSlipOffers } from "./best-slip-recommendations.ts";
 import { bindSlipForecasts } from "./slip-forecast.ts";
-import { automaticBandPublishedCount } from "./automatic-band-capacity.ts";
+import { automaticBandPublishedCount, automaticStorageBands } from "./automatic-band-capacity.ts";
 
 export const bookingProof = z.strictObject({ target: targetSchema, requestId: z.string().regex(/^[a-f0-9]{64}$/u),
   verifiedAt: z.number().int().positive(), runId: z.string().max(64), staged: z.boolean() });
@@ -51,7 +51,7 @@ type CountedBookingEnvelope = z.infer<typeof envelope> & {
 
 export function bookingRequest({ day, target, band }: BookingScope, slip: BuiltSlip, historical = false) {
   const { product, denominator } = bestSlipExactTotal(slip.selections);
-  if (!slip.selections.length || slip.selections.length > Math.min(50, target.legLimit) ||
+  if (!historical && !automaticSlipSelectionsEligible(slip) || !slip.selections.length || slip.selections.length > Math.min(50, target.legLimit) ||
     new Set(slip.selections.map(p => p.fixtureId)).size !== slip.selections.length ||
     bestSlipBrowseBandForExactTotal(product, denominator) !== scheduledBestSlipBands.find(b => b.storageId === band)?.id)
     throw new RangeError("Invalid booking scope.");
@@ -111,17 +111,21 @@ export async function proveContents(raw: unknown, request: BookingRequest, slip:
   const result = booked.safeParse(raw).data;
   if (!result) {
     // A lost or malformed acknowledgement may still represent a paid operation.
-    if (!z.object({ success: z.boolean(), verified: z.boolean(), failures: z.array(z.unknown()) }).safeParse(raw).success)
-      throw new ProviderStop("inconclusive");
+    const acknowledgement = z.object({ success: z.boolean(), verified: z.boolean(), failures: z.array(z.unknown()) }).safeParse(raw).data;
+    if (!acknowledgement || acknowledgement.success) throw new ProviderStop("inconclusive");
     return null;
   }
-  if (!bookingMatches(result, request)) return null;
+  if (!bookingMatches(result, request)) throw new ProviderStop("inconclusive");
   if (result.picks) {
     if (result.picks.length !== request.body.picks.length || result.picks.every(pick =>
-      requestPick.safeParse(pick).success || resolvedPick.safeParse(pick).success))
-      return exactPicks(result.picks, request, slip) ? result.code : null;
+      requestPick.safeParse(pick).success || resolvedPick.safeParse(pick).success)) {
+      if (!exactPicks(result.picks, request, slip)) throw new ProviderStop("inconclusive");
+      return result.code;
+    }
   }
-  return verifyReadback(result.code, request, slip, call);
+  const code = await verifyReadback(result.code, request, slip, call);
+  if (!code) throw new ProviderStop("inconclusive");
+  return code;
 }
 
 async function verifyReadback(code: string, request: BookingRequest, slip: BuiltSlip, call: ProviderCall) {
@@ -153,7 +157,7 @@ export async function reconcile(call: ProviderCall, request: BookingRequest, sli
   const receipt = z.object({ code: z.literal(op.code), success: z.literal(true), verified: z.literal(true),
     bookmaker: z.object({ key: z.literal(request.body.bookmaker) }), picks_count: z.literal(request.body.picks.length) });
   let offset = 0;
-  for (;;) {
+  for (let page = 0; page < 100; page++) {
     const history = z.object({ items: z.array(z.unknown()).optional(), books: z.array(z.unknown()).optional(),
       next_offset: z.number().int().nullish() }).safeParse(await call("history", "/books?limit=50&offset=" + offset, 0)).data;
     if (history?.items?.some(item => receipt.safeParse(item).success)) return verifyReadback(op.code, request, slip, call);
@@ -162,6 +166,7 @@ export async function reconcile(call: ProviderCall, request: BookingRequest, sli
     if (!history?.next_offset || history.next_offset <= offset) throw new ProviderStop("inconclusive");
     offset = history.next_offset;
   }
+  throw new ProviderStop("inconclusive");
 }
 
 /** The fixture locks serialize overlapping scopes and schedule changes.
@@ -190,7 +195,7 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
     } else if (staged && +clock.at >= preMatchBatchSlipPlanDeadline(preMatchBatchWindow(day))) return "closed";
     // Count in-flight reservations before publications so a concurrent append
     // cannot make a transition invisible to this capacity check.
-    const heldCount = await tx.automaticBooking.count({ where: { footballDay: new Date(day), oddsBand: band,
+    const heldCount = await tx.automaticBooking.count({ where: { footballDay: new Date(day), oddsBand: { in: automaticStorageBands(band) },
       state: { in: ["reserved", "pending", "verified"] }, id: { not: id } } });
     if (heldCount + await automaticBandPublishedCount(tx, day, band) >= automaticBestSlipBandLimit) return "full";
     if (!await confirmAvailability(tx, target, slip.selections, +clock.at) ||
@@ -204,15 +209,24 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
     const footballDay = new Date(day), start = new Date(addReportingDays(day, -1)), end = new Date(addReportingDays(day, 1));
     const claims = slip.selections.map(pick => ({ footballDay, country, oddsBand: band, fixtureId: pick.fixtureId,
       kickoff: new Date(pick.kickoffAt), identity: claimIdentity(pick), bookingId: id }));
-    const prior = await tx.automaticPickClaim.findMany({ where: { fixtureId: { in: ids }, oddsBand: band,
+    const prior = await tx.automaticPickClaim.findMany({ where: { fixtureId: { in: ids }, oddsBand: { in: automaticStorageBands(band) },
       footballDay: { gte: start, lte: end }, ...(country !== "*" && { country: { in: [country, "*"] } }) } });
     if (prior.some(row => +row.footballDay !== +footballDay || claims.some(c => c.fixtureId === row.fixtureId &&
       (+c.kickoff !== +row.kickoff || c.identity === row.identity)))) return "conflict";
-    const legacy = await tx.$queryRaw(Prisma.sql`SELECT l.fixtureId FROM PublishedSlipLeg l JOIN PublishedSlip s ON s.id=l.slipId
+    const legacy = await tx.$queryRaw<{ fixtureId: string; day: Date; leg: unknown; sealed: unknown }[]>(Prisma.sql`
+      SELECT l.fixtureId,p.eatDate AS day,JSON_EXTRACT(s.snapshotJson,'$.slip.selections') AS leg,
+        s.integrity=SHA2(CAST(s.snapshotJson AS CHAR),256) AS sealed
+      FROM PublishedSlipLeg l JOIN PublishedSlip s ON s.id=l.slipId
       JOIN DailySlipPublication p ON p.id=s.publicationId LEFT JOIN AutomaticBooking a ON a.slipId=s.id
       WHERE l.fixtureId IN (${Prisma.join(ids)}) AND p.eatDate BETWEEN ${start} AND ${end} AND a.id IS NULL
-      AND (p.oddsBand=${band} OR p.oddsBand='legacy' OR (p.oddsBand='100-200' AND ${band}='50-100')) LIMIT 1`);
-    if (Array.isArray(legacy) && legacy.length) return "conflict";
+      AND (p.oddsBand IN (${Prisma.join(automaticStorageBands(band))}) OR p.oddsBand='legacy')`);
+    for (const row of legacy) {
+      if (!Number(row.sealed) || +row.day !== +footballDay || !Array.isArray(row.leg)) return "conflict";
+      const matches = row.leg.filter(pick => pick?.fixtureId === row.fixtureId);
+      const saved = matches.length === 1 && slipSelectionSnapshotSchema.safeParse(matches[0]).data;
+      const claim = claims.find(item => item.fixtureId === row.fixtureId);
+      if (!saved || !claim || saved.kickoffAt !== +claim.kickoff || claimIdentity(saved as SlipSelection) === claim.identity) return "conflict";
+    }
     const [sealedAt] = await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`;
     if (!sealedAt || +sealedAt.at >= deadline || !bestSlipPublicationOpen(day, +sealedAt.at)
       || staged && +sealedAt.at >= preMatchBatchSlipPlanDeadline(preMatchBatchWindow(day))) return "closed";
@@ -253,6 +267,7 @@ export async function bookCandidate(database: DatabaseRuntime, scope: BookingSco
     } else code = await reconcile(call, request, slip);
   } catch (error) {
     if (!(error instanceof ProviderStop)) throw error;
+    console.warn(JSON.stringify({ event: "automatic-booking", day: scope.day, country: scope.target.country, band: scope.band, reason: error.reason }));
     if (["budget", "configuration", "quota", "rate-limit", "disabled", "deadline"].includes(error.reason)) {
       if (changed.count && !received) await database.query(tx => tx.automaticBooking.updateMany({ where: { id, state: "pending" }, data: { state: "reserved" } }));
       throw error;
@@ -263,7 +278,7 @@ export async function bookCandidate(database: DatabaseRuntime, scope: BookingSco
   await database.transaction(async tx => {
     const [clock] = await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`;
     const update = await tx.automaticBooking.updateMany({ where: { id, state: "pending" },
-      data: code ? { state: "verified", code, verifiedAt: clock!.at } : { state: "failed", proposal: null } });
+      data: code ? { state: "verified", code, verifiedAt: clock!.at } : { state: "failed" } });
     if (!code && update.count) await tx.automaticPickClaim.deleteMany({ where: { bookingId: id } });
   });
   return { status: code ? "verified" : "failed", id } as const;

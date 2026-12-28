@@ -30,7 +30,7 @@ export type OddsPolicy = Readonly<{
   method: typeof DE_MARGIN_METHOD;
   mappingVersion: typeof ODDS_MAPPING_VERSION;
   contractVersion: typeof ODDS_CONTRACT_VERSION;
-  /** A price is valid only when reconfirmed within this age of kickoff (or of now, before kickoff). */
+  /** A price is eligible only when first captured within this age of kickoff (or of now, before kickoff). */
   freshnessMs: number;
   /** Snapshot retention: kickoff plus this many milliseconds. No purge job exists. */
   retainAfterKickoffMs: number;
@@ -121,6 +121,7 @@ export type OddsBatchBody = Readonly<{
   reasons: readonly string[];
   missingCoverage: readonly string[];
   pages: readonly OddsProvenance[];
+  frozen?: true;
   /** A page checkpoint commits with its normalized snapshots. It never authorizes a date withdrawal. */
   checkpoint?: Readonly<{ page: number; totalPages: number }>;
   /** Outcomes and a content hash per provider fixture; prices are never retained here. */

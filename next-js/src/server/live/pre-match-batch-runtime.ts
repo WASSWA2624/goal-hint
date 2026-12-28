@@ -82,21 +82,30 @@ export async function collectPreMatchBatchDateOdds(window: PreMatchBatchWindow, 
     const usage = await options.usage();
     if (!usage || !oddsQuotaAllows(usage, options.allowance, 1) || through - now() <= ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS) return;
     await context.checkpoint();
-    const summary = await options.service.importDate({ id, kind: "prices", date, slot: window.startAt, policy }, context.signal,
-      () => context.checkpoint());
-    await context.recordUsage({ provider: "football", requestReference: evidenceFingerprint({ id, batchId: summary.batchId }),
-      costReference: null, phase: "completed", requests: summary.requestsDispatched, durationMs: null });
+    try {
+      const summary = await options.service.importDate({ id, kind: "prices", date, slot: window.startAt, policy }, context.signal,
+        () => context.checkpoint());
+      await context.recordUsage({ provider: "football", requestReference: evidenceFingerprint({ id, batchId: summary.batchId }),
+        costReference: null, phase: "completed", requests: summary.requestsDispatched, durationMs: null });
+      if (summary.status !== "complete") console.warn(JSON.stringify({ event: "pre-match-batch", stage: "odds",
+        date, status: summary.status, batchId: summary.batchId, reason: summary.error ?? "partial-coverage" }));
+    } catch {
+      // A checkpoint failure must still stop this worker. The next cycle
+      // resumes from saved pages, including on the other reporting date.
+      await context.checkpoint();
+      console.warn(JSON.stringify({ event: "pre-match-batch", stage: "odds", date, status: "retrying", reason: "collection-failed" }));
+    }
   }
 }
 
-/** Count terminal jobs and fixtures with a saved forecast and attached price. */
+/** Count terminal jobs and potential coverage. Exact pick checks follow in discovery. */
 export async function inspectPreMatchForecastJobs(database: Pick<DatabaseRuntime, "query">, runId: string, total: number): Promise<BatchRun> {
   const [counts] = await database.query(tx => tx.$queryRaw<{ total: bigint; terminal: bigint; ready: bigint }[]>`
     SELECT COUNT(*) AS total, COALESCE(SUM(job.state IN ('succeeded','failed','expired')), 0) AS terminal,
       COALESCE(SUM(job.state = 'succeeded' AND fixture.activeCycleId = entry.cycleId
-        AND prediction.id IS NOT NULL AND odds.fixtureId IS NOT NULL AND odds.withdrawnAt IS NULL
-        AND EXISTS (SELECT 1 FROM FixtureOddsPrice price WHERE price.fixtureId = entry.fixtureId
-          AND price.snapshotId IS NOT NULL AND price.priceDecimal > 1)), 0) AS ready
+        AND prediction.jobId = entry.jobId AND odds.fixtureId IS NOT NULL AND odds.withdrawnAt IS NULL
+        AND EXISTS (SELECT 1 FROM ProviderOddsSnapshot price WHERE price.fixtureId = entry.fixtureId
+          AND price.retrievedAt < fixture.kickoff AND price.retainUntil >= UTC_TIMESTAMP(3))), 0) AS ready
     FROM RunFixture entry LEFT JOIN DurableJob job ON job.id = entry.jobId AND job.refreshRunId = entry.runId
       AND job.refreshFixtureId = entry.fixtureId AND job.refreshCycleId = entry.cycleId
     LEFT JOIN FootballFixture fixture ON fixture.id = entry.fixtureId
@@ -147,10 +156,19 @@ export function createPreMatchBatchWork(options: Readonly<{
       return through < segmentEndAt ? retry : complete;
     },
     async process(window: PreMatchBatchWindow, context: JobHandlerContext): Promise<JobOutcome> {
+      let terminal = -1, progressedAt = now();
       while (context.deadlineAt - now() > 5_000) {
         await context.checkpoint();
         const run = await options.inspectRun(window);
-        if (!run) return retry;
+        if (!run) {
+          console.warn(JSON.stringify({ event: "pre-match-batch", stage: "forecast", day: window.date, reason: "run-missing" }));
+          return retry;
+        }
+        if (terminal !== run.terminal) { terminal = run.terminal; progressedAt = now(); }
+        else if (now() - progressedAt >= minute) {
+          console.warn(JSON.stringify({ event: "pre-match-batch", stage: "forecast", day: window.date, ...run, reason: "stalled" }));
+          progressedAt = now();
+        }
         if (run.terminal === run.total) return options.processSlips(window, context, run.runId, run.ready < run.total);
         await pause(5_000, context.signal);
       }

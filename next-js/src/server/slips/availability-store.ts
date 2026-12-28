@@ -7,8 +7,8 @@ import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma, type BookmakerAvailability } from "../generated/prisma/client.ts";
 import { activeTargetSql, bookingTargets, currentTarget } from "./bookmaker-targets.ts";
-import { discoverBatch, discoveryKey, type DiscoveryFixture } from "./bookmaker-discovery.ts";
-import type { ProviderCall } from "./automatic-provider.ts";
+import { discoverBatch, discoveryKey, unknownFinding, type DiscoveryFixture } from "./bookmaker-discovery.ts";
+import { ProviderStop, type ProviderCall } from "./automatic-provider.ts";
 
 type Occurrence = { fixtureId: string; kickoffAt: number | null };
 export const quoteKey = (fixtureId: string, key: string) => fixtureId + "/" + key;
@@ -109,23 +109,31 @@ export async function checkpointDiscovery(database: DatabaseRuntime, day: string
   }, { isolationLevel: "ReadCommitted" });
   try {
     if (!batch.length) return 0;
-    const { results: findings, fallbackStop } = await discoverBatch(call, target.providerKey, batch, supportsResolve);
+    const { results: findings, fallbackStop } = await discoverBatch(call, target.providerKey, batch, supportsResolve)
+      .catch((error: unknown) => {
+        if (!(error instanceof ProviderStop) || !["timeout", "inconclusive"].includes(error.reason)) throw error;
+        return { fallbackStop: error, results: new Map(batch.map(fixture => [fixture.fixtureId,
+          new Map(fixture.keys.map(key => [key, unknownFinding(error.reason)]))])) };
+      });
     const checkedAt = new Date(now());
     await database.transaction(async tx => {
       if (!await currentTarget(tx, target)) return;
       const held = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM BookmakerDiscoveryLease
-        WHERE id IN (${Prisma.join(batch.map(f => ids.get(f.fixtureId)!))}) AND owner=${owner} FOR UPDATE`);
-      if (held.length !== batch.length) return;
+        WHERE id IN (${Prisma.join(batch.map(f => ids.get(f.fixtureId)!))}) AND owner=${owner} AND expiresAt>${checkedAt} FOR UPDATE`);
+      if (held.length !== batch.length) throw new ProviderStop("inconclusive");
+      // Only expired unknowns can be replaced. Even a concurrent importer
+      // cannot rewrite a terminal positive or negative observation.
+      await tx.bookmakerAvailability.deleteMany({ where: { targetId: target.id, footballDay, version,
+        fixtureId: { in: batch.map(fixture => fixture.fixtureId) }, status: "unverified", expiresAt: { lte: checkedAt } } });
       const values = batch.flatMap(fixture => [...findings.get(fixture.fixtureId)!].map(([key, value]) => {
         const { marketKey, pickKey } = outcomeByKey.get(key)!;
         const expiresAt = new Date(Math.min(fixture.kickoffAt, value.status === "unverified" ? +checkedAt + 300_000 : Infinity));
         return Prisma.sql`(${footballDay},${target.id},${fixture.fixtureId},${new Date(fixture.kickoffAt)},${version},${marketKey},${pickKey},
           ${value.status},${value.reason},${value.eventKey},${value.outcomeKey},${value.price},${checkedAt},${expiresAt})`;
       }));
-      if (values.length) await tx.$executeRaw(Prisma.sql`INSERT INTO BookmakerAvailability
+      if (values.length) await tx.$executeRaw(Prisma.sql`INSERT IGNORE INTO BookmakerAvailability
         (footballDay,targetId,fixtureId,kickoff,version,marketKey,pickKey,status,reason,eventKey,outcomeKey,price,checkedAt,expiresAt)
-        VALUES ${Prisma.join(values)} ON DUPLICATE KEY UPDATE status=VALUES(status),reason=VALUES(reason),eventKey=VALUES(eventKey),
-          outcomeKey=VALUES(outcomeKey),price=VALUES(price),checkedAt=VALUES(checkedAt),expiresAt=VALUES(expiresAt)`);
+        VALUES ${Prisma.join(values)}`);
     });
     if (fallbackStop) throw fallbackStop;
     return batch.length;

@@ -25,20 +25,20 @@ export type DailySlipPublicationResult = Readonly<{ day: string; status:
   eligibleSelections?: number; newBands?: number; newSlips?: number; dayComplete?: boolean; searchLimited?: boolean;
   bandResults?: readonly BandPublicationResult[];
   stagedBandResults?: readonly StagedBandPublicationResult[];
-  unavailableReason?: "outside-window" | "process-incomplete" | "plan-missing" | "append-unavailable" | "deadline" | "activation-failed";
+  unavailableReason?: "outside-window" | "process-incomplete" | "plan-missing" | "append-unavailable" | "deadline" | "activation-failed" | "no-verified-default" | "search-limited" | "partial-coverage" | "process-expired" | "process-failed" | "cancelled";
 }>;
 
 export type StagedBandPublicationResult = Readonly<{
   band: BestSlipOddsBand; planned: number; published: number; searchLimited?: boolean;
-  reason: "published" | "partially-published" | "already-published" | "no-planned-slip" | "eligibility-recheck" | "unavailable";
+  reason: "published" | "partially-published" | "already-published" | "no-planned-slip" | "search-limited" | "partial-coverage" | "eligibility-recheck" | "unavailable";
 }>;
 
-export function createDailySlipPublisher({ database, competitionIds, verifyPublicOdds }: Readonly<{
-  database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds: () => boolean;
+export function createDailySlipPublisher({ database, competitionIds, verifyPublicOdds, signal }: Readonly<{
+  database: DatabaseRuntime; competitionIds: readonly number[]; signal?: AbortSignal; verifyPublicOdds: () => boolean;
 }>) {
   return Object.freeze({
     publish(requestedHour?: number): Promise<DailySlipPublicationResult> {
-      return publishStoredSlot({ database, competitionIds, verifyPublicOdds: () => provenTrue(verifyPublicOdds) }, requestedHour);
+      return publishStoredSlot({ database, signal, competitionIds, verifyPublicOdds: () => provenTrue(verifyPublicOdds) }, requestedHour);
     },
   });
 }

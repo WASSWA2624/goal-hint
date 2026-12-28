@@ -56,7 +56,7 @@ test("batch date odds start one fresh walk after the restarted checkpoint stalls
       assert.equal(requestSignal, signal);
       await checkpoint();
       requests.push(request);
-      return { batchId: oddsHash(`receipt-${requests.length}`), requestsDispatched: 1 };
+      return { status: "complete", batchId: oddsHash(`receipt-${requests.length}`), requestsDispatched: 1 };
     } }, usage: async () => ({ remaining: allow ? 100 : 5, used: 0, oddsUsed: 0 }),
     allowance: { floor: 10, spare: 20, reserve: 0 }, now: () => current });
 
@@ -389,7 +389,7 @@ test("the processor waits for all jobs, then discovers only the ready cohort", a
     assert.match(sql, /job\.id = entry\.jobId AND job\.refreshRunId = entry\.runId\s+AND job\.refreshFixtureId = entry\.fixtureId AND job\.refreshCycleId = entry\.cycleId/u);
     assert.equal(runId, scopedRun.runId);
     calls.push("inspect");
-    assert.match(sql, /prediction\.id IS NOT NULL[\s\S]*FixtureOddsPrice/u);
+    assert.match(sql, /prediction\.jobId = entry\.jobId[\s\S]*ProviderOddsSnapshot/u);
     const elapsed = now - window.prepareDeadlineAt;
     return [{ total: 3n, terminal: elapsed < 10_000 ? 2n : 3n, ready: 2n }];
   } }) };
@@ -455,4 +455,21 @@ test("the dated production workload can be replayed against the 40-minute foreca
   assert.equal(await replay(4), total);
   assert.ok(await replay(3, 1.2) < total);
   assert.equal(await replay(4, 1.2), total);
+});
+
+test("one failed date import does not suppress the next date or invent a receipt", async () => {
+  const window = preMatchBatchWindow(day), attempts = [], records = [];
+  await collectPreMatchBatchDateOdds(window, { deadlineAt: window.prepareDeadlineAt, signal: new AbortController().signal,
+    async checkpoint() {}, async recordUsage(record) { records.push(record); } }, {
+    database: { query: async () => [{}] }, policy: oddsPolicy(), now: () => window.startAt + 60000,
+    providerDay: { accountId: oddsHash("batch"), endsAt: window.prepareDeadlineAt },
+    usage: async () => ({ remaining: 100, used: 0, oddsUsed: 0 }), allowance: { floor: 10, spare: 20, reserve: 0 },
+    service: { async importDate({ date }) {
+      attempts.push(date);
+      if (date === day) throw new Error("temporary outage");
+      return { status: "complete", batchId: oddsHash("tomorrow"), requestsDispatched: 1 };
+    } },
+  });
+  assert.deepEqual(attempts, [day, tomorrow]);
+  assert.equal(records.length, 1);
 });

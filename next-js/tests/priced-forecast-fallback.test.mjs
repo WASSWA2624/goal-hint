@@ -23,11 +23,11 @@ const quotes = (...bookmakers) => ({ fixtureId, kickoffAt, checkedAt: decisionAt
 const rank = (outcomes, offers, extra = {}) => rankPricedForecastFallback({ fixtureId, kickoffAt, decisionAt,
   outcomes, quotes: offers, quotesPermitted: true, ...extra });
 
-test("preferred prices strictly exceed 1.10 and the second tier admits 1.01 to 1.10", () => {
+test("the most probable priced pick wins even at 1.01", () => {
   const local = outcome(goals, "over", 0.9), alternative = outcome(result, "away", 0.45);
   const preferred = rank([local, alternative], quotes(book(1, [offer(goals, "over", "1.10"), offer(result, "away", "1.1001")])));
-  assert.equal(preferred.pick, alternative);
-  assert.equal(preferred.quote.decimal, "1.1001");
+  assert.equal(preferred.pick, local);
+  assert.equal(preferred.quote.decimal, "1.1");
   const second = rank([local, alternative], quotes(book(1, [offer(goals, "over", "1.01"), offer(result, "away", "1.10")])));
   assert.equal(second.pick, local);
   assert.equal(second.quote.decimal, "1.01");
@@ -36,12 +36,13 @@ test("preferred prices strictly exceed 1.10 and the second tier admits 1.01 to 1
   assert.equal(rank([zero], quotes(book(1, [offer(goals, "over", "1.09")]))).pick, zero);
 });
 
-test("the probability band uses its maximum and compares confidence among scored local estimates", () => {
+test("only an exact probability tie compares evidence confidence", () => {
   const highest = outcome(goals, "over", 0.8, "local-engine", 60), supported = outcome(btts, "yes", 0.79, "local-engine", 88);
   const allQuotes = quotes(book(3, [offer(goals, "over", "2.10"), offer(btts, "yes", "1.55"), offer(result, "away", "3.20")]),
     book(1, [offer(result, "away", "3.20")]));
-  assert.equal(rank([highest, supported, outcome(result, "away", 0.78)], allQuotes).pick, supported);
-  const unscoredLocal = outcome(result, "away", 0.797);
+  assert.equal(rank([highest, supported, outcome(result, "away", 0.78)], allQuotes).pick, highest);
+  assert.equal(rank([highest, { ...supported, settlementProbabilities: binaryFeaturedSettlement(0.8) }], allQuotes).pick.marketKey, btts);
+  const unscoredLocal = outcome(result, "away", 0.801);
   const chosen = rank([highest, supported, unscoredLocal], allQuotes);
   assert.equal(chosen.pick, unscoredLocal);
   assert.equal(chosen.pick.confidence, undefined);
@@ -70,7 +71,7 @@ test("fallback rejects unavailable rights, incompatible markets and unverified o
   assert.equal(rank([local], quotes(book(1, [valid]), book(1, [valid]))), null);
   assert.equal(rank([local], quotes(book(1, [{ ...valid, receiptId: undefined }]))), null);
   assert.equal(rank([local], quotes(book(1, [{ ...valid, checkedAt: decisionAt + 1 }]))), null);
-  assert.equal(rank([local], quotes(book(1, [{ ...valid, providerUpdatedAt: decisionAt - 43_200_001 }]))), null);
+  assert.equal(rank([local], quotes(book(1, [{ ...valid, providerUpdatedAt: decisionAt - 7 * 86_400_000 - 1 }]))), null);
   assert.equal(rank([{ ...local, unrepresentedProbability: 0.001 }], quotes(book(1, [valid]))), null);
   assert.equal(rank([local], quotes(book(1, [offer(goals, "under", "1.09")]))), null);
 });

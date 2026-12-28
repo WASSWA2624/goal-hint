@@ -532,7 +532,7 @@ test('reviewed price pools batch current primary quotes and supplement only comp
   const tx = { $queryRaw: async ({ sql, values }) => {
     reads++;
     assert.match(sql, /s\.withdrawnAt IS NULL/);
-    assert.match(sql, /s\.lastRetrievedAt BETWEEN/);
+    assert.match(sql, /LEAST\(p\.retrievedAt,COALESCE\(p\.providerUpdatedAt,p\.retrievedAt\)\) BETWEEN/);
     assert.ok(values.includes(source.fixtureId));
     return rows;
   } };

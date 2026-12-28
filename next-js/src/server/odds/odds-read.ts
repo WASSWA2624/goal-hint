@@ -81,13 +81,13 @@ export async function storedUpcomingOddsRows(tx: Tx, ids: readonly string[], asO
   if (!ids.length) return byFixture;
   const at = new Date(asOf);
   const rows = await tx.$queryRaw<UpcomingPriceRow[]>(Prisma.sql`SELECT ${priceFields},p.fixtureId,f.kickoff,
-    s.lastRetrievedAt AS checkedAt
+    p.retrievedAt AS checkedAt
     FROM FixtureOddsPrice p JOIN FixtureOddsState s ON s.fixtureId=p.fixtureId
     JOIN FootballFixture f ON f.id=p.fixtureId WHERE p.fixtureId IN (${Prisma.join(ids)})
       AND f.status='scheduled' AND f.kickoff>${at} AND p.stale=FALSE AND s.withdrawnAt IS NULL
       AND p.priceDecimal>=${minimumFixturePrice} AND p.retrievedAt<=s.lastRetrievedAt
       AND (p.providerUpdatedAt IS NULL OR p.providerUpdatedAt<=s.lastRetrievedAt)
-      AND s.lastRetrievedAt BETWEEN ${new Date(asOf - preMatchOddsFreshMs)} AND ${at}`);
+      AND LEAST(p.retrievedAt,COALESCE(p.providerUpdatedAt,p.retrievedAt)) BETWEEN ${new Date(asOf - preMatchOddsFreshMs)} AND ${at}`);
   for (const row of rows) {
     const group = byFixture.get(row.fixtureId);
     if (group) group.push(row);

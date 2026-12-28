@@ -2,17 +2,15 @@ import { inspectExactLocalFeaturedQuote, localFeaturedQuoteScopeReason, represen
   type FeaturedDecisionInput, type LocalFeaturedOutcome, type LocalFeaturedQuote } from "./local-featured-decision.ts";
 import type { MarketSource } from "./markets.ts";
 import { v9OfficialBestPickPolicy, officialBestPickQuoteIsCurrent } from "./official-best-pick.ts";
-import { parseDecimalOdds } from "./odds.ts";
 
 export type PricedFallbackOutcome = LocalFeaturedOutcome & Readonly<{ source: MarketSource; confidence?: number | undefined }>;
 type FallbackInput = Omit<FeaturedDecisionInput, "outcomes"> & Readonly<{ outcomes: readonly PricedFallbackOutcome[] }>;
 type Candidate = Readonly<{ pick: PricedFallbackOutcome; quote: LocalFeaturedQuote; scaledPrice: bigint }>;
 
-const preferredPrice = parseDecimalOdds("1.10")!.scaled;
 const comparePrice = (left: bigint, right: bigint) => left > right ? -1 : Number(left < right);
 const compareText = (left: string, right: string) => left < right ? -1 : Number(left > right);
 
-/** Rank eligible Local Engine outcomes by price tier and comparable evidence support. */
+/** Rank eligible Local Engine outcomes by exact win probability, then evidence support. */
 export function rankPricedForecastFallback(input: FallbackInput): Candidate | null {
   const { outcomes, quotes, decisionAt } = input;
   if (!quotes || quotes.provenance !== "pre-match" && quotes.provenance !== "historical-pre-match" ||
@@ -34,16 +32,7 @@ export function rankPricedForecastFallback(input: FallbackInput): Candidate | nu
     const best = offers[0];
     return best ? [{ pick, quote: best.quote, scaledPrice: best.price.scaled }] : [];
   });
-  if (!candidates.length) return null;
-
-  const preferred = candidates.filter(({ scaledPrice }) => scaledPrice > preferredPrice);
-  const tier = preferred.length ? preferred : candidates;
-  const highest = Math.max(...tier.map(({ pick }) => pick.settlementProbabilities.win));
-  const band = tier.filter(({ pick }) => highest - pick.settlementProbabilities.win <=
-    v9OfficialBestPickPolicy.probabilityTieTolerance + Number.EPSILON);
-  const strongest = Math.max(...band.map(({ pick }) => pick.confidence ?? -1));
-  return band.filter(({ pick }) => pick.confidence === undefined || pick.confidence === strongest)
-    .sort((left, right) => comparePrice(left.scaledPrice, right.scaledPrice) ||
-      right.pick.settlementProbabilities.win - left.pick.settlementProbabilities.win ||
-      compareText(left.pick.marketKey, right.pick.marketKey) || compareText(left.pick.selection, right.pick.selection))[0] ?? null;
+  return candidates.sort((left, right) => right.pick.settlementProbabilities.win - left.pick.settlementProbabilities.win ||
+    (right.pick.confidence ?? -1) - (left.pick.confidence ?? -1) ||
+    compareText(left.pick.marketKey, right.pick.marketKey) || compareText(left.pick.selection, right.pick.selection))[0] ?? null;
 }
