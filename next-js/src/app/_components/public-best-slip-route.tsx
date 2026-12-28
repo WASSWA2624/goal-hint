@@ -8,6 +8,7 @@ import { bestSlipsQueryRules } from "@/domain/best-slips-query";
 import { parseBestSlipPublicRank } from "@/domain/best-slip-odds-bands";
 import { parseReportingDate } from "@/domain/calendar";
 import { bestSlipsHref } from "@/domain/navigation";
+import { allBookingScopes, canReadBookingScope } from "@/domain/bookmaker-availability";
 import { createMessages } from "@/i18n/messages";
 import { resolveViewerAccessFresh } from "@/server/members/viewer-access";
 import { gateBestSlips, readPublicBestSlipDay } from "@/server/slips/best-slips";
@@ -24,11 +25,13 @@ export function createPublicBestSlipRoute({ read = readPublicBestSlipDay, access
     const query = { period: "custom", from: date, to: date, status: "all", rank: publicRank, page: Math.ceil(publicRank / bestSlipsQueryRules.pageSize) } as const;
     const initial = await access();
     let result = await read(initial, query, locale), viewer = await access();
-    if (initial.tier !== viewer.tier || initial.country !== viewer.country) { result = await read(viewer, query, locale); viewer = await access(); }
+    if (initial.tier !== viewer.tier || initial.country !== viewer.country || allBookingScopes(initial) !== allBookingScopes(viewer)) {
+      result = await read(viewer, query, locale); viewer = await access();
+    }
     const view = gateBestSlips(result, viewer).slips.find((slip) => slip.rank === publicRank);
-    if (!view || view.bookingCountry && view.bookingCountry !== "*" && view.bookingCountry !== viewer.country) notFound();
+    if (!view || !canReadBookingScope(view.bookingCountry, viewer.country, viewer.administrator === true && viewer.signedIn && viewer.tier === "full")) notFound();
     return <PublicShell locale={locale} current="best-slips" app compact><Stack $gap="md">
-      <BestSlipCard target view={view} codeCount={view.bookingCountry && viewer.tier === "full" ? 1 : 0} day={day} locale={locale} signedIn={viewer.signedIn} />
+      <BestSlipCard target view={view} codeAdmin={viewer.administrator === true && viewer.signedIn && viewer.tier === "full"} codeCount={view.bookingCountry && viewer.tier === "full" ? 1 : 0} day={day} locale={locale} signedIn={viewer.signedIn} />
       <TextLink href={bestSlipsHref(locale)} contextBack prefetch={false}>{createMessages(locale).text("navigation.back")}</TextLink>
     </Stack></PublicShell>;
   };

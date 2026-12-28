@@ -22,8 +22,8 @@ import { FiltersPanel } from "./best-slips-filter-styles";
 import { BestSlipsPagination } from "./best-slips-browse-presentation";
 import { TipsterFeedFilters } from "./tipster-feed-filters";
 import { TipsterSlipCard, readTipsterSlip, type TipsterCardData } from "./tipster-slip-card";
-import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
-import { useOrdinarySlipView } from "./use-ordinary-slip-view";
+import { getMemberSessionSnapshot, getServerMemberSessionSnapshot, getSubscriptionSnapshot, getServerSubscriptionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
+import { useSlipViewerRole } from "./use-ordinary-slip-view";
 import { useGoalHintCodeCounts } from "./goal-hint-code-actions";
 import { SlipMatchRefreshProvider } from "./slip-match-refresh";
 import type { BestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
@@ -71,7 +71,11 @@ function goalHintCards(result: BestSlipsResult, locale: string): TipsterCardData
 
 function bestSlipsParameters(period: BestSlipsPeriod, dates: { from: ReportingDate; to: ReportingDate } | null | undefined, status: TipsterFeedStatus,
   filters: TipsterFilters, oddsBand: BestSlipsBrowseFilterBand, page = 1) {
-  const params = new URLSearchParams({ period, status, oddsBand, page: String(page) });
+  const params = new URLSearchParams({ period, status, oddsBand: filters.oddsBands?.length ? "all" : oddsBand, page: String(page) });
+  if (filters.oddsBands?.length) params.set("oddsBands", filters.oddsBands.join(","));
+  if (filters.bookmakers?.length) params.set("bookmakers", filters.bookmakers.join(","));
+  if (filters.countries?.length) params.set("countries", filters.countries.join(","));
+  if (filters.leagues?.length) params.set("leagues", filters.leagues.join(","));
   if (period === "custom" && dates) { params.set("from", dates.from); params.set("to", dates.to); }
   if (filters.probabilityMin !== undefined) params.set("probMin", String(filters.probabilityMin));
   if (filters.probabilityMax !== undefined) params.set("probMax", String(filters.probabilityMax));
@@ -110,7 +114,8 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const loaded = useRef({ parameters: "", tipsterCount: 0, bestPage: 0 });
   const [sort, setSort] = useState<TipsterFeedSort>(initial.sort), [status, setStatus] = useState<TipsterFeedStatus>(initial.status);
-  const [filters, setFilters] = useState<TipsterFilters>(initial.filters), [filterOpen, setFilterOpen] = useState(false);
+  const [filters, setFilters] = useState<TipsterFilters>(() => initial.filters.oddsBands?.length || initialBand === "all"
+    ? initial.filters : { ...initial.filters, oddsBands: [initialBand] }), [filterOpen, setFilterOpen] = useState(false);
   const [result, setResult] = useState<{ identity: string; data: Result } | null>(null);
   const [sharedResult, setShared] = useState<{ identity: string; code: string; data: TipsterCardData } | null>(null);
   const [pending, setPending] = useState(true), [appending, setAppending] = useState(false);
@@ -120,7 +125,10 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const dialogId = useId(), request = useRef<AbortController | null>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const identity = useSyncExternalStore(subscribeMemberSession, getMemberSessionSnapshot, getServerMemberSessionSnapshot) ?? "";
-  const ordinary = useOrdinarySlipView();
+  const { ordinary, tipster, noTipsterProfile } = useSlipViewerRole();
+  const subscription = useSyncExternalStore(subscribeMemberSession, getSubscriptionSnapshot, getServerSubscriptionSnapshot);
+  const unsubscribedOrdinary = ordinary && noTipsterProfile && subscription !== null && !subscription.activeUntil;
+  const subscribedOrdinary = ordinary && noTipsterProfile && subscription !== null && !!subscription.activeUntil;
   const page = result?.identity === identity ? result.data : null;
   const shared = sharedResult?.identity === identity && sharedResult.code === initialCode ? sharedResult.data : null;
   const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all")
@@ -269,7 +277,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   }, [page?.slips]);
   const codeCounts = useGoalHintCodeCounts(codeIds, page?.bestEntitled ?? false);
   const cards = useMemo(() => (page?.slips ?? []).map(card => card.source === "goalhint" ? { ...card,
-    codeCount: card.goalHintId ? codeCounts?.counts[card.goalHintId] ?? 0 : 0, codeAdmin: !card.bookingCountry && (codeCounts?.admin ?? false) } : card), [page?.slips, codeCounts]);
+    codeCount: card.goalHintId ? codeCounts?.counts[card.goalHintId] ?? 0 : 0, codeAdmin: codeCounts?.admin ?? false } : card), [page?.slips, codeCounts]);
   const watchedSlips = useMemo(() => cards.flatMap(card => card.source === "goalhint" && card.goalHintSlip ? [card.goalHintSlip] : []), [cards]);
   const initialStates = useMemo(() => cards.flatMap(card => card.source === "goalhint" ? card.matchStates ?? [] : []), [cards]);
   const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && (period === "upcoming" || period === "today");
@@ -297,12 +305,13 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   useMobileScreenRefresh({ refresh, blocked: pending || appending });
   const searchBar = <SearchBar label="Search tipster or slip" value={query} onChange={event => setQuery(event.target.value)}
     submitLabel="Search" onSearch={() => { if (query === search) refresh(); else setSearch(query); }}
-    filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true }} />;
+    filters={{ label: "Filters", dialogId, open: filterOpen, onOpen: () => setFilterOpen(true), count: filterCount, showLabel: true,
+      mobileIconOnly: true }} />;
   return <SlipStack data-unified-slips data-best-slips-page aria-busy={pending || appending || undefined}>
     <AppBrandBar locale={locale} />
     <AppLoading active={pending || appending} />
     <FiltersPanel aria-label="Tipster slips filters">
-      <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false} slipBrowseRates={ordinary}
+      <PerformanceSummary locale={locale} kind="slips" counts={page?.statistics ?? null} compactHeader showHeader={false} slipBrowseRates
         showPricedFallbacks={false} showCoverage={false} activeResult={status === "all" ? undefined : status}
         onResult={result => setStatus(result ?? "all")} />
       {searchBar}
@@ -318,7 +327,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
       <SlipList data-slip-list>{visible.map(slip =>
         <div key={identity + "/" + slip.code + (target === slip.code ? "/target" : "")} data-slip-key={slip.code}
           {...(target === slip.code && { tabIndex: -1, ref: focusTarget })}>
-          <TipsterSlipCard slip={slip} locale={locale} ordinary={ordinary} signedIn={!!identity || page?.signedIn === true} onRefresh={refresh}
+          <TipsterSlipCard slip={slip} locale={locale} ordinary={ordinary} tipster={tipster} signedIn={!!identity || page?.signedIn === true} unsubscribedOrdinary={unsubscribedOrdinary} subscribedOrdinary={subscribedOrdinary} onRefresh={refresh}
             target={target === slip.code} restoreOpen={expanded.has(slip.code)} onToggle={(code, open) => setExpanded(current => {
               const next = new Set(current);
               if (open) next.add(code); else next.delete(code);

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { feedQueryRules } from "./feed-query.ts";
 import { parseReportingDate, validateReportingDateRange } from "./calendar.ts";
 import { tipsterPerformanceRangeDays } from "./tipster-performance-window.ts";
+import { bestSlipsBrowseBands } from "./best-slip-odds-bands.ts";
 
 export const tipsterFeedPageSize = 20;
 export const tipsterFiltersMaximumLength = 3000;
@@ -31,7 +32,8 @@ export const tipsterFiltersSchema = z.strictObject({
   matchesMin: matches, matchesMax: matches, probabilityMin: percent, probabilityMax: percent,
   countries: z.array(z.string().trim().min(1).max(128)).max(feedQueryRules.maximumCountries).optional(),
   leagues: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u)).max(feedQueryRules.maximumLeagues).optional(),
-  league: text, team: text, bookmaker: z.uuid().optional(),
+  league: text, team: text, bookmaker: z.uuid().optional(), bookmakers: z.array(z.uuid()).max(50).optional(),
+  oddsBands: z.array(z.enum(bestSlipsBrowseBands.map(band => band.id))).max(bestSlipsBrowseBands.length).optional(),
   access: z.enum(["unlocked", "purchased", "not-purchased"]).optional(), codes: z.enum(["available", "unavailable"]).optional(),
 }).superRefine((filters, context) => {
   if (JSON.stringify(filters).length > tipsterFiltersMaximumLength)

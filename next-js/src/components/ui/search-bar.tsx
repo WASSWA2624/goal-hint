@@ -35,11 +35,13 @@ export type SearchBarProps = Omit<ComponentPropsWithRef<"input">, "type" | "chil
   filters?: {
     label: string;
     accessibleLabel?: string;
+    description?: string;
     dialogId: string;
     open: boolean;
     onOpen: () => void;
     count?: number;
     showLabel?: boolean;
+    mobileIconOnly?: boolean;
   };
 };
 
@@ -55,6 +57,9 @@ const Row = styled.div`
     }
   }
   &[data-search-filter-label] > [data-search-filters] > :is(span, b) { display: inline; }
+  ${media.belowDesktop} {
+    &[data-search-filter-mobile-icon] > [data-search-filters] > :is(span, b) { display: none; }
+  }
 `;
 const Field = styled.div`
   container: search-field / inline-size;
@@ -137,7 +142,8 @@ export function SearchBar({ label, submitLabel, submitDisabled, onSearch, action
   const actionLabel = submitLabel ?? "Search";
   const submitForm = !!submitLabel && !onSearch;
   const blocked = input.disabled || submitDisabled;
-  return <Row className={className} data-search-bar data-control-field data-search-filter-label={filters?.showLabel ? "" : undefined}>
+  return <Row className={className} data-search-bar data-control-field data-search-filter-label={filters?.showLabel ? "" : undefined}
+    data-search-filter-mobile-icon={filters?.mobileIconOnly ? "" : undefined}>
     <Field data-feed-search data-floating-control data-text-field-frame data-search-action>
       <label htmlFor={id} title={label}>{label}</label><FloatingOutline label={label} />
       <input {...input} id={id} type="search" placeholder={placeholder || " "} aria-label={accessibleLabel ?? label} enterKeyHint="search" onKeyDown={event => {
@@ -152,7 +158,7 @@ export function SearchBar({ label, submitLabel, submitDisabled, onSearch, action
       </Submit>
     </Field>
     {filters && <FilterDialogTrigger ref={filterButtonRef} aria-label={filters.accessibleLabel ?? filters.label}
-      title={filters.accessibleLabel ?? filters.label} dialogId={filters.dialogId} open={filters.open}
+      title={filters.accessibleLabel ?? filters.label} aria-description={filters.description} dialogId={filters.dialogId} open={filters.open}
       count={filters.count} compact={!filters.showLabel} disabled={input.disabled} onClick={filters.onOpen} data-search-filters>
       {filters.label}
     </FilterDialogTrigger>}

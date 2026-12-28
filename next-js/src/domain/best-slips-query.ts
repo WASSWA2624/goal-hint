@@ -2,8 +2,8 @@ import { withinAverageProbability, withinBounds } from "./filter-bounds.ts";
 import { addReportingDays, parseReportingDate, validateReportingDateRange, type ReportingDate } from "./calendar.ts";
 import { matchesPredictionResult, predictionResultFilters, type PredictionResult } from "./performance-summary.ts";
 import { slipPageSize } from "./slip-pagination.ts";
-import { formatProbabilityValue, parseProbabilityValue } from "./feed-query.ts";
-import { bestSlipsBrowseBands, defaultBestSlipsBrowseFilterBand, parseBestSlipPublicRank, type BestSlipsBrowseFilterBand } from "./best-slip-odds-bands.ts";
+import { feedQueryRules, formatProbabilityValue, parseProbabilityValue } from "./feed-query.ts";
+import { bestSlipsBrowseBands, defaultBestSlipsBrowseFilterBand, parseBestSlipPublicRank, type BestSlipsBrowseBand, type BestSlipsBrowseFilterBand } from "./best-slip-odds-bands.ts";
 
 export const bestSlipsPeriods = ["upcoming", "today", "yesterday", "tomorrow", "last3", "last7", "last30", "next3", "next7", "next30", "all", "custom"] as const;
 export const bestSlipsStatuses = ["all", ...predictionResultFilters] as const;
@@ -14,7 +14,8 @@ export function matchesBestSlipsStatus(result: PredictionResult, filter: BestSli
 }
 export const bestSlipsQueryRules = Object.freeze({ maximumDays: 366, pageSize: slipPageSize, scanDays: 31, maximumPage: 9999, maximumWindowPages: 6 });
 export type BestSlipsQuery = Readonly<{
-  period: BestSlipsPeriod; status: BestSlipsStatus; oddsBand?: BestSlipsBrowseFilterBand; from?: ReportingDate; to?: ReportingDate;
+  period: BestSlipsPeriod; status: BestSlipsStatus; oddsBand?: BestSlipsBrowseFilterBand; oddsBands?: readonly BestSlipsBrowseBand[];
+  bookmakers?: readonly string[]; countries?: readonly string[]; leagues?: readonly string[]; from?: ReportingDate; to?: ReportingDate;
   probMin?: number; probMax?: number; matchesMin?: number; matchesMax?: number;
   page: number; cursor?: string; summary?: "yesterday";
 }>;
@@ -123,6 +124,20 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
   const oddsBand = rawOddsBand === "1.5-5" ? "2-5"
     : rawOddsBand === "50-100" || rawOddsBand === "100-200" ? "above-50" : rawOddsBand;
   if (oddsBand !== "all" && !bestSlipsBrowseBands.some(band => band.id === oddsBand)) return fail("invalid-query");
+  const rawBands = value("oddsBands"), requestedBands = rawBands?.split(",") ?? [];
+  if (requestedBands.length && (oddsBand !== "all" || requestedBands.some(id => !bestSlipsBrowseBands.some(band => band.id === id))
+    || new Set(requestedBands).size !== requestedBands.length)) return fail("invalid-query");
+  const oddsBands = bestSlipsBrowseBands.map(band => band.id).filter(id => requestedBands.includes(id));
+  const rawBookmakers = value("bookmakers"), bookmakers = rawBookmakers?.split(",") ?? [];
+  if (bookmakers.length > 50 || bookmakers.some(id => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id))
+    || new Set(bookmakers).size !== bookmakers.length) return fail("invalid-query");
+  bookmakers.sort();
+  const countries = value("countries")?.split(",") ?? [], leagues = value("leagues")?.split(",") ?? [];
+  if (countries.length > feedQueryRules.maximumCountries || leagues.length > feedQueryRules.maximumLeagues
+    || countries.some(country => !/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'()&-]{0,127}$/u.test(country))
+    || leagues.some(id => !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(id))
+    || new Set(countries).size !== countries.length || new Set(leagues).size !== leagues.length) return fail("invalid-query");
+  countries.sort(); leagues.sort();
   if (summary !== undefined && summary !== "yesterday") return fail("invalid-query");
   const page = Number(pageValue), cursor = value("cursor");
   if (page > bestSlipsQueryRules.maximumPage || cursor !== undefined && period !== "all") return fail("invalid-query");
@@ -140,7 +155,8 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
     || (ranges.matchesMin ?? 1) > (ranges.matchesMax ?? Number.MAX_SAFE_INTEGER)) return fail("invalid-range");
   const scope = { period: period as BestSlipsPeriod, ...(dates?.from && dates.to ? { from: dates.from, to: dates.to } : {}) };
   const query: BestSlipsQuery = { ...scope, status: status === undefined ? defaultBestSlipsStatus(scope, today) : status as BestSlipsStatus,
-    oddsBand: oddsBand as BestSlipsBrowseFilterBand, page, ...ranges,
+    oddsBand: oddsBand as BestSlipsBrowseFilterBand, ...(oddsBands.length && oddsBands.length < bestSlipsBrowseBands.length ? { oddsBands } : {}),
+    ...(bookmakers.length ? { bookmakers } : {}), ...(countries.length ? { countries } : {}), ...(leagues.length ? { leagues } : {}), page, ...ranges,
     ...(cursor === undefined ? {} : { cursor }), ...(summary ? { summary } : {}) };
   resolveBestSlipsDates(query, today);
   return query;
@@ -149,6 +165,10 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
 export function serializeBestSlipsQuery(query: BestSlipsQuery): URLSearchParams {
   const result = new URLSearchParams({ period: query.period, status: query.status, page: String(query.page) });
   result.set("oddsBand", query.oddsBand ?? defaultBestSlipsBrowseFilterBand);
+  if (query.oddsBands?.length) result.set("oddsBands", query.oddsBands.join(","));
+  if (query.bookmakers?.length) result.set("bookmakers", [...query.bookmakers].sort().join(","));
+  if (query.countries?.length) result.set("countries", [...query.countries].sort().join(","));
+  if (query.leagues?.length) result.set("leagues", [...query.leagues].sort().join(","));
   if (query.summary) result.set("summary", query.summary);
   if (query.period === "custom") { result.set("from", query.from ?? ""); result.set("to", query.to ?? ""); }
   for (const field of bestSlipsRangeFields) {

@@ -36,3 +36,13 @@ export function canonicalAvailabilityKey(family: string, selection: string) {
 export function visibleBookingScope(scope: string | undefined, viewerCountry?: string | null) {
   return scope === undefined || scope === "*" || scope === viewerCountry;
 }
+
+/** Administrators can manage codes in any scope; other viewers retain their country restriction. */
+export function canReadBookingScope(scope: string | undefined, viewerCountry: string | null | undefined, administrator: boolean) {
+  return administrator || visibleBookingScope(scope, viewerCountry);
+}
+
+/** A guest gets locked cross-country previews; a confirmed administrator can browse every scope. */
+export function allBookingScopes(access: { signedIn: boolean; tier: "full" | "free"; administrator?: boolean }) {
+  return !access.signedIn && access.tier === "free" || access.signedIn && access.tier === "full" && access.administrator === true;
+}

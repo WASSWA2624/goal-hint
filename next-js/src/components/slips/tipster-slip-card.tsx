@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import styled from "styled-components";
 import { Button, ButtonLink, TextInput, TextLink } from "@/components/ui/controls";
 import { CriteriaDialog } from "@/components/ui/criteria-dialog";
@@ -35,6 +35,7 @@ import { BrandMark } from "@/components/ui/brand";
 import { media } from "@/styles/theme";
 import { manageBetCodesAiEditorJson } from "@/domain/manage-bet-codes-ai-editor";
 import { SlipAiEditorCopyButton } from "./slip-ai-editor-copy-button";
+import { getAdminSessionSnapshot, getServerAdminSessionSnapshot, subscribeMemberSession } from "@/components/members/member-session";
 
 export type TipsterCardData = {
   source?: "tipster" | "goalhint";
@@ -95,10 +96,15 @@ const ActionPair = styled.div`
   flex: 1 1 auto; min-inline-size: 0;
   [data-goal-hint-code-action="compact"] { flex: 0 0 auto; }
   > button { min-block-size: var(--form-control-height); }
+  &[data-wide-booking] > :is(button:not([data-slip-ai-copy]), [data-goal-hint-code-action]) { flex: 2 1 0; inline-size: 100%; min-inline-size: max-content; }
+  &[data-wide-booking] > [data-goal-hint-code-action] { padding: 0; }
+  &[data-wide-booking] > [data-slip-ai-copy] { flex: 1 1 0; min-inline-size: max-content; }
+  &[data-wide-booking] > button, &[data-wide-booking] > [data-goal-hint-code-action] > button { padding-inline: var(--gh-spacing-1_5); }
+  &[data-wide-booking] > button { border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
   @media (max-width: ${({ theme }) => theme.viewport[40]}) { inline-size: 100%; }
 `;
 const Actions = styled.div`
-  > [data-slip-login] { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
+  > :is([data-slip-login], [data-slip-primary]) { inline-size: 100%; text-align: center; justify-content: center; white-space: normal; }
   display: flex; justify-content: flex-end; gap: var(--gh-spacing-1); padding: var(--gh-spacing-1) var(--gh-spacing-1_5);
   @media (max-width: ${({ theme }) => theme.viewport[40]}) {
     inline-size: 100%; box-sizing: border-box;
@@ -110,10 +116,11 @@ const PaymentRoutes = styled.fieldset`
   label { display: flex; align-items: center; gap: var(--gh-spacing-2); min-block-size: var(--form-control-height); }
 `;
 
-export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = false, target = false, restoreOpen = false, onToggle }: {
-  slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void; ordinary?: boolean; target?: boolean; restoreOpen?: boolean; onToggle?: (code: string, open: boolean) => void;
+export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = false, tipster = false, unsubscribedOrdinary = false, subscribedOrdinary = false, target = false, restoreOpen = false, onToggle }: {
+  slip: TipsterCardData; locale: string; signedIn: boolean; onRefresh: () => void; ordinary?: boolean; tipster?: boolean; unsubscribedOrdinary?: boolean; subscribedOrdinary?: boolean; target?: boolean; restoreOpen?: boolean; onToggle?: (code: string, open: boolean) => void;
 }) {
   const desktop = useDesktopLayout();
+  const administrator = useSyncExternalStore(subscribeMemberSession, getAdminSessionSnapshot, getServerAdminSessionSnapshot);
   const [detail, setDetail] = useState<Detail | null>(null), [expanded, setExpanded] = useState(restoreOpen || target);
   const [payment, setPayment] = useState(false), [codes, setCodes] = useState<"copy" | "manage" | null>(null);
   const [startingNewPayment, setStartingNewPayment] = useState(false);
@@ -124,9 +131,12 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   const [error, setError] = useState<string | null>(null);
   const [partialExclusions, setPartialExclusions] = useState<Record<string, string>>({});
   const request = useRef<AbortController | null>(null);
+  const bookingTrigger = useRef<HTMLButtonElement>(null);
   const paymentId = useId();
   const card = detail?.locked ? detail : slip;
   const systemGenerated = slip.source === "goalhint";
+  const compactHeader = !signedIn || unsubscribedOrdinary || subscribedOrdinary || tipster || administrator;
+  const wideBooking = subscribedOrdinary || tipster || administrator;
   const refreshedStates = useRefreshedSlipMatchStates();
   const shareHref = slip.publicHref ?? bestSlipsHref(locale) + "?source=tipster&slip=" + slip.code;
   const average = card.averageProbability;
@@ -238,7 +248,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
   </Performance>;
   const messages = createMessages(locale);
   const accessAction = systemGenerated
-    ? card.locked ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact /> : null
+    ? card.locked ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact
+      {...(unsubscribedOrdinary ? { prominent: true, label: messages.text("paywall.subscribeToUnlock.allSlips") } : {})} /> : null
     : card.locked
     ? signedIn && (card.purchaseRequired || review) ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
       <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
@@ -246,14 +257,14 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
         ? "paywall.signInToUnlock.slip" : "tipsterSlips.loginToViewFree")}</ButtonLink>
     : null;
   const bookingAction = !systemGenerated && !card.locked
-    ? card.canManageCodes ? <Button type="button" variant="secondary" aria-label={manageCodesLabel} disabled={loading} onClick={() => void openCodes("manage")}>Booking Codes</Button>
-    : bookingCount > 0 ? <Button type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Booking Codes</Button> : null
+    ? card.canManageCodes ? <Button ref={bookingTrigger} type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("manage")}>{manageCodesLabel}</Button>
+    : bookingCount > 0 ? <Button ref={bookingTrigger} type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>{wideBooking ? "Copy Booking Codes" : "Booking Codes"}</Button> : null
     : null;
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
-    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact
+    ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop || !wideBooking} copyLabel={wideBooking}
       onPartial={exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason])))} /> : null;
-  const copyAction = signedIn && !card.locked
-    ? <SlipAiEditorCopyButton compactMobile getJson={async bookmaker => {
+  const copyAction = administrator && !card.locked
+    ? <SlipAiEditorCopyButton getJson={async bookmaker => {
       if (systemGenerated && slip.goalHintSlip?.selections.length) return manageBetCodesAiEditorJson(bookmaker,
         slip.goalHintSlip.selections.map(selection => ({ country: selection.competition.country, league: selection.competition.name ?? "Competition",
           homeTeam: selection.homeTeam.name ?? "Home team", awayTeam: selection.awayTeam.name ?? "Away team",
@@ -269,18 +280,18 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       })));
     }} /> : null;
   const mobileCardActions = codeAction || bookingAction || copyAction
-    ? <ActionPair>{codeAction}{bookingAction}{copyAction}</ActionPair> : null;
+    ? <ActionPair data-wide-booking={wideBooking ? "" : undefined}>{codeAction}{bookingAction}{copyAction}</ActionPair> : null;
   const mobileAfterMetadata = mobileCardActions || accessAction || error && !payment
     ? <Actions>{accessAction}{mobileCardActions}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   const desktopAfterMetadata = accessAction || error && !payment
-    ? <Actions>{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
+    ? <Actions data-header-access>{accessAction}{error && !payment && <small role="alert">{error}</small>}</Actions> : null;
   return <>
     <AppLoading active={loading || busy} />
-    <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
+    <SlipCardSummary tipsterHeader totalOdds={odds} averageProbability={validAverage} guestHeader={compactHeader} subscriberHeader={wideBooking} averageProbabilityText={validAverage === null ? "–" : `${Math.round(validAverage * 100)}%`}
       selectionCount={card.selectionCount} index={0} locale={locale} publishedAt={Date.parse(card.publishedAt)}
       status={status} outcome={outcome} showRank={false} showNumber={false}
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
-      ordinaryTipster={ordinary}
+      ordinaryTipster={ordinary && !compactHeader}
       onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
       desktopHeaderAction={desktop ? <>{copyAction}{codeAction}{bookingAction}</> : undefined}
       metadataContent={desktop && !systemGenerated ? performanceMetrics : null}
@@ -289,7 +300,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
           <span data-tipster-code>{card.tipsterCode}</span><span data-tipster-id-separator aria-hidden="true">–</span>
           <span data-tipster-nickname title={card.tipsterNickname}>{card.tipsterNickname}</span>
         </TipsterIdentity>}
-        {!desktop && performanceMetrics}
+        {!desktop && (!compactHeader || !systemGenerated) && performanceMetrics}
       </Header>}
       afterMetadata={desktop ? desktopAfterMetadata : mobileAfterMetadata}>
       {expanded && !card.locked && (systemGenerated ? slip.selections : detail?.selections) && <ol data-slip-selections aria-label="Slip selections">
@@ -330,7 +341,9 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       </Stack></form>}
       {error && <p role="alert">{error}</p>}
     </CriteriaDialog>}
-    {codes && detail && !card.locked && !detail.locked && <SlipBookmakerCodesDialog key={codes} initial={detail.codes ?? []} locale={locale} onClose={() => setCodes(null)}
+    {codes && detail && !card.locked && !detail.locked && <SlipBookmakerCodesDialog key={codes} initial={detail.codes ?? []} locale={locale} onClose={() => {
+      setCodes(null); requestAnimationFrame(() => bookingTrigger.current?.focus({ preventScroll: true }));
+    }}
       {...(codes === "manage" && { onGenerate: async (bookmaker, requestId) => await postAction({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey,
         requestId, slipCode: slip.code }) as unknown as GeneratedBookingCode,
         onPartial: exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason]))), returnTo: shareHref })}

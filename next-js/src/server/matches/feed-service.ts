@@ -78,8 +78,8 @@ export async function storedFeedVersions(tx: Prisma.TransactionClient, query: Fe
   predictedMatchesOnly = false, manualQuoteRevision?: string, visibility = "released", wonFirst = false, overnight = false, independentOutcomes = false, browseFixtures = false, asOf = Date.now()) {
   const tags = ["global:catalog", ...Array.from({ length: sourceRange.dayCount }, (_, day) => `date:${addReportingDays(sourceRange.startDate, day)}`)];
   const generations = await readPublicCacheGenerations(tx, tags);
-  const availability = query.availability ? await availabilityRevision(tx, query.viewerCountry,
-    new Date(addReportingDays(sourceRange.startDate, -1)), new Date(sourceRange.endDate), new Date(asOf)) : null;
+  const availability = query.availability ? await availabilityRevision(tx, query.bookmakerCountry ?? query.viewerCountry,
+    new Date(addReportingDays(sourceRange.startDate, -1)), new Date(sourceRange.endDate), new Date(asOf), query.bookmakers) : null;
   const projection = { ...(availability && { viewerCountry: query.viewerCountry ?? null, availability }), ...(overnight && { overnight }), ...(independentOutcomes && { independentOutcomes }),
     completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, visibility,
     scope: [...competitionIds].sort((a, b) => a - b) };

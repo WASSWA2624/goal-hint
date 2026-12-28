@@ -13,6 +13,7 @@ import type { ViewerAccess } from "../members/viewer-access.ts";
 import { publicOddsEnabled } from "../odds/public-odds-policy.ts";
 import { gateBestSlips } from "./slip-preview.ts";
 import { createPublishedSlips } from "./published-slips.ts";
+import { allBookingScopes } from "../../domain/bookmaker-availability.ts";
 
 type BestSlipsBrowseReader = (query: BestSlipsQuery, today: ReportingDate, locale: string, completedOnly: boolean, wonFirst?: boolean, country?: string | null, publicPreviews?: boolean) => Promise<BestSlipsResult>;
 async function publishedBestSlips(query: BestSlipsQuery, today: ReportingDate, country?: string | null, publicPreviews = false) {
@@ -71,9 +72,15 @@ export async function readBestSlipsBrowseWindowSnapshot(input: BestSlipsQuery, w
 
 export function createBestSlipsBrowseService(options?: Parameters<typeof createBestSlipsSnapshotReader>[0]) {
   const snapshot = createBestSlipsSnapshotReader(options);
-  return async (access: ViewerAccess, input: BestSlipsQuery, locale?: string): Promise<BestSlipsResult> =>
-    gateBestSlips(await snapshot(input, locale, access.signedIn && prefersWonFirst(access), access.country,
-      !access.signedIn && access.tier === "free"), access);
+  return async (access: ViewerAccess, input: BestSlipsQuery, locale?: string): Promise<BestSlipsResult> => {
+    if (input.bookmakers?.length && access.tier !== "full") {
+      const today = getReportingDate(utcInstantFromEpochMilliseconds(options?.now?.() ?? Date.now()));
+      return gateBestSlips({ ...emptySlipBrowsePage(today, input, "odds-unavailable"), state: "generated",
+        statistics: { total: 0, won: 0, lost: 0, pending: 0, void: 0, cancelled: 0 } }, access);
+    }
+    return gateBestSlips(await snapshot(input, locale, access.signedIn && prefersWonFirst(access), access.country,
+      allBookingScopes(access)), access);
+  };
 }
 
 export const readBestSlipsBrowse = createBestSlipsBrowseService();

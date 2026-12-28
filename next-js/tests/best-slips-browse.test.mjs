@@ -15,7 +15,7 @@ const today = parseReportingDate(dayString), free = { tier: 'free', signedIn: fa
 const uuid = (number) => `20000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 function fixture(days = 1, daily = 4, replacementCycles = false, valuesForRank = () => ({ averageProbability: 0.7, totalOdds: '4.00' })) {
   const publications = [], slips = [], legs = [], outcomes = new Map(), reads = [], resultBatches = [], source = liveRecord();
-  const batches = [], transactions = [];
+  const batches = [], transactions = [], bookingCodes = [];
   let corrupt = false, asOf = now, nextBrowseClock = null;
   for (let dateIndex = 0; dateIndex < days; dateIndex++) {
     const day = addReportingDays(today, -dateIndex), publicationId = evidenceFingerprint({ kind: 'daily-best-slips', version: 1, day });
@@ -40,6 +40,8 @@ function fixture(days = 1, daily = 4, replacementCycles = false, valuesForRank =
   }
   const tx = {
     publishedSlipLeg: { async findMany({ where }) { return legs.filter((leg) => where.slipId.in.includes(leg.slipId)); } },
+    publishedSlipBookmakerCode: { async findMany({ where }) { return bookingCodes.filter(row => where.slipId.in.includes(row.slipId)
+      && where.bookmakerId.in.includes(row.bookmakerId)); } },
     async $queryRaw(query, ...arguments_) {
       const sql = Array.isArray(query) ? { text: query.join('?'), values: arguments_ } : { text: query.sql, values: query.values };
       reads.push(sql);
@@ -100,10 +102,20 @@ function fixture(days = 1, daily = 4, replacementCycles = false, valuesForRank =
         completed: true, status: 'finished-regulation', regulationHome: result.regulationAway, regulationAway: result.regulationHome })), ...results] : results;
     },
   });
-  return { store, reads, resultBatches, outcomes, publications, slips, legs, batches, transactions,
+  return { store, reads, resultBatches, outcomes, publications, slips, legs, batches, transactions, bookingCodes,
     advance(value) { asOf = value; }, advanceOnBrowse(value) { nextBrowseClock = value; }, corrupt() { corrupt = true; } };
 }
 const query = (input = {}) => parseBestSlipsQuery({ period: 'last30', status: 'all', oddsBand: '1.5-5', ...input }, today);
+
+test('multiple odds bands and bookmakers filter the full archive before counting or paging', async () => {
+  const f = fixture(1, 4, false, rank => ({ averageProbability: 0.7, totalOdds: ['3.00', '6.00', '12.00', '60.00'][rank - 1] }));
+  const firstBook = uuid(900), secondBook = uuid(901);
+  f.bookingCodes.push({ slipId: f.slips[0].id, bookmakerId: firstBook }, { slipId: f.slips[2].id, bookmakerId: secondBook });
+  const filtered = await f.store.browse(query({ oddsBand: 'all', oddsBands: '2-5,10-20', bookmakers: `${firstBook},${secondBook}` }), today);
+  assert.deepEqual(filtered.slips.map(slip => slip.rank).sort(), [1, 3]);
+  assert.equal(filtered.statistics.total, 2);
+  assert.equal(filtered.browse.total, 2);
+});
 
 test('publication pages show 20 slips and preserve every original rank across page boundaries', async () => {
   for (const count of [20, 21, 50, 51, 100]) {

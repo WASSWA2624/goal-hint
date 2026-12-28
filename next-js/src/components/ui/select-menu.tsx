@@ -64,6 +64,7 @@ const Options = styled.ul<{ $inline?: boolean; $matchTriggerWidth?: boolean; $fi
   margin: 0; padding: var(--gh-spacing-1); list-style: none; box-sizing: border-box;
   color: ${({ theme }) => theme.color.text}; background: ${({ theme }) => theme.color.surface};
   border: 0; border-radius: ${({ theme }) => theme.radius.overlay};
+  &[data-panel-overlay] { border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.controlBorder}; }
   box-shadow: ${({ theme }) => theme.shadow.popover}; scrollbar-width: thin;
   > li {
     display: flex; align-items: center; justify-content: space-between; gap: var(--gh-spacing-3);

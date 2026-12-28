@@ -1,6 +1,6 @@
 "use client";
 
-import { AvailabilitySelect } from "@/components/ui/bookmaker-availability";
+import { BookmakerFilterDialog } from "@/components/ui/bookmaker-filter-dialog";
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { FilterDateTimeRow, FilterDialogSection, FilterFieldRow, FiltersDialog, FilterSection } from "@/components/ui/advanced-filter-dialog";
@@ -27,7 +27,7 @@ import { createMessages } from "@/i18n/messages";
 import { useDeviceTimeZone } from "@/i18n/use-messages";
 import { draftChanged, queryApplied } from "@/state/feed";
 import { useAppDispatch } from "@/state/hooks";
-import { DateNavigationFilters, DateStrip, FeedToolbar } from "./feed-dates";
+import { DateStrip, FeedToolbar } from "./feed-dates";
 import { FeedGroupingFields } from "./feed-grouping-controls";
 import { FeedMarketPickerDialog, feedMarketLabels } from "./feed-market-filters";
 import { FeedStatusSelect } from "./feed-query-selects";
@@ -54,6 +54,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
   const [draft, setDraft] = useState(() => feedFilterDraft(query, today, deviceZone));
   const [draftScope, setDraftScope] = useState(scope);
   const [open, setOpen] = useState(false);
+  const [bookmakersOpen, setBookmakersOpen] = useState(false);
   const [marketEditor, setMarketEditor] = useState<FeedMarketEditor | null>(null);
   const [rememberedMarketPicks, setRememberedMarketPicks] = useState<readonly FeedMarketPick[]>([]);
   const appliedMarketMemory = useRef<{ key: string; picks: readonly FeedMarketPick[] } | null>(null);
@@ -196,7 +197,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     const parameters = serializeFeedQuery({ ...nativeQuery, search: "", page: 1 }, today);
     if (!fixedNativeWindow) for (const key of ["date", "when"]) parameters.delete(key);
     for (const key of ["q", "from", "to", "start", "end", "timeFrom", "timeTo", "tz", "status", "result",
-      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "includeScheduled", "oddsRequired", "availability"]) parameters.delete(key);
+      "league", "country", "market", "marketPick", "marketAuto", "marketAll", "marketOff", "priced", "includeScheduled", "oddsRequired"]) parameters.delete(key);
     if (open) parameters.delete("picks");
     if (resultFilter) parameters.set("status", draft.query.status);
     if (!parameters.has("prob")) parameters.set("prob", "0-100");
@@ -212,19 +213,22 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     {native.map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
     {!fixedNativeWindow && <input type="hidden" name="tz" value={draft.zone} />}
     {performance}
-    {!manualUpcomingOnly && <FeedToolbar query={dateQuery} today={dateToday} onApply={onApplyDate ?? onApply} leaguePicker={
+    {!manualUpcomingOnly && <FeedToolbar query={dateQuery} today={dateToday} onApply={onApplyDate ?? onApply} countryPicker={
+      <SearchableSelect label={messages.text("feed.filters.countries")} values={query.countries} options={countryList}
+        maximum={feedQueryRules.maximumCountries} allLabel={messages.text("feed.filters.allCountries")}
+        searchLabel={messages.text("feed.filters.findOption", { label: messages.text("feed.filters.countries") })}
+        emptyLabel={messages.text("feed.filters.noOptionMatches")} disabled={pending}
+        onValuesChange={values => onApply({ ...updateLocation(query, "countries", values), page: 1 })}
+        confirmation={locationConfirmation("countries", query, scope)} />} leaguePicker={
       <SearchableSelect label={messages.text("feed.filters.league")} values={appliedLeagues} options={appliedLeagueList}
         maximum={feedQueryRules.maximumLeagues} allLabel={messages.text("feed.filters.allLeagues")} searchLabel={messages.text("feed.filters.searchLeagues")}
         emptyLabel={messages.text("feed.filters.noOptionMatches")} noOptionsLabel={messages.text("feed.filters.noLeaguesForDates")}
         disabled={pending} onValuesChange={onApplyLeagues} confirmation={locationConfirmation("leagues", query, scope)} />
-    } filters={
-      <DateNavigationFilters locale={query.locale} dialogId={`${prefix}-filters`} open={open}
-        aria-description={count ? messages.plural("feed.filters.activeCount", count) : undefined}
-        count={count} onClick={openFilters} data-search-filters />
     } />}
     <SearchBar name="q" maxLength={feedQueryRules.maximumSearchLength} value={searchText} autoComplete="off"
       label={messages.text("feed.filters.search")} submitLabel={messages.text("feed.search.submit")}
-      {...(manualUpcomingOnly ? { filters: { label: messages.text("filters.title"), dialogId: `${prefix}-filters`, open, onOpen: openFilters, count, showLabel: true } } : {})}
+      filters={{ label: messages.text(manualUpcomingOnly ? "filters.title" : "feed.filters.advanced"), dialogId: `${prefix}-filters`, open, onOpen: openFilters, count, showLabel: true,
+        mobileIconOnly: !manualUpcomingOnly, ...(count && !manualUpcomingOnly ? { description: messages.plural("feed.filters.activeCount", count) } : {}) }}
       onCompositionStart={() => { composing.current = true; }}
       onCompositionEnd={event => { composing.current = false; onSearchChange(event.currentTarget.value, false); }}
       onChange={event => onSearchChange(event.currentTarget.value, composing.current)} />
@@ -282,8 +286,16 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
           </FloatingField>
         </FilterSection></FilterDialogSection>
         <FilterDialogSection>
-          <AvailabilitySelect value={draft.query.availability} onChange={availability =>
-            setDraft(current => ({ ...current, query: { ...current.query, availability, includeScheduled: undefined } }))} />
+          <MarketFilterControl dialogId={`${prefix}-bookmakers`} open={bookmakersOpen}
+            summary={draft.query.bookmakers?.length ? `${draft.query.bookmakers.length} selected · ${draft.query.bookmakerCountry}`
+              : draft.query.availability ? `Previously selected: ${draft.query.availability}` : "Any bookmaker, including unchecked matches"}
+            onClick={() => setBookmakersOpen(true)}>Bookmaker availability</MarketFilterControl>
+          {bookmakersOpen && <BookmakerFilterDialog id={`${prefix}-bookmakers`} locale={query.locale} country={draft.query.bookmakerCountry} values={draft.query.bookmakers ?? []}
+            onCancel={() => setBookmakersOpen(false)} onApply={(country, bookmakers) => {
+              setDraft(current => ({ ...current, query: { ...current.query, availability: bookmakers.length ? "supported" : undefined,
+                bookmakers: bookmakers.length ? bookmakers : undefined, bookmakerCountry: country, includeScheduled: undefined } }));
+              setBookmakersOpen(false);
+            }} />}
         </FilterDialogSection>
         <FilterDialogSection><FilterSection data-odds-fields>
           <legend>{messages.text("feed.filters.oddsLabel")}</legend>

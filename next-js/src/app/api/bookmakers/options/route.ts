@@ -7,6 +7,7 @@ import { slipsMessages } from "../../../../i18n/messages/slips.ts";
 import { manageBetCodesBookmakers } from "../../../../server/slips/manage-bet-codes.ts";
 import { getRuntimePolicy } from "../../../../server/config/runtime-policy.ts";
 import { memberCountry } from "../../../../server/members/payment-markets.ts";
+import { canCopySlipForAiEditor } from "../../../../server/members/member-admin.ts";
 
 export async function GET(request: Request) {
   try {
@@ -16,6 +17,7 @@ export async function GET(request: Request) {
     const query = new URL(request.url).searchParams;
     const search = query.get("q")?.slice(0, 100) ?? "";
     if (query.get("purpose") === "slip-copy") {
+      if (!canCopySlipForAiEditor(member)) return json({ message: "Administrator access is required." }, 403);
       const items = await createBookmakerRegistry(getDatabase()).manageBetCodesOptions(search, memberCountry(member.phone));
       return json({ items, country: memberCountry(member.phone), apiCatalog: true, generationEnabled: !!getRuntimePolicy().secrets.manageBetCodesApiKey });
     }

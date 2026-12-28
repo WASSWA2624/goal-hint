@@ -155,7 +155,7 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
   };
   const selectDates = (from: ReportingDate, to: ReportingDate = from) => selectBestSlipsDates(appliedQuery, from, to, today, wonFirst);
   return <FiltersPanel aria-label={m.text("bestSlips.filters.title")} aria-busy={busy} data-best-slips-filters>
-    <PerformanceSummary locale={locale} kind="slips" counts={statistics ?? null} slipBrowseRates={ordinary}
+    <PerformanceSummary locale={locale} kind="slips" counts={statistics ?? null} slipBrowseRates
       compactHeader showHeader={false} showPricedFallbacks={false} showCoverage={false} activeResult={appliedQuery.status === "all" ? undefined : appliedQuery.status}
       onResult={(result) => onChange(selectSlipSummaryResult(appliedQuery, result ?? "all"))}
       disabled={busy}

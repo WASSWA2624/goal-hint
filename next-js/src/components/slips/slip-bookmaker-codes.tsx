@@ -32,8 +32,24 @@ const Row = styled.li`
   padding-block: var(--gh-spacing-1); border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
   > div { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
   > :is(img, span, button) { flex-shrink: 0; }
+  &[data-code-manage] { flex-wrap: wrap; }
+  > [data-code-management] { flex: 1 0 100%; display: flex; justify-content: flex-end; gap: var(--gh-spacing-1); }
 `;
 const List = styled.ul`list-style: none; padding: 0; margin: 0;`;
+const BookingDialog = styled(CriteriaDialog)`
+  white-space: normal;
+  > header, > footer { background: ${({ theme }) => theme.phoneCardFrame.header}; }
+  [data-criteria-dialog-body] { background: ${({ theme }) => theme.phoneCardFrame.selection}; overflow-wrap: anywhere; }
+`;
+const CopyButton = styled(Button)`
+  && { min-block-size: var(--gh-size-7); block-size: var(--gh-size-7); padding: var(--gh-spacing-0_5) var(--gh-spacing-1); }
+`;
+const BookingEntry = styled.div`
+  display: flex; align-items: baseline; min-inline-size: 0;
+  > code { flex: 0 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
+  > span { flex: none; white-space: pre; }
+  > strong { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`;
 const InputRow = styled(Inline)`
   inline-size: 100%; min-inline-size: 0; flex-wrap: wrap; align-items: end;
   > [data-control-field] { flex: 1 1 var(--gh-size-40); min-inline-size: 0; }
@@ -85,9 +101,9 @@ export function useBookmakerOptions(search: string, active: boolean) {
 
 function CopyBookmakerCode({ entry }: { entry: SlipBookmakerCodeView }) {
   const { copy, status } = useCopyFeedback(entry.code, 2_000);
-  return <Button type="button" variant="secondary" aria-label={`Copy ${entry.name} booking code`} onClick={() => void copy()}>
+  return <CopyButton type="button" variant="secondary" aria-label={`Copy ${entry.name} booking code`} onClick={() => void copy()}>
     <CopyIcon /> <span role={status ? "status" : undefined}>{status === "copied" ? "Copied" : status === "failed" ? "Copy failed" : "Copy"}</span>
-  </Button>;
+  </CopyButton>;
 }
 
 export const manageCodesLabel = "Manage Booking Codes";
@@ -161,7 +177,7 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
     catch (issue) { setError(issue instanceof Error ? issue.message : "Unable to save codes."); }
     finally { setSaving(false); }
   }
-  return <CriteriaDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Booking Code" : "Add Booking Code"
+  return <BookingDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Booking Code" : "Add Booking Code"
     : onSave ? manageCodesLabel : "Booking Codes"} closeLabel="Close" onCancel={close} busy={generating || saving}
     footer={editing ? <Button type="button" variant="quiet" disabled={generating || saving} onClick={reset}>Cancel</Button>
       : <><Button type="button" variant="quiet" disabled={generating || saving} onClick={close}>{onSave ? "Cancel" : "Close"}</Button>
@@ -207,11 +223,12 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
         {options.error && <p role="alert">{options.error}</p>}
         {!options.busy && !options.error && !selectable.length && <p>No matching bookmakers.</p>}
       </> : <>
-        {verifiedSelections && <small>The selections were verified when the code was created. The bookmaker may show different odds.</small>}
+        {verifiedSelections && <small>Automatic booking selections are verified when the code is created. Codes may be edited, and the bookmaker may show different odds.</small>}
         {!onSave && values.length > 4 && <SearchBar label="Search bookmakers" value={search} onChange={event => setSearch(event.target.value)} />}
-        <List>{shown.map(entry => <Row key={entry.id}><BookmakerLogo bookmaker={entry} />
-          <div><strong>{entry.name}</strong><br /><code>{entry.code}</code></div>
-          {onSave ? <><Button variant="secondary" type="button" onClick={() => choose(entry, entry.code)}>Edit</Button>
+        <List>{shown.map(entry => <Row key={entry.id} data-code-manage={onSave ? "" : undefined}><BookmakerLogo bookmaker={entry} />
+          <BookingEntry data-booking-entry><code>{entry.code}</code><span aria-hidden="true"> - </span><strong title={entry.name}>{entry.name}</strong></BookingEntry>
+          <CopyBookmakerCode entry={entry} />
+          {onSave && <div data-code-management><Button variant="secondary" type="button" onClick={() => choose(entry, entry.code)}>Edit</Button>
             <Button variant="quiet" type="button" aria-label={`Remove ${entry.name} booking code`}
               onClick={() => {
                 if (window.confirm(`Remove the booking code for ${entry.name}?`)) {
@@ -219,11 +236,10 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
                   onPartial?.(combinedExclusions(nextPartial));
                   setValues(current => current.filter(value => value.id !== entry.id));
                 }
-              }}>Remove</Button></>
-            : <CopyBookmakerCode entry={entry} />}</Row>)}</List>
+              }}>Remove</Button></div>}</Row>)}</List>
         {onSave && <Button type="button" variant="secondary" disabled={values.length >= 50} onClick={() => setEditing(true)}>Add Booking Code</Button>}
       </>}
       {error && <p role="alert">{error}</p>}
     </Stack>
-  </CriteriaDialog>;
+  </BookingDialog>;
 }
