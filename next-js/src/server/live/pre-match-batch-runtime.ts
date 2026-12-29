@@ -126,15 +126,16 @@ export function createPreMatchBatchWork(options: Readonly<{
   prepareFixtures(window: PreMatchBatchWindow, context: JobHandlerContext): Promise<boolean>;
   collectOdds: ScopedWork;
   collectHistory: ScopedWork;
+  collectDiscovery?: ScopedWork;
   inspectRun(window: PreMatchBatchWindow): Promise<BatchRun | null>;
   processSlips(window: PreMatchBatchWindow, context: JobHandlerContext, runId: string, partialCoverage: boolean): Promise<JobOutcome>;
-  reportCollectionFailure?(phase: "odds" | "history"): void;
+  reportCollectionFailure?(phase: "odds" | "history" | "discovery"): void;
   now?: () => number;
   pause?(milliseconds: number, signal: AbortSignal): Promise<void>;
 }>) {
   const now = options.now ?? Date.now;
   const pause = options.pause ?? ((milliseconds, signal) => wait(milliseconds, undefined, { signal }));
-  async function collect(phase: "odds" | "history", work: ScopedWork, window: PreMatchBatchWindow, context: JobHandlerContext) {
+  async function collect(phase: "odds" | "history" | "discovery", work: ScopedWork, window: PreMatchBatchWindow, context: JobHandlerContext) {
     await context.checkpoint();
     try { await work(window, context); }
     catch {
@@ -149,6 +150,10 @@ export function createPreMatchBatchWork(options: Readonly<{
       const through = Math.min(segmentEndAt, context.deadlineAt);
       while (through - now() > minute) {
         await collect("odds", options.collectOdds, window, context);
+        if (options.collectDiscovery && window.mode === "daily" && through - now() > minute &&
+          window.prepareDeadlineAt - now() <= 30 * minute) {
+          await collect("discovery", options.collectDiscovery, window, context);
+        }
         if (through - now() > minute) await collect("history", options.collectHistory, window, context);
         const remaining = through - now() - minute;
         if (remaining > 0) await pause(Math.min(5 * minute, remaining), context.signal);

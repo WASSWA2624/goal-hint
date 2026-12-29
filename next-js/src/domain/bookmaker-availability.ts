@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { slipOutcomeCatalogue } from "./slip-outcome-catalogue.ts";
 
-export const availabilityVersion = 1;
+// Version 2 identifies BTTS with the provider's dedicated full-time market.
+export const availabilityVersion = 2;
 export const availabilityStates = ["supported", "unsupported", "unverified"] as const;
 export type Availability = typeof availabilityStates[number];
 export const availabilityFilter = z.enum(availabilityStates);

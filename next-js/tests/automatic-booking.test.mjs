@@ -590,3 +590,32 @@ test("BetPawa listings use reviewed competition-specific names and require the e
   }, "betpawa", fixtures);
   for (const rows of found.results.values()) assert.equal([...rows.values()].filter(row => row.status === "supported").length, 62);
 });
+
+test("BTTS uses the dedicated full-time key and rejects substitute-player props", () => {
+  const btts = keys.filter(key => outcomeByKey.get(key).marketFamily === "both-teams-to-score");
+  assert.equal(btts.length, 2);
+  const value = event(fixture(10));
+  const row = value.markets.find(item => item.key === "football:full:goals:btts:any");
+  assert.ok(row);
+  assert.deepEqual([...matchMarkets(value, btts).values()].map(v => v.status), ["supported", "supported"]);
+  const prop = { ...row, kind: "yes_no_prop", key: "football:full:goals:yes_no_prop:any" };
+  assert.ok([...matchMarkets({ ...value, markets: [prop] }, btts).values()].every(v => v.status === "unverified"));
+});
+
+test("early discovery checks all fixtures without per-event calls and preserves missing markets for later", async () => {
+  const rows = [fixture(1), fixture(2)];
+  let calls = 0;
+  const found = await discoverBatch(async (action, _path, units, body) => {
+    assert.equal(action, "discovery");
+    assert.equal(units, rows.length);
+    assert.ok(body.market_filter.includes("football:full:goals:btts:any"));
+    calls++;
+    return { results: rows.map(f => ({ has_more: false, events: [{ ...event(f), markets: event(f).markets.slice(0, 1) }] })) };
+  }, "betpawa", rows, true, true);
+  assert.equal(calls, 1);
+  for (const f of rows) {
+    const results = [...found.results.get(f.fixtureId).values()];
+    assert.ok(results.some(x => x.status === "supported"));
+    assert.ok(results.some(x => x.status === "unverified"));
+  }
+});

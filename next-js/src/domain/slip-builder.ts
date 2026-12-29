@@ -1,3 +1,4 @@
+import { conflictsWithSelection, riskSearchSeeds } from "./slip-risk-search.ts";
 import { availabilityFilter, type Availability, type BookingQuote } from "./bookmaker-availability.ts";
 import { calendarRules, parseReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange } from "./calendar.ts";
 import { dateTimeIntervalRange, type DateTimeInterval } from "./date-time.ts";
@@ -97,7 +98,7 @@ export type SlipRiskRanking = Readonly<{
   assess: (pick: SlipSelection) => { eligible: boolean; conservative: number };
   evaluate: (slip: BuiltSlip) => { eligible: boolean };
   compare: (a: BuiltSlip, b: BuiltSlip) => number;
-  policy: { maximumRepetition: number; maximumLegs: number };
+  policy: { maximumRepetition: number; maximumLegs: number; maximumSlipRisk: number };
 }>;
 export type SlipRanking = Readonly<{
   accepts: (slip: BuiltSlip) => boolean;
@@ -979,6 +980,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       const nextLaterLegs = laterLegs + Number(anchorThrough !== undefined && candidate.selection.kickoffAt > anchorThrough);
       if (minimizeBorrowing && nextLaterLegs > fewestLaterLegs) continue;
       if (fixtures.has(candidate.selection.fixtureId) || first && candidate.selection.oddsBasis !== first.oddsBasis) continue;
+      if (risk && selected.some(other => conflictsWithSelection(other.selection, candidate.selection))) continue;
       if (first && sameBookmaker && candidate.selection.bookmaker?.id !== first.bookmaker?.id) {
         bookmakerPrunedBranches++;
         continue;
@@ -1061,6 +1063,15 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     return prior?.size && compareSlips ? batch.slips.sort(compareSlips) : batch.slips;
   }
   function search() {
+    if (risk && !options.editorial) {
+      for (const pool of pools) {
+        for (const path of riskSearchSeeds(pool.candidates, risk, criteria.totalMin, criteria.totalMax,
+          false, criteria.teamsMin, maximumSelections, shouldContinue)) {
+          if (path.picks.every(item => item.selection.oddsBasis === path.picks[0]!.selection.oddsBasis))
+            retain(combination(path.picks, path.product, 0));
+        }
+      }
+    }
     if (!criteria.reuse) {
       for (let count = criteria.teamsMin; count <= maximumSelections && diversified.length < criteria.slips && !diversificationLimited; count++) {
         for (const pool of pools) {

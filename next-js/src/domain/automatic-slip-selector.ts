@@ -1,3 +1,4 @@
+import { conflictsWithSelection, riskSearchSeeds } from "./slip-risk-search.ts";
 import { scheduledBestSlipRange, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
 import { slipCombinationIdentity, slipSelectionIdentity, type BuiltSlip, type SlipRiskRanking, type SlipSelection } from "./slip-builder.ts";
 import { slipKickoffProximity } from "./slip-kickoff-flow.ts";
@@ -82,6 +83,7 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
       const { pick, price } = ordered[i]!;
       const event = pick.bookingQuote?.eventKey;
       if (fixtures.has(pick.fixtureId) || event && events.has(event) || upper !== null && product * price >= upper * denominator * scale) continue;
+      if (risk && selected.some(other => conflictsWithSelection(other, pick))) continue;
       selected.push(pick); fixtures.add(pick.fixtureId);
       if (event) events.add(event);
       product *= price; denominator *= scale; probability *= chanceOf(pick);
@@ -91,6 +93,16 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
     return true;
   }
   const interrupted = () => best ? { slip: best.slip, limited: true } : { limited: true };
+  const floor = risk ? 1 - risk.policy.maximumSlipRisk / 100 : 0;
+  if (risk) {
+    const pool = candidates.map(({ pick, price }) => ({ selection: pick, scaledOdds: price }));
+    for (const path of riskSearchSeeds(pool, risk, range.minimum, range.maximum, true, 1, depth, shouldContinue)) {
+      if (!shouldContinue()) return interrupted();
+      selected.push(...path.picks.map(item => item.selection));
+      consider(path.product * 100n, scale ** BigInt(selected.length), path.probability);
+      selected.length = 0;
+    }
+  }
   if (!seed(candidates, 0, candidates.length) || !seed(byPrice, 0, byPrice.length)) return interrupted();
 
   // Give each kickoff an opportunity before the depth-first budget can
@@ -115,9 +127,11 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
       const { pick, price } = candidates[i]!;
       const event = pick.bookingQuote?.eventKey;
       const chance = probability * chanceOf(pick);
+      if (risk && chance + 1e-14 < floor) break;
       if (best && chance * chanceOf(pick) ** (needed - 1) < best.probability - 1e-14) break;
       const next = product * price, divisor = denominator * scale;
       if (fixtures.has(pick.fixtureId) || event && events.has(event) || upper !== null && next >= upper * divisor) continue;
+      if (risk && selected.some(other => conflictsWithSelection(other, pick))) continue;
       selected.push(pick); fixtures.add(pick.fixtureId);
       if (event) events.add(event);
       if (!consider(next, divisor, chance)) visit(i + 1, next, divisor, chance);

@@ -115,7 +115,7 @@ export function providerMarket(marketFamily: string, outcome: string) {
     }
     case "both-teams-to-score":
       return ["yes", "no"].includes(pick.outcome)
-        ? { key: "football:full:goals:yes_no_prop:any", outcome: pick.outcome } : null;
+        ? { key: "football:full:goals:btts:any", outcome: pick.outcome } : null;
     case "team-goals": {
       const match = /^(home|away)-(over|under)-(\d+(?:\.\d+)?)$/u.exec(pick.outcome);
       return match ? { key: `football:full:goals:team_total:${match[1]}`, outcome: match[2], line: match[3] } : null;

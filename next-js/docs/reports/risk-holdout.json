@@ -1,12 +1,12 @@
 {
-  "offers": 526,
+  "offers": 536,
   "baselineReplay": {
     "n": 45,
     "wins": 9,
     "accuracy": 0.2,
-    "predicted": 0.18066,
-    "brier": 0.10626,
-    "logLoss": 0.32856,
+    "predicted": 0.18057,
+    "brier": 0.10617,
+    "logLoss": 0.32839,
     "maxLosses": 17,
     "interval": {
       "lower": 0.10896004402509006,
@@ -15,15 +15,18 @@
     "roi": -0.36333
   },
   "riskReplay": {
-    "n": 0,
-    "wins": 0,
-    "accuracy": null,
-    "predicted": null,
-    "brier": null,
-    "logLoss": null,
-    "maxLosses": 0,
-    "interval": null,
-    "roi": null
+    "n": 2,
+    "wins": 1,
+    "accuracy": 0.5,
+    "predicted": 0.53332,
+    "brier": 0.25705,
+    "logLoss": 0.7073,
+    "maxLosses": 1,
+    "interval": {
+      "lower": 0.09452865480086614,
+      "upper": 0.9054713451991339
+    },
+    "roi": 0.005
   },
   "fixtures": 952,
   "trainingCells": 608,
@@ -122,15 +125,30 @@
     "interval": null,
     "roi": null
   },
-  "replayByOdds": {},
+  "replayByOdds": {
+    "2–5": {
+      "n": 2,
+      "wins": 1,
+      "accuracy": 0.5,
+      "predicted": 0.53332,
+      "brier": 0.25705,
+      "logLoss": 0.7073,
+      "maxLosses": 1,
+      "interval": {
+        "lower": 0.09452865480086614,
+        "upper": 0.9054713451991339
+      },
+      "roi": 0.005
+    }
+  },
   "baselineByOdds": {
     "2–5": {
       "n": 10,
       "wins": 6,
       "accuracy": 0.6,
-      "predicted": 0.50669,
-      "brier": 0.23518,
-      "logLoss": 0.66326,
+      "predicted": 0.5063,
+      "brier": 0.2348,
+      "logLoss": 0.66249,
       "maxLosses": 2,
       "interval": {
         "lower": 0.3126695474501864,

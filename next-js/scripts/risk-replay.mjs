@@ -60,7 +60,7 @@ for(const legs of Object.values(Object.groupBy(read("slips"),r=>r[9]))) {
   const selections=[];
   for(const [, ,id,pick,p,price,kick,pub,confidence,,checked,expires,target,observed] of legs){
     const f=fixtures.get(id), item=byPick.get(pick);
-    if(!f||!item||+kick!==f.fixture.kickoffAt||+pub<cutoff||+pub>=+kick)break;
+    if(!f||!item||+kick!==f.fixture.kickoffAt||+pub<cutoff||+pub>=+kick)continue;
     const won=settleSlipSelection(item.marketFamily,pick,f.context).status==="correct";
     const stored=f.picks.get(pick);
     if (+checked>0 && +expires>+checked && +observed>0 && +target>0) {

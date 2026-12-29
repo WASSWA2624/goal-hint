@@ -79,3 +79,19 @@ test("scheduled search uses cumulative limits and rejects shared leagues, teams 
   assert.ok(search(risk).slip);
   assert.equal(search(slipRiskContext({...policy,maximumSlipRisk:1},at)).slip,undefined);
 });
+
+test("risk search reaches a viable cross-league combination before a tiny traversal budget runs out", () => {
+  const ctx = slipRiskContext(policy, at);
+  const short = Array.from({ length: 80 }, (_, i) => ({ ...pick(i), odds: "1.01", competition: { id: "same" } }));
+  const long = [pick(81), pick(82)].map(item => ({ ...item, odds: "1.42", probability: 0.95 }));
+  const search = (items, context = ctx) => selectAutomaticSlip("1.5-5", items, 10, new Set(), () => true, -Infinity, 1, context);
+  const result = search([...short, ...long]);
+  assert.ok(result.limited);
+  assert.deepEqual(result.slip.selections.map(s => s.fixtureId), ["81", "82"]);
+  assert.ok(ctx.evaluate(result.slip).eligible);
+  assert.equal(search([...short, ...long], slipRiskContext({ ...policy, maximumSlipRisk: 5 }, at)).slip, undefined);
+  assert.equal(search(long.map(s => ({ ...s, bookingQuote: { eventKey: "same-event" } }))).slip, undefined);
+  assert.equal(search(long.map(s => ({ ...s, competition: { id: "same-league" } }))).slip, undefined);
+  assert.equal(search(long.map(s => ({ ...s, odds: "1.4142" }))).slip, undefined);
+  assert.equal(selectAutomaticSlip("1.5-5", long, 10, new Set([result.slip.id]), () => true, -Infinity, 10, ctx).slip, undefined);
+});

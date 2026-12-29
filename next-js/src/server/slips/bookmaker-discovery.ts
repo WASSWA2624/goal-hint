@@ -329,7 +329,7 @@ async function fillMarketGaps(call: ProviderCall, bookmaker: string, event: Even
 
 /** A search page is evidence only after the entire event set was examined.
  * A filtered search alone does not prove a missing line is unavailable. */
-export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtures: readonly DiscoveryFixture[], resolve = false) {
+export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtures: readonly DiscoveryFixture[], resolve = false, searchOnly = false) {
   if (!fixtures.length || fixtures.length > 20) throw new RangeError("Invalid discovery batch");
   const market_filter = filters(fixtures.flatMap(f => f.keys));
   // A two-team text query can miss a listed event when the bookmaker uses a
@@ -379,7 +379,7 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
     const found = matchMarkets(event, fixture.keys);
     results.set(fixture.fixtureId, found);
     const gaps = fixture.keys.filter(key => found.get(key)?.status === "unverified");
-    if (!fallbackStop && gaps.length && event?.bookable) {
+    if (!searchOnly && !fallbackStop && gaps.length && event?.bookable) {
       try { await fillMarketGaps(call, bookmaker, event, gaps, found, fixture.priority, resolve); }
       catch (error) {
         if (!(error instanceof ProviderStop)) throw error;
@@ -395,7 +395,8 @@ export async function discoverBatch(call: ProviderCall, bookmaker: string, fixtu
     const query = queries[index]!;
     if (!await inspect(fixture, query, pages[index])) continue;
     const primary = normalizeDiscoveryName(query.q);
-    const other = [...teamAliases(fixture, bookmaker), term(fixture.home), term(fixture.away)].find(name => name && normalizeDiscoveryName(name) !== primary);
+    const other = [...teamAliases(fixture, bookmaker), term(fixture.home), term(fixture.away)]
+      .find(name => name && normalizeDiscoveryName(name) !== primary);
     if (other) retries.push({ fixture, query: { ...query, q: other } });
   }
   if (!fallbackStop && retries.length) {

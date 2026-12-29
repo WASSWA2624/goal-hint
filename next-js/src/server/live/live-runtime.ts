@@ -101,7 +101,8 @@ import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
 import { createOddsJobDefinitions, latestOddsSlot, oddsHistoryDeadline, oddsHistoryScopeId, oddsQuotaAllows, releasedBatchOddsSlot,
   ODDS_PROVIDER_WINDOW_MS, PRE_MATCH_PROVIDER_LOOKAHEAD_DAYS,
   type OddsQuotaUsage, type OddsJobDependencies } from "../odds/odds-jobs.ts";
-import { createOddsReconciliationCandidates, createOddsReconciliationJob, ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
+import { createOddsReconciliationCandidates, createOddsReconciliationJob, latestOddsReconciliationSlot,
+  ODDS_RECONCILIATION_MS, ODDS_RECONCILIATION_REQUEST_TIMEOUT_MS } from "../odds/odds-reconciliation.ts";
 import { createMysqlOddsStore } from "../odds/odds-mysql-store.ts";
 import { storedPreMatchCatalogCoverage } from "../odds/bookmaker-odds-read.ts";
 import { oddsPolicyHash } from "../odds/odds-input.ts";
@@ -119,6 +120,7 @@ import { liveMatchPolicy, type LiveWorkload } from "./live-plan.ts";
 import { bindLiveProviderArchive } from "./live-provider-archive.ts";
 import { createLiveDiscoveryImport } from "./live-discovery-import.ts";
 import type { NormalizedFixtureMatchDetails } from "../football/fixture-match-details.ts";
+import { warmBookmakerDiscovery } from "../slips/automatic-cohort.ts";
 import { processBestSlipBatch } from "../slips/staged-best-slip-plan.ts";
 
 const DAY_MS = 86_400_000;
@@ -189,7 +191,7 @@ export type LiveRuntimeOverrides = Readonly<{
   onHistoricalOdds?: NonNullable<OddsJobDependencies["historical"]>["report"];
   onHistoryDetailBatch?: Parameters<ReturnType<typeof createFootballHistoryDetails>>[1];
   onForecastHistory?: Parameters<typeof createForecastHistoryPreparation>[0]["report"];
-  onPreMatchBatchCollectionFailure?: (phase: "odds" | "history") => void;
+  onPreMatchBatchCollectionFailure?: (phase: "odds" | "history" | "discovery") => void;
   onDateImportFailure?: Parameters<typeof createDailySelectionService>[0]["onDateImportFailure"];
   onCurrentDayCoverage?: Parameters<typeof createCurrentDayContextJob>[0]["onCoverage"];
 }>;
@@ -905,6 +907,29 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
             service, store: batchStore, usage: oddsUsage, allowance: enrichmentAllowance, maxRequests: oddsMaxRequests("bets", 1) });
           await collectPreMatchBatchDateOdds(window, context, { database, providerDay, policy: odds, service, usage: oddsUsage,
             allowance: enrichmentAllowance });
+          // Repair absent or soon-to-expire quotes before the forecast receipt seals the decision.
+          const now = Date.now();
+          if (!oddsRecoveryEnabled || !officialBestPick.oddsPermitted() || collectUntil - now <= 60_000) return;
+          const repair = createOddsReconciliationJob({
+            enabled: () => true, policy: () => odds, batchRoundId: roundId,
+            candidates: createOddsReconciliationCandidates({ database, competitionIds: policy.choices.competitionIds ?? [],
+              policy: odds, batchScope: { window, officialPolicy: officialBestPick.policy } }),
+            usage: oddsUsage, allowance: enrichmentAllowance, service,
+            ...(overrides.onOddsReconciliation && { report: overrides.onOddsReconciliation }),
+          });
+          const through = Math.min(collectUntil - 30_000, now + 60_000);
+          const outcome = await repair.handle({ slot: latestOddsReconciliationSlot(now), intervalMs: ODDS_RECONCILIATION_MS },
+            { ...context, deadlineAt: through, remainingMs: () => Math.min(context.remainingMs(), through - Date.now()) });
+          if (outcome.status === "failed") console.warn(JSON.stringify({ event: "pre-match-batch", stage: "fixture-odds",
+            day: window.date, reason: outcome.reason }));
+        },
+        async collectDiscovery(window, context) {
+          if (!officialBestPick.oddsPermitted()) return;
+          const run = await selectionStore.inspectPreMatchBatch(argumentsFor(window));
+          if (!run?.manifest) return;
+          await warmBookmakerDiscovery({ database, competitionIds: policy.choices.competitionIds ?? [], day: window.date,
+            runId: run.runId, deadline: Math.min(window.prepareDeadlineAt, context.deadlineAt, Date.now() + 40_000),
+            verifyPublicOdds: officialBestPick.oddsPermitted, now: Date.now, checkpoint: context.checkpoint, signal: context.signal });
         },
         async collectHistory(window, context) {
           if (window.prepareDeadlineAt <= Date.now()) return;

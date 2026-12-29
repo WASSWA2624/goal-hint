@@ -487,3 +487,20 @@ test("one failed date import does not suppress the next date or invent a receipt
   assert.deepEqual(attempts, [day, tomorrow]);
   assert.equal(records.length, 1);
 });
+
+test("ordinary preparation warms discovery before forecast jobs without blocking history on failure", async () => {
+  const window = preMatchBatchWindow(day);
+  let now = window.prepareDeadlineAt - 31 * 60_000;
+  const calls = [];
+  const work = createPreMatchBatchWork({ now: () => now, async pause(ms) { now += ms; },
+    async prepareFixtures() { return true; }, async collectOdds() { calls.push("odds"); },
+    async collectHistory() { calls.push("history"); },
+    async collectDiscovery() {
+      assert.ok(now >= window.prepareDeadlineAt - 30 * 60_000);
+      throw new Error("provider unavailable");
+    },
+    reportCollectionFailure(phase) { calls.push(phase); } });
+  const context = { deadlineAt: window.prepareDeadlineAt, signal: new AbortController().signal, async checkpoint() {} };
+  assert.equal((await work.prepare(window, context)).status, "succeeded");
+  assert.deepEqual(calls.slice(0, 5), ["odds", "history", "odds", "discovery", "history"]);
+});

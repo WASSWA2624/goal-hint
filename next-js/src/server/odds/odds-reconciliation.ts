@@ -206,7 +206,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
           if (batchScope) {
             const { window, officialPolicy } = batchScope;
             const decisionAt = window.prepareDeadlineAt;
-            if (hasVerifiedPreMatchQuote({ fixtureId: id, kickoffAt, decisionAt, quotes: quote, quotesPermitted: true }, officialPolicy)) {
+            if (hasVerifiedPreMatchQuote({ fixtureId: id, kickoffAt, decisionAt, quotes: quote, quotesPermitted: true }, officialPolicy, "slips")) {
               readyAtPreparationClose++;
               continue;
             }
@@ -243,7 +243,7 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
     const priceAgeP95Ms = priceAges[Math.ceil(priceAges.length * 0.95) - 1] ?? null;
     if (batchScope) {
       batchCandidates.sort((left, right) => Number(left.triedInBatch) - Number(right.triedInBatch) || right.oddsEvidence - left.oddsEvidence ||
-        left.checkedAt - right.checkedAt || left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId);
+        left.kickoffAt - right.kickoffAt || left.checkedAt - right.checkedAt || left.fixtureId - right.fixtureId);
       return { candidates: batchCandidates.slice(0, limit), coverage, ...counts, backlog: Math.max(0, batchCandidates.length - limit),
         selectedWithoutForecastOdds: 0, forecastPriceReadFailed: false, priceAgeP95Ms, readyAtPreparationClose };
     }
@@ -265,7 +265,8 @@ export function createOddsReconciliationCandidates({ database, competitionIds, p
     });
     // Keep an early chance at a first price when urgent forecast repairs fill the queue.
     const early = candidates.filter(({ kickoffAt, missingPrice }) => missingPrice && kickoffAt - now > ODDS_RECONCILIATION_NEAR_KICKOFF_MS)
-      .sort((left, right) => left.checkedAt - right.checkedAt || left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId)
+      .sort((left, right) => Number(right.date === today) - Number(left.date === today) ||
+        left.checkedAt - right.checkedAt || left.kickoffAt - right.kickoffAt || left.fixtureId - right.fixtureId)
       .slice(0, Math.floor(limit / 4));
     const earlyIds = new Set(early.map(({ fixtureId }) => fixtureId));
     const priorityLimit = limit - early.length;

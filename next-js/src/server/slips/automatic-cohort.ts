@@ -3,7 +3,7 @@ import { readRiskPolicy } from "../risk/risk-service.ts";
 import { assessPick } from "../../domain/selection-risk.ts";
 import { bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticSlipMinimumProbability } from "../../domain/best-slips.ts";
-import { outcomeByKey, type BookingTarget } from "../../domain/bookmaker-availability.ts";
+import { availabilityVersion, outcomeByKey, type BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { getPublicationDeadline, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
 import { localFeaturedBookmakerBetIds } from "../../domain/local-featured-decision.ts";
 import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
@@ -88,6 +88,48 @@ export type AutomaticContext = { database: DatabaseRuntime; competitionIds: read
   day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean; storedOnly?: boolean; targetId?: number;
   signal?: AbortSignal | undefined; checkpoint?: () => Promise<void>; retrySearch?: boolean };
 
+/** Search each scheduled occurrence once before forecasts finish. No booking or
+ * selection is possible here. Expired gaps are retried by the normal publisher. */
+export async function warmBookmakerDiscovery(context: AutomaticContext) {
+  const { database, day, runId, now, deadline, signal } = context;
+  const active = () => !signal?.aborted && now() < deadline && context.verifyPublicOdds();
+  if (!active()) return;
+  const targets = await database.query(tx => bookingTargets(tx));
+  const client = automaticProvider(database, day, runId, deadline, { now, signal });
+  const window = bestSlipFixtureWindow(day);
+  let catalog: Awaited<ReturnType<typeof manageBetCodesBookmakers>> | undefined;
+  for (const target of targets) {
+    if (!active()) break;
+    await context.checkpoint?.();
+    const rows = await database.query(tx => tx.$queryRaw<{
+      fixtureId: string; kickoff: Date; home: string; away: string; league: string;
+    }[]>`SELECT f.id fixtureId, f.kickoff, h.name home, a.name away, c.name league
+      FROM RunFixture r JOIN FootballFixture f ON f.id=r.fixtureId AND f.activeCycleId=r.cycleId AND f.kickoff=r.kickoffAt
+      JOIN FootballTeam h ON h.id=f.homeTeamId JOIN FootballTeam a ON a.id=f.awayTeamId
+      JOIN FootballSeason s ON s.id=f.seasonId JOIN FootballCompetition c ON c.id=s.competitionId
+      LEFT JOIN FixtureOddsState o ON o.fixtureId=f.id AND o.withdrawnAt IS NULL
+      WHERE r.runId=${runId} AND f.status='scheduled' AND f.kickoff>=${new Date(window.startInclusive)}
+        AND f.kickoff<${new Date(window.endExclusive)} AND h.name<>'' AND a.name<>'' AND c.name<>''
+        AND NOT EXISTS (SELECT 1 FROM BookmakerAvailability av WHERE av.targetId=${target.id}
+          AND av.fixtureId=f.id AND av.kickoff=f.kickoff AND av.version=${availabilityVersion}
+          AND av.footballDay=${new Date(day)})
+      ORDER BY (o.fixtureId IS NOT NULL) DESC, f.kickoff, f.id LIMIT 100`);
+    if (!rows.length || !active()) continue;
+    catalog ??= await manageBetCodesBookmakers(signal);
+    const item = catalog.find(book => book.key === target.providerKey);
+    if (!targetSupported(item, target.country)) continue;
+    let checked = 0;
+    for (let start = 0; start < rows.length && active(); start += 20) {
+      await context.checkpoint?.();
+      const fixtures = rows.slice(start, start + 20).map(row => ({
+        ...row, kickoffAt: +row.kickoff, keys: catalogueKeys, priority: new Set<string>(),
+      }));
+      checked += await checkpointDiscovery(database, day, target, fixtures, client.forTarget(target), false, now, true);
+    }
+    console.info(JSON.stringify({ event: "automatic-discovery-warmup", day, country: target.country, checked, usage: client.totals }));
+  }
+}
+
 export async function discoverPools(context: AutomaticContext): Promise<TargetPool[]> {
   const { database, day, runId, now, deadline, competitionIds } = context;
   const targets = (await database.query(tx => bookingTargets(tx))).filter(target => context.targetId === undefined || target.id === context.targetId);
@@ -110,7 +152,7 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       return [];
     }
     return [{ target, selections: [] as SlipSelection[], partialCoverage: catalog === null,
-      call: client?.forTarget(target), resolve: !!item?.supportsResolve, stop: "", checked: 0, hits: 0,
+      supportedFixtures: new Set<string>(), call: client?.forTarget(target), resolve: !!item?.supportsResolve, stop: "", checked: 0, hits: 0,
       counts: { supported: 0, unverified: 0, unsupported: 0 } }];
   });
   const asOf = utcInstantFromEpochMilliseconds(now()), interval = bestSlipFixtureInterval(day), window = bestSlipFixtureWindow(day);
@@ -164,6 +206,7 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       for (const fixture of fixtures) for (const key of fixture.keys) {
         const row = byKey.get(quoteKey(fixture.fixtureId, key)), quote = row && exactBookingQuote(row);
         pool.counts[quote ? "supported" : row?.status === "unsupported" ? "unsupported" : "unverified"]++;
+        if (quote) pool.supportedFixtures.add(fixture.fixtureId);
         if (!quote && row?.status !== "unsupported") pool.partialCoverage = true;
         const candidate = fixture.alternatives.get(key);
         if (quote && candidate) pool.selections.push({ ...candidate, bookingQuote: quote, odds: quote.price, oddsBasis: "bookmaker",
@@ -179,7 +222,7 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
   await context.checkpoint?.();
   if (!hasTime()) for (const pool of pools) pool.stop ||= "deadline";
   for (const pool of pools) console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: pool.target.country,
-    fixtures: seen.size, checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
+    fixtures: seen.size, supportedFixtures: pool.supportedFixtures.size, checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
     partialCoverage: pool.partialCoverage, reason: pool.stop || (pool.partialCoverage ? "partial" : "complete"), runUsage: client?.totals }));
   return pools.map(({ target, selections, partialCoverage, stop }) => ({ target, selections, partialCoverage: partialCoverage || !!stop }));
 }

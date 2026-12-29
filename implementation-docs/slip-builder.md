@@ -36,7 +36,7 @@ booking-code editor. This UI refinement is deployed. Signed-out Builder and Slip
 responsive checks at 1440x900 and 390x844 in light and dark themes; authenticated
 member and administrator workflows were not directly exercised.
 
-Auto Build applies the [shared selection risk policy](prediction-engine.md#selection-risk) to the exact forecast and selection alongside the user's criteria. Feasible combinations prioritize conservative joint probability, evidence confidence and fewer legs. The repetition ceiling applies within a build and disabling reuse keeps fixtures disjoint. Manual filtering stays independent. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Builder selection](../next-js/src/domain/slip-builder.ts).
+Auto Build applies the [shared selection risk policy](prediction-engine.md#selection-risk) to the exact forecast and selection alongside the user's criteria. The [shared search](../next-js/src/domain/slip-risk-search.ts) considers price and conservative chance across competitions before the ordinary search. Feasible combinations prioritize conservative joint probability, evidence confidence and fewer legs. The repetition ceiling applies within a build and disabling reuse keeps fixtures disjoint. Manual filtering stays independent. Manual Tipster drafts can include one optional booking code per active registered bookmaker. [Builder selection](../next-js/src/domain/slip-builder.ts).
 
 ## Purpose and scope
 

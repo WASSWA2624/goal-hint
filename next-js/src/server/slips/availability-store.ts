@@ -111,7 +111,7 @@ export async function confirmAvailability(tx: Prisma.TransactionClient, target: 
 }
 
 export async function checkpointDiscovery(database: DatabaseRuntime, day: string, target: BookingTarget, fixtures: readonly DiscoveryFixture[],
-  call: ProviderCall, supportsResolve: boolean, now = Date.now) {
+  call: ProviderCall, supportsResolve: boolean, now = Date.now, searchOnly = false) {
   const owner = randomUUID(), version = availabilityVersion, footballDay = new Date(day);
   const ids = new Map(fixtures.map(({ fixtureId, kickoffAt }) => [fixtureId, evidenceFingerprint({ day, targetId: target.id, version, fixtureId, kickoffAt })]));
   const batch = await database.transaction(async tx => {
@@ -132,7 +132,7 @@ export async function checkpointDiscovery(database: DatabaseRuntime, day: string
   }, { isolationLevel: "ReadCommitted" });
   try {
     if (!batch.length) return 0;
-    const { results: findings, fallbackStop } = await discoverBatch(call, target.providerKey, batch, supportsResolve)
+    const { results: findings, fallbackStop } = await discoverBatch(call, target.providerKey, batch, supportsResolve, searchOnly)
       .catch((error: unknown) => {
         if (!(error instanceof ProviderStop) || !["timeout", "inconclusive"].includes(error.reason)) throw error;
         return { fallbackStop: error, results: new Map(batch.map(fixture => [fixture.fixtureId,
