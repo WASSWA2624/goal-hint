@@ -30,6 +30,8 @@ import { SlipMatchRefreshProvider } from "./slip-match-refresh";
 import type { BestSlipsBrowseFilterBand } from "@/domain/best-slip-odds-bands";
 import { resolveBestSlipsDates, type BestSlipsPeriod } from "@/domain/best-slips-query";
 import type { TipsterSlipSelectionView } from "@/domain/tipster-slips";
+import { defaultSlipKickoffInterval, defaultTipsterJoinedSince } from "@/domain/slip-filter-window";
+import type { DateTimeInterval } from "@/domain/date-time";
 
 type TipsterResult = { today: ReportingDate; leagues: MatchFeedResponse["leagues"]; slips: TipsterCardData[]; statistics: PerformanceSummaryCounts; nextCursor: string | null; signedIn: boolean };
 type Result = { today: ReportingDate; leagues: MatchFeedResponse["leagues"]; slips: TipsterCardData[]; statistics: PerformanceSummaryCounts;
@@ -73,13 +75,14 @@ function goalHintCards(result: BestSlipsResult, locale: string): TipsterCardData
 }
 
 function bestSlipsParameters(period: BestSlipsPeriod, dates: { from: ReportingDate; to: ReportingDate } | null | undefined, status: TipsterFeedStatus,
-  filters: TipsterFilters, oddsBand: BestSlipsBrowseFilterBand, page = 1) {
+  filters: TipsterFilters, oddsBand: BestSlipsBrowseFilterBand, page = 1, interval?: DateTimeInterval) {
   const params = new URLSearchParams({ period, status, oddsBand: filters.oddsBands?.length ? "all" : oddsBand, page: String(page) });
   if (filters.oddsBands?.length) params.set("oddsBands", filters.oddsBands.join(","));
   if (filters.bookmakers?.length) params.set("bookmakers", filters.bookmakers.join(","));
   if (filters.countries?.length) params.set("countries", filters.countries.join(","));
   if (filters.leagues?.length) params.set("leagues", filters.leagues.join(","));
   if (period === "custom" && dates) { params.set("from", dates.from); params.set("to", dates.to); }
+  if (interval && period === "custom") { params.set("start", interval.from); params.set("end", interval.to); }
   if (filters.probabilityMin !== undefined) params.set("probMin", String(filters.probabilityMin));
   if (filters.probabilityMax !== undefined) params.set("probMax", String(filters.probabilityMax));
   if (filters.matchesMin !== undefined) params.set("matchesMin", String(filters.matchesMin));
@@ -105,20 +108,21 @@ function compareUnifiedSlips(left: TipsterCardData, right: TipsterCardData, wonF
     || right.publishedAt.localeCompare(left.publishedAt) || left.code.localeCompare(right.code);
 }
 
-export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBestPage = 1, initialBand = defaultBand, initialPeriod = "upcoming", locale, today }: {
+export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBestPage = 1, initialBand = defaultBand, initialPeriod = "upcoming", initialInterval, locale, today }: {
   initial: ReturnType<typeof tipsterFeedCriteria>;
   initialCode?: string; initialTipsterId?: TipsterId; initialBestPage?: number; initialBand?: BestSlipsBrowseFilterBand;
-  initialPeriod?: BestSlipsPeriod; locale: string; today: ReportingDate;
+  initialPeriod?: BestSlipsPeriod; initialInterval?: DateTimeInterval | undefined; locale: string; today: ReportingDate;
 }) {
   const [query, setQuery] = useState(initialTipsterId ?? initial.query), [search, setSearch] = useState(initialTipsterId ?? initial.query);
   const [period, setPeriod] = useState<BestSlipsPeriod>(initialPeriod), [dates, setDates] = useState(initial.dates);
+  const [interval, setKickoffInterval] = useState(initialInterval);
   const [oddsBand, setOddsBand] = useState<BestSlipsBrowseFilterBand>(initialBand);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const loaded = useRef({ parameters: "", tipsterCount: 0, bestPage: 0 });
   const [sort, setSort] = useState<TipsterFeedSort>(initial.sort), [status, setStatus] = useState<TipsterFeedStatus>(initial.status);
-  const [filters, setFilters] = useState<TipsterFilters>(() => initial.filters.oddsBands?.length || initialBand === "all"
-    ? initial.filters : { ...initial.filters, oddsBands: [initialBand] }), [filterOpen, setFilterOpen] = useState(false);
+  const [filters, setFilters] = useState<TipsterFilters>(() => ({ joinedSince: defaultTipsterJoinedSince, ...initial.filters,
+    ...(initial.filters.oddsBands?.length || initialBand === "all" ? {} : { oddsBands: [initialBand] }) })), [filterOpen, setFilterOpen] = useState(false);
   const [result, setResult] = useState<{ identity: string; data: Result } | null>(null);
   const [sharedResult, setShared] = useState<{ identity: string; code: string; data: TipsterCardData } | null>(null);
   const [pending, setPending] = useState(true), [appending, setAppending] = useState(false);
@@ -134,8 +138,10 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   const subscribedOrdinary = ordinary && noTipsterProfile && subscription !== null && !!subscription.activeUntil;
   const page = result?.identity === identity ? result.data : null;
   const shared = sharedResult?.identity === identity && sharedResult.code === initialCode ? sharedResult.data : null;
-  const filterCount = Object.values(filters).filter(value => value !== undefined).length + Number(status !== "all")
-    + Number(period !== "upcoming") + Number(sort !== "live-first") + Number(oddsBand !== "all");
+  const defaultInterval = defaultSlipKickoffInterval(today);
+  const defaultWindow = period === "custom" && interval?.from === defaultInterval.from && interval.to === defaultInterval.to;
+  const filterCount = Object.entries(filters).filter(([key, value]) => value !== undefined && !(key === "joinedSince" && value === defaultTipsterJoinedSince)).length + Number(status !== "all")
+    + Number(period !== "upcoming" && !defaultWindow) + Number(sort !== "live-first") + Number(oddsBand !== "all");
   const activeDates = useMemo((): { from: ReportingDate; to: ReportingDate } | null | undefined => {
     if (period === "today") return undefined;
     if (period === "all") return null;
@@ -150,8 +156,8 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
   }, [query]);
 
   const tipsterParameters = new URLSearchParams({ q: search, ...(activeDates && activeDates !== null ? activeDates : {}), ...(activeDates === null && { period: "all" }), sort, status,
-    filters: JSON.stringify(filters) }).toString();
-  const bestParameters = bestSlipsParameters(period, activeDates, status, filters, oddsBand);
+    ...(interval ? { start: interval.from, end: interval.to } : {}), filters: JSON.stringify(filters) }).toString();
+  const bestParameters = bestSlipsParameters(period, activeDates, status, filters, oddsBand, 1, interval);
   const parameters = JSON.stringify([tipsterParameters, bestParameters]);
   useEffect(() => {
     const active = new AbortController();
@@ -182,7 +188,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
         const bestPages: BestSlipsResult[] = [];
         let bestData: BestSlipsResult | undefined;
         for (let pageNumber = firstBestPage; pageNumber <= bestPageCount; pageNumber++) {
-          const response = await fetch("/api/best-slips?" + bestSlipsParameters(period, activeDates, status, filters, oddsBand, pageNumber),
+          const response = await fetch("/api/best-slips?" + bestSlipsParameters(period, activeDates, status, filters, oddsBand, pageNumber, interval),
             { cache: "no-store", signal: active.signal });
           if (!response.ok) throw new Error("Goal Hint slips are temporarily unavailable.");
           bestData = await response.json() as BestSlipsResult;
@@ -200,7 +206,8 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
             cancelled: (tipsterData.statistics.cancelled ?? 0) + (bestData.statistics?.cancelled ?? 0) };
           loaded.current = { parameters, tipsterCount: tipsterSlips.length,
             bestPage: bestPages.at(-1)?.browse?.query.page ?? bestPages.length };
-          setResult({ identity, data: { today: bestData.day, leagues: tipsterData.leagues,
+          const leagues = new Map([...tipsterData.leagues, ...bestPages.flatMap(page => page.leagues ?? [])].map(league => [league.id, league]));
+          setResult({ identity, data: { today: bestData.day, leagues: [...leagues.values()],
             slips: [...tipsterSlips, ...goalHint], statistics, nextCursor: tipsterData.nextCursor,
             signedIn: bestData.access?.signedIn ?? tipsterData.signedIn, bestPage: bestPages.at(-1)?.browse?.query.page ?? bestPages.length,
             bestHasMore: bestData.browse?.hasMore ?? false, bestEntitled: bestData.entitled === true,
@@ -223,7 +230,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
       document.removeEventListener("visibilitychange", resume);
       clearTimeout(timer); clearTimeout(poll); request.current?.abort(); active.abort();
     };
-  }, [activeDates, dates, filters, oddsBand, parameters, revision, identity, locale, period, status, tipsterParameters]);
+  }, [activeDates, dates, filters, interval, oddsBand, parameters, revision, identity, locale, period, status, tipsterParameters]);
 
   useEffect(() => {
     if (!initialCode) return;
@@ -251,7 +258,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
             return await response.json() as TipsterResult;
           });
         })() : Promise.resolve(null),
-        page.bestHasMore ? fetch("/api/best-slips?" + bestSlipsParameters(period, activeDates, status, filters, oddsBand, page.bestPage + 1),
+        page.bestHasMore ? fetch("/api/best-slips?" + bestSlipsParameters(period, activeDates, status, filters, oddsBand, page.bestPage + 1, interval),
           { cache: "no-store", signal: active.signal }).then(async response => {
             if (!response.ok) throw new Error("Unable to load more Goal Hint slips.");
             return await response.json() as BestSlipsResult;
@@ -283,7 +290,7 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
     codeCount: card.goalHintId ? codeCounts?.counts[card.goalHintId] ?? 0 : 0, codeAdmin: codeCounts?.admin ?? false } : card), [page?.slips, codeCounts]);
   const watchedSlips = useMemo(() => cards.flatMap(card => card.source === "goalhint" && card.goalHintSlip ? [card.goalHintSlip] : []), [cards]);
   const initialStates = useMemo(() => cards.flatMap(card => card.source === "goalhint" ? card.matchStates ?? [] : []), [cards]);
-  const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && (period === "upcoming" || period === "today");
+  const showShared = filterCount === 0 && search === (initialTipsterId ?? "") && (period === "upcoming" || period === "today" || defaultWindow);
   const normal = initialCode && showShared ? cards.filter(card => card.code !== initialCode) : cards;
   const text = search.trim().toLocaleLowerCase("en");
   const visible = (shared && showShared ? [shared, ...normal] : normal).filter(card => card.source !== "goalhint" ||
@@ -319,10 +326,10 @@ export function TipsterSlips({ initial, initialCode, initialTipsterId, initialBe
         onResult={result => setStatus(result ?? "all")} />
       {searchBar}
     </FiltersPanel>
-    {filterOpen && <TipsterFeedFilters id={dialogId} leagues={page?.leagues ?? []} locale={locale} today={page?.today ?? today} value={filters} status={status}
-      period={period} dates={dates} sort={sort} oddsBand={oddsBand} onClose={() => setFilterOpen(false)}
+    {filterOpen && <TipsterFeedFilters id={dialogId} leagues={page?.leagues ?? []} locationsLoading={pending && !page} locationsError={error} locale={locale} today={page?.today ?? today} value={filters} status={status}
+      period={period} dates={dates} interval={interval} sort={sort} oddsBand={oddsBand} onClose={() => setFilterOpen(false)}
       onApply={(value, nextStatus, browse) => { setFilters(value); setStatus(nextStatus); setPeriod(browse.period); setDates(browse.dates);
-        setSort(browse.sort); setOddsBand(browse.oddsBand); setFilterOpen(false); }} />}
+        setKickoffInterval(browse.interval); setSort(browse.sort); setOddsBand(browse.oddsBand); setFilterOpen(false); }} />}
     {initialCode && unavailable === initialCode && <CriteriaPanel role="alert">This shared slip is unavailable.</CriteriaPanel>}
     {error && <CriteriaPanel role="alert"><p>{error}</p><Button type="button" variant="secondary" onClick={refresh}>Retry</Button></CriteriaPanel>}
     {visible.length > 0 && <SlipMatchRefreshProvider slips={watchedSlips} initialStates={initialStates}

@@ -13,6 +13,11 @@ export function earliestSlipKickoff(times: Iterable<number | string | Date | nul
   return earliest === Infinity ? null : earliest;
 }
 
+/** Date filters apply to the first leg, with an inclusive start and exclusive end. */
+export function firstKickoffInWindow(kickoff: number | null, window: Readonly<{ startInclusive: number; endExclusive: number }>) {
+  return kickoff !== null && kickoff >= window.startInclusive && kickoff < window.endExclusive;
+}
+
 type Leg = { status: string; kickoff: number | null; finalAt?: number | undefined };
 type Result = Exclude<SlipStatus, "in-progress" | "not-started">;
 

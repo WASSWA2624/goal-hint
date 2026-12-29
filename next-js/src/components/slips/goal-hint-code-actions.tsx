@@ -17,7 +17,8 @@ const Actions = styled.div`
     display: inline-flex; inline-size: auto; flex: 0 0 auto; padding: 0; gap: var(--gh-spacing-1);
     > button { flex: 0 0 auto; inline-size: auto; min-inline-size: var(--gh-size-7); padding-inline: var(--gh-spacing-1); white-space: nowrap; }
   }
-  &[data-booking-copy] > button { padding-inline: var(--gh-spacing-2_25); border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
+  &[data-booking-copy] > button { padding-inline: var(--gh-spacing-2_25); border: var(--gh-stroke-thin) solid currentColor; }
+  &[data-booking-copy] { padding: 0; background: transparent; }
 `;
 
 const api = "/api/best-slips/bookmaker-codes";

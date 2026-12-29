@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
+import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
 import { TeamLogo } from "@/components/match/team-logo";
 import { MatchStatus } from "@/components/match/match-status";
@@ -30,6 +31,12 @@ import { CalendarIcon } from "@/components/ui/icons";
 import { BrowseHeader } from "../desktop-slip/desktop-slip-styles";
 import { Button } from "@/components/ui/controls";
 import { ChevronDownIcon } from "@/components/ui/icons";
+
+const ExpandButton = styled(Button)`
+  &&& { border: var(--gh-stroke-thin) solid currentColor; }
+  @media (hover: hover) { &&&:not(:disabled):hover { background: ${({ theme }) => theme.color.fieldHover}; } }
+  &&&:not(:disabled):active { background: ${({ theme }) => theme.color.border}; }
+`;
 
 function SelectionRow({ selection, position, locale, result, matchStates, analysisLinks, showLogos }: {
   selection: SlipSelection; position: number; locale: string; result: SlipResultView["results"][number] | undefined; analysisLinks: boolean; showLogos: boolean;
@@ -103,10 +110,10 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
   const desktopBrowse = browseHeader && variant === "inline-ledger";
   const nativeDisclosure = collapsible && !onExpandedChange;
   const controlledAction = onExpandedChange && collapsible ? <span data-slip-card-actions>
-    {action}<Button variant="quiet" type="button" aria-label={expanded ? "Collapse slip" : "Expand slip"}
+    {action}<ExpandButton variant="quiet" type="button" aria-label={expanded ? "Collapse slip" : "Expand slip"}
       aria-controls={`${id}-content`} aria-expanded={expanded === true} onClick={() => onExpandedChange(!expanded)}>
       <ChevronDownIcon style={expanded ? { transform: "rotate(180deg)" } : ordinaryTipster && !desktopBrowse ? { transform: "rotate(-90deg)" } : undefined} />
-    </Button>
+    </ExpandButton>
   </span> : action;
   const inlineAction = variant === "inline-ledger" && !nativeDisclosure ? controlledAction : null;
   const summary = <>

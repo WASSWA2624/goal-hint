@@ -4,6 +4,8 @@ import { matchesPredictionResult, predictionResultFilters, type PredictionResult
 import { slipPageSize } from "./slip-pagination.ts";
 import { feedQueryRules, formatProbabilityValue, parseProbabilityValue } from "./feed-query.ts";
 import { bestSlipsBrowseBands, defaultBestSlipsBrowseFilterBand, parseBestSlipPublicRank, type BestSlipsBrowseBand, type BestSlipsBrowseFilterBand } from "./best-slip-odds-bands.ts";
+import { slipKickoffIntervalRange } from "./slip-filter-window.ts";
+import type { DateTimeInterval } from "./date-time.ts";
 
 export const bestSlipsPeriods = ["upcoming", "today", "yesterday", "tomorrow", "last3", "last7", "last30", "next3", "next7", "next30", "all", "custom"] as const;
 export const bestSlipsStatuses = ["all", ...predictionResultFilters] as const;
@@ -17,6 +19,7 @@ export type BestSlipsQuery = Readonly<{
   period: BestSlipsPeriod; status: BestSlipsStatus; oddsBand?: BestSlipsBrowseFilterBand; oddsBands?: readonly BestSlipsBrowseBand[];
   bookmakers?: readonly string[]; countries?: readonly string[]; leagues?: readonly string[]; from?: ReportingDate; to?: ReportingDate;
   probMin?: number; probMax?: number; matchesMin?: number; matchesMax?: number;
+  interval?: DateTimeInterval;
   page: number; cursor?: string; summary?: "yesterday";
 }>;
 export const bestSlipsRangeFields = ["probMin", "probMax", "matchesMin", "matchesMax"] as const;
@@ -143,6 +146,16 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
   if (page > bestSlipsQueryRules.maximumPage || cursor !== undefined && period !== "all") return fail("invalid-query");
   if (cursor !== undefined) parseBestSlipsCursor(cursor);
   const dates = period === "custom" ? customDates(value("from"), value("to")) : null;
+  const start = value("start"), end = value("end");
+  let interval: DateTimeInterval | undefined;
+  if (start !== undefined || end !== undefined) {
+    if (!start || !end || period !== "custom") return fail("invalid-query");
+    try {
+      const parsed = slipKickoffIntervalRange({ from: start, to: end });
+      if (dates?.from !== parsed.startDate || dates.to !== parsed.endDate) return fail("invalid-range");
+      interval = { from: start, to: end };
+    } catch { return fail("invalid-range"); }
+  }
   const ranges: Partial<Record<BestSlipsRangeField, number>> = {};
   for (const field of bestSlipsRangeFields) {
     const raw = value(field);
@@ -156,7 +169,7 @@ export function parseBestSlipsQuery(input: URLSearchParams | Readonly<Record<str
   const scope = { period: period as BestSlipsPeriod, ...(dates?.from && dates.to ? { from: dates.from, to: dates.to } : {}) };
   const query: BestSlipsQuery = { ...scope, status: status === undefined ? defaultBestSlipsStatus(scope, today) : status as BestSlipsStatus,
     oddsBand: oddsBand as BestSlipsBrowseFilterBand, ...(oddsBands.length && oddsBands.length < bestSlipsBrowseBands.length ? { oddsBands } : {}),
-    ...(bookmakers.length ? { bookmakers } : {}), ...(countries.length ? { countries } : {}), ...(leagues.length ? { leagues } : {}), page, ...ranges,
+    ...(bookmakers.length ? { bookmakers } : {}), ...(countries.length ? { countries } : {}), ...(leagues.length ? { leagues } : {}), ...(interval && { interval }), page, ...ranges,
     ...(cursor === undefined ? {} : { cursor }), ...(summary ? { summary } : {}) };
   resolveBestSlipsDates(query, today);
   return query;
@@ -171,6 +184,7 @@ export function serializeBestSlipsQuery(query: BestSlipsQuery): URLSearchParams 
   if (query.leagues?.length) result.set("leagues", [...query.leagues].sort().join(","));
   if (query.summary) result.set("summary", query.summary);
   if (query.period === "custom") { result.set("from", query.from ?? ""); result.set("to", query.to ?? ""); }
+  if (query.interval) { result.set("start", query.interval.from); result.set("end", query.interval.to); }
   for (const field of bestSlipsRangeFields) {
     const value = query[field];
     if (value !== undefined) result.set(field, field.startsWith("prob") ? formatProbabilityValue(value) : String(value));
@@ -198,6 +212,7 @@ export function selectBestSlipsDates(applied: BestSlipsQuery, from: ReportingDat
   delete scope.cursor;
   delete scope.from;
   delete scope.to;
+  delete scope.interval;
   const dates = { period: "custom" as const, from, to };
   const status = applied.status === defaultBestSlipsStatus(applied, today, wonFirst) ? defaultBestSlipsStatus(dates, today, wonFirst) : applied.status;
   return { ...scope, ...dates, status, page: 1 };

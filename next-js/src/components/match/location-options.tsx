@@ -26,9 +26,10 @@ export function useLocationOptions(leagues: MatchFeedResponse["leagues"], countr
 type LocationKind = "countries" | "leagues";
 type LocationConfirmation = NonNullable<ComponentProps<typeof SearchableSelect>["confirmation"]>;
 
-export function LocationFilters({ messages, countries, leagues, countryList, leagueList, confirmation, onChange }: {
+export function LocationFilters({ messages, countries, leagues, countryList, leagueList, confirmation, noOptionsLabel, onChange }: {
   messages: ReturnType<typeof createMessages>; countries: readonly string[]; leagues: readonly string[];
   confirmation?: (kind: LocationKind) => LocationConfirmation;
+  noOptionsLabel?: string | undefined;
   onChange: (kind: LocationKind, values: string[]) => void;
 } & Pick<ReturnType<typeof useLocationOptions>, "countryList" | "leagueList">) {
   return <LocationFields data-location-fields>
@@ -39,6 +40,7 @@ export function LocationFilters({ messages, countries, leagues, countryList, lea
         maximum={kind === "leagues" ? feedQueryRules.maximumLeagues : feedQueryRules.maximumCountries}
         allLabel={messages.text(kind === "leagues" ? "feed.filters.allLeagues" : "feed.filters.allCountries")}
         searchLabel={messages.text("feed.filters.findOption", { label })} emptyLabel={messages.text("feed.filters.noOptionMatches")}
+        {...(noOptionsLabel && { noOptionsLabel })}
         {...(confirmation && { confirmation: confirmation(kind) })} onValuesChange={values => onChange(kind, values)} />;
     })}
   </LocationFields>;

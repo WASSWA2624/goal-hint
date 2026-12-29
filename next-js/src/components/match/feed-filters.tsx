@@ -136,6 +136,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
       scope: pickerScope,
       applyLabel: messages.text("filters.apply"),
       cancelLabel: messages.text("feed.filters.cancel"),
+      resetLabel: messages.text("feed.filters.reset"),
       selectionLabel: (count: number) => messages.text("feed.filters.selectedCount", { count: messages.number(count) }),
       validate: (values: string[]) => {
         try {

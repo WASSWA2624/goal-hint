@@ -55,6 +55,7 @@ export function SlipHeaderDate({ publicationDay, publishedAt, updatedAt, kickoff
 const ProgressDot = styled(LiveDot)`
   margin-inline-end: var(--gh-spacing-1_25);
 `;
+const OutlinedSlipStatus = styled(StatusBadge)`border: var(--gh-stroke-thin) solid currentColor;`;
 
 const slipStatusTones = {
   "not-started": "upcoming", "in-progress": "live", pending: "pending",
@@ -63,9 +64,9 @@ const slipStatusTones = {
 
 export function SlipStatusBadge({ outcome, status = outcome, locale, label }: { outcome: SlipResultView["outcome"]; status?: SlipStatus; locale: string; label?: string }) {
   const m = createMessages(locale);
-  return <StatusBadge $tone={slipStatusTones[status]} data-slip-status data-slip-outcome={outcome} data-slip-status-value={status}>
+  return <OutlinedSlipStatus $tone={slipStatusTones[status]} data-slip-status data-slip-outcome={outcome} data-slip-status-value={status}>
     <VisuallyHidden>{m.text("slips.header.status")}: </VisuallyHidden>
     {status === "in-progress" && <ProgressDot data-slip-progress-dot aria-hidden="true" />}
     <span data-status-full>{label ?? m.text(`slips.header.${status}`)}</span>
-  </StatusBadge>;
+  </OutlinedSlipStatus>;
 }

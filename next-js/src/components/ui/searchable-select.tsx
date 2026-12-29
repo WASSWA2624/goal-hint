@@ -17,6 +17,7 @@ import { useOutsideDismiss } from "./use-outside-dismiss";
 export type SearchableSelectOption = Readonly<{ value: string; label: string; detail?: string | null; icon?: ReactNode; content?: ReactNode }>;
 type SelectionConfirmation = Readonly<{
   scope: string; applyLabel: string; cancelLabel: string; selectionLabel: (count: number) => string;
+  resetLabel?: string; resetValues?: readonly string[];
   validate?: (values: string[]) => string | undefined;
 }>;
 const Search = styled.div`
@@ -193,7 +194,8 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
           : shown.length === 0 && <li role="presentation"><Empty role="status">{emptyLabel}</Empty></li>}
       </List>
       {confirmation && draft && <Footer>
-        <span role="status">{confirmation.selectionLabel(draft.values.length)}</span>
+        {confirmation.resetLabel ? <Button variant="secondary" onClick={() => setDraft({ scope: confirmation.scope, values: [...(confirmation.resetValues ?? allValues)] })}>
+          {confirmation.resetLabel}</Button> : <span role="status">{confirmation.selectionLabel(draft.values.length)}</span>}
         <Button variant="secondary" onClick={finish}>{confirmation.cancelLabel}</Button>
         <Button disabled={disabled || !!error} onClick={() => { finish(); onValuesChange(draft.values); }}>{confirmation.applyLabel}</Button>
         {error && <SelectionError role="alert">{error}</SelectionError>}

@@ -12,9 +12,11 @@ import styled from "styled-components";
 import { CompactSlip, CompactSlipDisclosure } from "./compact-slip/compact-slip";
 import { DesktopSlip, DesktopSlipDisclosure, type DesktopSlipDisclosureProps } from "./desktop-slip/desktop-slip";
 import type { SlipHeaderPublication } from "./slip-header-meta";
+import { slipHeaderActionMetrics } from "./slip-disclosure-styles";
 
 /** Phone markup remains visible while hydration selects the desktop presentation. */
 const PhoneSlipFallback = styled.div`
+  ${slipHeaderActionMetrics}
   position: relative; min-inline-size: 0;
   [data-phone-shareable] { position: relative; }
   &:has([data-header-only]) [data-phone-share-action] { inset-inline-end: var(--gh-spacing-1_5); }

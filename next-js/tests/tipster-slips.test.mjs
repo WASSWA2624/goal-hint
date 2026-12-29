@@ -111,7 +111,8 @@ test('Builder retries access failures and keeps fallback controls private until 
   assert.match(actions, /getBuilderSessionIdentity/u);
   assert.match(actions, /const availableAccount = account \?\? \(failed && sessionIdentity \? \{ role: "private"/u);
   assert.match(actions, /retryTimer = setTimeout\(\(\) => \{ retryTimer = undefined; void refresh\(\); \}/u);
-  assert.match(actions, /Private slip controls remain available\./u);
+  assert.match(actions, /!manualSelected \? children : availableAccount \? children : loading \? <AppLoading \/>/u,
+    'a confirmed private fallback keeps the existing builder controls available');
   assert.match(service, /const profile = administrator \? await approvedProfile\(tx, accountId, false, true\)/u,
     'administrator publication access remains provisioned and decided by the server');
 });
@@ -168,7 +169,7 @@ test('MariaDB migration uses unique one-statement immutable guards', async () =>
 
 test('Tipster feed ranks older live slips before slicing, counts the cohort and applies exact kickoff bounds', async () => {
   const now = Date.parse('2026-12-20T20:00:00Z');
-  let where;
+  let where, profileWhere;
   const rows = Array.from({ length: 22 }, (_, id) => ({
     id: String(id), code: 'TS' + String(id).padStart(16, '0'), profileId: 'tipster', purchases: [], createdAt: new Date(now - (id + 1) * 86400000),
     profile: { accountId: 'owner', publicIdentity: { publicId: 'AA0001' }, createdAt: new Date(now - 864000000),
@@ -185,6 +186,7 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
     tipsterSlip: { findMany: async input => {
       if (input.where.profileId) return [];
       where = input.where.publication.is;
+      profileWhere = input.where.profile.is;
       return rows;
     }, groupBy: async () => [{ profileId: 'tipster', _count: { _all: rows.length } }] },
     tipsterSlipSelection: { findMany: async () => legs },
@@ -213,11 +215,21 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
   assert.equal(refreshed.statistics.pending, 21);
   await assert.rejects(service.publicFeed({ cursor: first.nextCursor }), /list changed/);
   const filtered = await service.publicFeed({ from: '2026-12-19', to: '2026-12-20', status: 'lost' });
-  assert.deepEqual(where.selections.some.fixture.kickoff, {
+  assert.deepEqual(where.selections.some.OR[0].fixture.kickoff, {
     gte: new Date('2026-12-18T21:00Z'), lt: new Date('2026-12-20T21:00Z'),
   });
-  assert.equal(filtered.statistics.total, 22);
+  assert.deepEqual(where.selections.some.OR[1].kickoffAt, {
+    gte: new Date('2026-12-18T21:00Z'), lt: new Date('2026-12-20T21:00Z'),
+  });
+  assert.equal(filtered.statistics.total, 1);
   assert.equal(filtered.slips.length, 1);
+  const minutes = await service.publicFeed({ start: '2026-12-20T22:58', end: '2026-12-20T23:59', status: 'lost',
+    filters: { joinedSince: '2026-11-01T00:00' } });
+  assert.equal(minutes.statistics.total, 1);
+  assert.equal(minutes.slips[0].code, rows[21].code);
+  assert.equal(profileWhere.createdAt.gte.toISOString(), '2026-10-31T21:00:00.000Z');
+  await assert.rejects(service.publicFeed({ start: '2026-12-20T23:59', end: '2026-12-20T22:58' }), /valid kickoff/);
+  await assert.rejects(service.publicFeed({ start: '', end: '' }), /valid kickoff/);
   rows[20].createdAt = new Date('2026-12-19T21:00Z');
   legs[20].fixture = { ...legs[21].fixture, regulationHome: 2 };
   for (const sort of ['live-first', 'recent', 'highest-odds', 'price-low', 'win-rate']) {

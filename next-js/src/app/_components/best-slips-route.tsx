@@ -10,6 +10,9 @@ import type { BestSlipsPeriod } from "@/domain/best-slips-query";
 import { getShellInstant, PublicShell } from "./public-shell";
 import { TipsterSlips } from "@/components/slips/tipster-slips";
 import { getReportingDate } from "@/domain/calendar";
+import { defaultSlipKickoffInterval } from "@/domain/slip-filter-window";
+import type { DateTimeInterval } from "@/domain/date-time";
+import { parseReportingDate } from "@/domain/calendar";
 
 type Props = Readonly<{ params: Promise<{ locale: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }>;
 
@@ -27,8 +30,12 @@ export function createBestSlipsRoute({ policy = getDiscoveryPolicy } = {}) {
       const tipsterId = typeof values.tipster === "string" && tipsterIdSchema.safeParse(values.tipster).success ? values.tipster : undefined;
       let initial = tipsterFeedCriteria(code ? {} : values), initialBestPage = 1, initialBand: BestSlipsBrowseFilterBand = "all";
       let initialPeriod: BestSlipsPeriod = "upcoming";
+      let initialInterval: DateTimeInterval | undefined;
       try {
-        const query = parseBestSlipsQuery(values, today, "all"), range = resolveBestSlipsDates(query, today);
+        const legacyDates = values.from !== undefined && values.to === undefined ? { ...values, to: values.from } : values;
+        const query = parseBestSlipsQuery(legacyDates.period === undefined && (legacyDates.from !== undefined || legacyDates.to !== undefined)
+          ? { ...legacyDates, period: "custom" } : legacyDates, today, "all"), range = resolveBestSlipsDates(query, today);
+        initialInterval = query.interval;
         if (values.period !== undefined) initialPeriod = query.period;
         else if (values.from !== undefined || values.to !== undefined) initialPeriod = "custom";
         if (values.period !== undefined || values.from !== undefined || values.to !== undefined) {
@@ -41,9 +48,13 @@ export function createBestSlipsRoute({ policy = getDiscoveryPolicy } = {}) {
           ...(query.oddsBands?.length && { oddsBands: [...query.oddsBands] }), ...(query.bookmakers?.length && { bookmakers: [...query.bookmakers] }),
           ...(query.countries?.length && { countries: [...query.countries] }), ...(query.leagues?.length && { leagues: [...query.leagues] }) } };
       } catch { /* Invalid legacy archive criteria keep the unified feed on today. */ }
+      if (values.period === undefined && values.from === undefined && values.to === undefined && values.start === undefined && values.end === undefined) {
+        initialInterval = defaultSlipKickoffInterval(today); initialPeriod = "custom";
+        initial = { ...initial, dates: { from: parseReportingDate(initialInterval.from.slice(0, 10)), to: parseReportingDate(initialInterval.to.slice(0, 10)) } };
+      }
       return <PublicShell locale={locale} today={today} current="best-slips" app compact>
         <TipsterSlips key={JSON.stringify([initial, initialBestPage, initialBand, initialPeriod, tipsterId, code])} initial={initial}
-          initialBestPage={initialBestPage} initialBand={initialBand} initialPeriod={initialPeriod} locale={locale} today={today}
+          initialBestPage={initialBestPage} initialBand={initialBand} initialPeriod={initialPeriod} initialInterval={initialInterval} locale={locale} today={today}
           {...(code ? { initialCode: code } : {})} {...(tipsterId ? { initialTipsterId: tipsterId } : {})} />
       </PublicShell>;
     },

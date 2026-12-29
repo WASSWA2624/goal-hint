@@ -141,7 +141,8 @@ export function createTipsterSlipFeedHandler(services: MemberServicesSource = ge
       const page = await tipsters.publicFeed({ wonFirst, allDates: query.get("period") === "all", search: query.get("q") ?? "", status: query.get("status") ?? "all", filters,
         accountId: viewer?.accountId ?? null, signedIn: viewer !== null, admin: !!viewer?.administrator && isMemberAdminPhone(viewer.phone),
         sort: query.get("sort") ?? "live-first", ...(query.has("limit") && { limit: Number(query.get("limit")) }), ...(before ? { cursor: before } : {}),
-        ...(query.has("from") ? { from: query.get("from")! } : {}), ...(query.has("to") ? { to: query.get("to")! } : {}) });
+        ...(query.has("from") ? { from: query.get("from")! } : {}), ...(query.has("to") ? { to: query.get("to")! } : {}),
+        ...(query.has("start") ? { start: query.get("start")! } : {}), ...(query.has("end") ? { end: query.get("end")! } : {}) });
       return json({ ...page, signedIn: viewer !== null });
     } catch (error) { return errorResponse(error); }
   };

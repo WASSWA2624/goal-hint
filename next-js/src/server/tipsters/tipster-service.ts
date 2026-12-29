@@ -5,6 +5,9 @@ import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { CalendarValidationError, getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, type InstantWindow } from "../../domain/calendar.ts";
 import { tipsterPerformanceDateWindow } from "../../domain/tipster-performance-window.ts";
+import { slipKickoffIntervalRange } from "../../domain/slip-filter-window.ts";
+import { dateTimeIntervalRange } from "../../domain/date-time.ts";
+import { publicPolicy } from "../../domain/public-policy.ts";
 import { bestSlipsBrowseBands } from "../../domain/best-slip-odds-bands.ts";
 import { nextTipsterId } from "../../domain/tipster-id.ts";
 import { settleTipsterSlip as summarizeSlip, tipsterDraftSchema, tipsterApplicationSchema,
@@ -18,7 +21,7 @@ import { saveSlipBookmakerCodes, slipBookmakerCodes } from "../slips/bookmaker-c
 import { BookmakerError, bookmakerOptions } from "../slips/bookmakers.ts";
 import { inTodaySlips } from "../../domain/slip-status.ts";
 import { liveClockFromProvider } from "../../domain/match-card.ts";
-import { earliestSlipKickoff, isPostponedOrDelayedOnlyPendingSlip, slipProgress, compareSlipProgress } from "../../domain/slip-kickoff-order.ts";
+import { earliestSlipKickoff, firstKickoffInWindow, isPostponedOrDelayedOnlyPendingSlip, slipProgress, compareSlipProgress } from "../../domain/slip-kickoff-order.ts";
 import { fixtureResultMatchesCanonical, resultStatus } from "../results/result-read.ts";
 import { readFixtureResults } from "../slips/slip-forecast.ts";
 import { isPlayedFinalStatus } from "../../domain/market-settlement.ts";
@@ -1010,11 +1013,21 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     });
   }
 
-  async function publicFeed({ search = "", sort = "live-first", limit = tipsterFeedPageSize, cursor, from, to, status = "all", filters: input = {},
+  async function publicFeed({ search = "", sort = "live-first", limit = tipsterFeedPageSize, cursor, from, to, start, end, status = "all", filters: input = {},
     accountId = null, signedIn = false, admin = false, allDates = false, wonFirst = false }:
-    { search?: string; sort?: string; limit?: number; cursor?: string; from?: string; to?: string; status?: string; filters?: unknown;
+    { search?: string; sort?: string; limit?: number; cursor?: string; from?: string; to?: string; start?: string; end?: string; status?: string; filters?: unknown;
       accountId?: string | null; signedIn?: boolean; admin?: boolean; allDates?: boolean; wonFirst?: boolean } = {}) {
-    const at = now(), window = performanceWindow(from, to);
+    const at = now();
+    let window: InstantWindow | null;
+    try {
+      if (start !== undefined || end !== undefined) {
+        if (!start || !end) throw new RangeError("Both kickoff bounds are required.");
+        window = slipKickoffIntervalRange({ from: start, to: end }).window;
+      } else window = performanceWindow(from, to);
+    } catch (error) {
+      if (error instanceof TipsterError) throw error;
+      throw new TipsterError("invalid-filter", "Choose a valid kickoff date and time range.");
+    }
     const today = getReportingDate(utcInstantFromEpochMilliseconds(at));
     const rolling = !window && !allDates ? getReportingDayBounds(today) : null;
     const parsed = tipsterFiltersSchema.safeParse(input);
@@ -1026,14 +1039,17 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     const identityTerm = filters.identity?.toLocaleLowerCase("en");
     const hasLocationFilters = !!(filters.countries?.length || filters.leagues?.length || filters.league || filters.team);
     const hasMatchFilters = !!(hasLocationFilters || filters.bookmaker || filters.bookmakers?.length || filters.codes);
-    const joinedSince = filters.joinedSince ? new Date(getReportingDayBounds(parseReportingDate(filters.joinedSince)).startInclusive) : undefined;
+    const joinedSince = filters.joinedSince ? new Date(filters.joinedSince.length === 10
+      ? getReportingDayBounds(parseReportingDate(filters.joinedSince)).startInclusive
+      : dateTimeIntervalRange({ from: filters.joinedSince, to: filters.joinedSince }, publicPolicy.reportingTimeZone).window.startInclusive) : undefined;
     const membershipCutoff = filters.membershipDays === undefined ? undefined : new Date(at - filters.membershipDays * 86_400_000);
     const like = (value: string, term: string | undefined) => !term || value.toLocaleLowerCase("en").includes(term.toLocaleLowerCase("en"));
     const publication: Prisma.TipsterSlipPublicationWhereInput = {
       publishedAt: { lte: new Date(at) },
-      ...(window && { selections: { some: { fixture: { kickoff: {
-        gte: new Date(window.startInclusive), lt: new Date(window.endExclusive),
-      } } } } }),
+      ...(window && { selections: { some: { OR: [
+        { fixture: { kickoff: { gte: new Date(window.startInclusive), lt: new Date(window.endExclusive) } } },
+        { fixture: { kickoff: null }, kickoffAt: { gte: new Date(window.startInclusive), lt: new Date(window.endExclusive) } },
+      ] } } }),
       priceUgx: { ...(filters.pricing === "free" ? { equals: 0 } : filters.pricing === "paid" ? { gt: 0 } : {}),
         ...(filters.priceMin !== undefined && { gte: filters.priceMin }), ...(filters.priceMax !== undefined && { lte: filters.priceMax }) },
       selectionCount: { ...(filters.matchesMin !== undefined && { gte: filters.matchesMin }),
@@ -1088,7 +1104,11 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           }) : [],
           entitledIds.length ? tx.tipsterSlipBookmakerCode.findMany({ where: { slipId: { in: entitledIds } }, select: { slipId: true, bookmakerId: true } }) : [],
         ]);
-        const eligible = accessible.filter(({ row }) => !rolling || inTodaySlips(row.createdAt.getTime(), settlement.get(row.id)!.status, rolling));
+        const eligible = accessible.filter(({ row }) => {
+          const state = settlement.get(row.id)!;
+          return (!window || firstKickoffInWindow(state.kickoffAt, window))
+            && (!rolling || inTodaySlips(row.createdAt.getTime(), state.status, rolling));
+        });
         const eligibleIds = new Set(eligible.map(({ row }) => row.id));
         const probabilities = groupBySlip(probabilityRows);
         const matches = groupBySlip(matchRows);

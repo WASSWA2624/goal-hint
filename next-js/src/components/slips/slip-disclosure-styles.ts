@@ -11,8 +11,10 @@ export const slipHeaderActionFrame = css`
   display: grid; place-items: center; box-sizing: border-box;
   color: ${({ theme }) => theme.color.accent.blue.text};
   background: ${({ theme }) => theme.color.accent.blue.soft};
-  border: 0;
+  border: var(--gh-stroke-thin) solid currentColor;
   border-radius: ${({ theme }) => theme.radius.control};
+  @media (hover: hover) { &:hover { background: ${({ theme }) => theme.color.fieldHover}; } }
+  &:active { background: ${({ theme }) => theme.color.border}; }
 `;
 
 /** A shared visual affordance inside the native summary, without a nested button. */

@@ -11,6 +11,9 @@ export const ShareTrigger = styled(Button)`
   && { min-block-size: var(--slip-header-action-size, var(--gh-size-7)); block-size: var(--slip-header-action-size, var(--gh-size-7)); min-inline-size: 0; padding: var(--gh-spacing-0_75) var(--gh-spacing-1_75); gap: var(--gh-spacing-1_25); border-radius: ${({ theme }) => theme.radius.control};
     font-size: var(--gh-font-secondary); line-height: var(--gh-leading-heading); font-weight: ${({ theme }) => theme.typography.weight.medium}; }
   svg { inline-size: var(--gh-size-3_5); block-size: var(--gh-size-3_5); }
+  && { border: var(--gh-stroke-thin) solid currentColor; }
+  @media (hover: hover) { &&:not(:disabled):hover { background: ${({ theme }) => theme.color.accent.blue.soft}; } }
+  &&:not(:disabled):active { background: ${({ theme }) => theme.color.fieldHover}; }
   &&[data-share-icon-only] {
     ${slipHeaderActionFrame}
     inline-size: var(--slip-header-action-size, var(--gh-size-7)); min-inline-size: var(--slip-header-action-size, var(--gh-size-7));

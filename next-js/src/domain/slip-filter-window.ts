@@ -1,0 +1,14 @@
+import { addReportingDays, type ReportingDate } from "./calendar.ts";
+import { dateTimeIntervalRange, type DateTimeInterval } from "./date-time.ts";
+import { publicPolicy } from "./public-policy.ts";
+
+export const defaultTipsterJoinedSince = "2026-11-01T00:00";
+
+export function defaultSlipKickoffInterval(today: ReportingDate): DateTimeInterval {
+  return { from: `${today}T03:00`, to: `${addReportingDays(today, 1)}T02:59` };
+}
+
+/** Inputs are local Kampala minutes; the final minute is included by the shared converter. */
+export function slipKickoffIntervalRange(interval: DateTimeInterval) {
+  return dateTimeIntervalRange(interval, publicPolicy.reportingTimeZone, 366);
+}

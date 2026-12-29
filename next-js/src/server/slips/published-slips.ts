@@ -2,7 +2,7 @@ import "server-only";
 import { visibleBookingScope } from "../../domain/bookmaker-availability.ts";
 import { attachBooking, bookingProof, bookingRequest, type BookingProof } from "./automatic-booking.ts";
 
-import { compareSlipProgress, isPostponedOrDelayedOnlyPendingSlip, slipKickoffPriority, type SlipKickoffRank } from "../../domain/slip-kickoff-order.ts";
+import { compareSlipProgress, earliestSlipKickoff, firstKickoffInWindow, isPostponedOrDelayedOnlyPendingSlip, slipKickoffPriority, type SlipKickoffRank } from "../../domain/slip-kickoff-order.ts";
 
 import { z } from "zod";
 import { getReportingDate, getReportingDayBounds, parseReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange } from "../../domain/calendar.ts";
@@ -44,6 +44,7 @@ import { readWithSlipAccess } from "./slip-access.ts";
 import { lockFeaturedSlipOdds, verifyFeaturedSlipOffers } from "./best-slip-recommendations.ts";
 import { automaticBestSlipBandLimit } from "../../domain/best-slip-odds-bands.ts";
 import { automaticBandPublishedCount } from "./automatic-band-capacity.ts";
+import { slipKickoffIntervalRange } from "../../domain/slip-filter-window.ts";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u), instant = z.number().int().positive();
 const modelSchema = z.strictObject({ id: hash, calibrationReference: z.string().trim().min(1).max(512),
@@ -573,8 +574,9 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       const prioritize = wonFirst && query.status === "all";
       const orderedCursor = kickoffOrder ? cursor : null;
       const dailyView = dates.from !== null && dates.from === dates.to;
-      const fixtureWindow = dates.from && dates.to && query.period !== "today" && kickoffOrder
-        ? validateReportingDateRange(dates.from, dates.to, bestSlipsQueryRules.maximumDays).window : null;
+      const fixtureWindow = query.interval ? slipKickoffIntervalRange(query.interval).window
+        : dates.from && dates.to && query.period !== "today" && kickoffOrder
+          ? validateReportingDateRange(dates.from, dates.to, bestSlipsQueryRules.maximumDays).window : null;
       const previousDay = query.period === "upcoming" && !completedOnly ? addReportingDays(today, -1) : null;
       const rolling = query.period === "today" && !completedOnly ? getReportingDayBounds(today) : null;
       return database.transaction((tx) => timedRequestPhase("archive-snapshot", async () => {
@@ -633,10 +635,22 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         let scannedThrough: ReportingDate | null = null;
         const membership: string[] = [];
         const seen = new Set<string>();
+        const leagues = new Map<string, { id: string; name: string | null; country: string | null; logoUrl: string | null; fixtures: number }>();
         const ranked: (SlipKickoffRank & { day: string; rank: number; entry: PublishedSlipEntry; results: readonly SlipResult[];
           outcome: ReturnType<typeof slipSnapshotOutcome>; status: ReturnType<typeof slipSnapshotStatus>; completed: boolean })[] = [];
         const { pageSize } = bestSlipsQueryRules, offset = (query.page - 1) * pageSize;
         for await (const entries of readOrderedBrowseBandPages(tx, parents, batches, requestedBand, legacyDailyOrder && !kickoffOrder)) {
+          for (const { snapshot, parent, appendBatch } of entries) {
+            if (!visible(appendBatch) || previousDay && parent.day === previousDay && !fallback) continue;
+            if (fixtureWindow && !(fallback && parent.day === previousDay)
+              && !firstKickoffInWindow(earliestSlipKickoff(snapshot.slip.selections.map(({ kickoffAt }) => kickoffAt)), fixtureWindow)) continue;
+            for (const { competition } of snapshot.slip.selections) {
+              const known = leagues.get(competition.id);
+              if (known) known.fixtures++;
+              else leagues.set(competition.id, { id: competition.id, name: competition.name, country: competition.country,
+                logoUrl: competition.logoUrl ?? null, fixtures: 1 });
+            }
+          }
           if (allDates) {
             const throughDay = parseReportingDate(entries.at(-1)!.parent.day);
             if (scannedThrough === null || throughDay < scannedThrough) scannedThrough = throughDay;
@@ -655,8 +669,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             if (seen.has(row.id)) return false;
             seen.add(row.id);
             if (fallback && parent.day === previousDay) return true;
-            if (fixtureWindow) return snapshot.slip.selections.some(({ kickoffAt }) =>
-              kickoffAt >= fixtureWindow.startInclusive && kickoffAt < fixtureWindow.endExclusive);
+            if (fixtureWindow) return firstKickoffInWindow(earliestSlipKickoff(snapshot.slip.selections.map(({ kickoffAt }) => kickoffAt)), fixtureWindow);
             if (previousDay && parent.day === previousDay) return false;
             return true;
           });
@@ -749,7 +762,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const firstPage = reusedPrefix ? through : query.page;
         const pages = Array.from({ length: lastPage - firstPage + 1 }, (_, index): BestSlipsResult => {
           const page = firstPage + index, start = (page - query.page) * pageSize;
-          return { day: today, state: "generated", slips: allDates ? retained : views.slice(start, start + pageSize),
+          return { day: today, state: "generated", slips: allDates ? retained : views.slice(start, start + pageSize), leagues: [...leagues.values()],
             ...coverage, statistics: periodStatistics, summary: { ...displayedDates, asOf, statistics: periodStatistics },
             browse: { query: { ...query, page }, ...(wonFirst && { wonFirst: true as const }), version, total: allDates ? null : total, bandTotal: allDates ? null : bandTotal,
               ...(dailyBandLimit === undefined ? {} : { dailyBandLimit }), pageSize, nextCursor,

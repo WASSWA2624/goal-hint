@@ -75,6 +75,11 @@ export const CompactCard = styled.article`
   [data-slip-content][hidden] { display: none; }
   [data-slip-card-actions] { display: inline-flex; align-items: center; gap: var(--gh-spacing-0_5); }
   [data-slip-card-actions] > button { min-inline-size: var(--gh-size-7); min-block-size: var(--gh-size-7); padding: var(--gh-spacing-0_5); }
+  &&& :is([data-slip-card-actions] > button, [data-slip-card-actions] [data-goal-hint-code-action] > button,
+    [data-tipster-controls] > [data-share-slip], [data-tipster-controls] [data-header-access] > :is(button, a),
+    [data-browse-actions] > :is(button, a), [data-browse-actions] > div > :is(button, a)) {
+    box-sizing: border-box; block-size: var(--slip-header-action-size); min-block-size: var(--slip-header-action-size);
+  }
   [data-whole-slip-probability] {
     margin: 0; padding: var(--gh-spacing-1_25) var(--gh-spacing-2_25);
     color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-secondary); line-height: var(--gh-leading-compact);

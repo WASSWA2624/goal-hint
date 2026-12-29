@@ -3,6 +3,7 @@ import { feedQueryRules } from "./feed-query.ts";
 import { parseReportingDate, validateReportingDateRange } from "./calendar.ts";
 import { tipsterPerformanceRangeDays } from "./tipster-performance-window.ts";
 import { bestSlipsBrowseBands } from "./best-slip-odds-bands.ts";
+import { slipKickoffIntervalRange } from "./slip-filter-window.ts";
 
 export const tipsterFeedPageSize = 20;
 export const tipsterFiltersMaximumLength = 3000;
@@ -26,7 +27,10 @@ export const tipsterFilterRanges = [
 
 export const tipsterFiltersSchema = z.strictObject({
   identity: text, ratingMin: rating, ratingMax: rating, winRateMin: percent, winRateMax: percent,
-  membershipDays: days, joinedSince: z.string().refine(value => { try { parseReportingDate(value); return true; } catch { return false; } }).optional(),
+  membershipDays: days, joinedSince: z.string().refine(value => { try {
+    if (value.length === 10) parseReportingDate(value); else slipKickoffIntervalRange({ from: value, to: value });
+    return true;
+  } catch { return false; } }).optional(),
   settledMin: z.number().int().min(0).max(100_000).optional(),
   pricing: z.enum(["free", "paid"]).optional(), priceMin: price, priceMax: price, oddsMin: odds, oddsMax: odds,
   matchesMin: matches, matchesMax: matches, probabilityMin: percent, probabilityMax: percent,

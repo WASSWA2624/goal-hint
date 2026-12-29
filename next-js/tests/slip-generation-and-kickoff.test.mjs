@@ -4,7 +4,7 @@ import { getReportingDate, utcInstantFromEpochMilliseconds } from "../src/domain
 import { applyFeedPageDefaults, parseFeedQuery, resolveFeedDates } from "../src/domain/feed-query.ts";
 import { startLiveRefresh } from "../src/domain/live-refresh.ts";
 import { defaultSlipCriteria, generatedSlipCriteria } from "../src/domain/slip-builder.ts";
-import { earliestSlipKickoff } from "../src/domain/slip-kickoff-order.ts";
+import { earliestSlipKickoff, firstKickoffInWindow } from "../src/domain/slip-kickoff-order.ts";
 
 test("Auto Build retains explicit stricter limits and raises weaker limits to 80%", () => {
   const defaults = defaultSlipCriteria("2026-12-28");
@@ -19,6 +19,16 @@ test("the earliest kickoff ignores row order, absent dates and invalid timestamp
   const first = "2026-12-28T21:00:00.000Z";
   assert.equal(earliestSlipKickoff([new Date("2026-12-29T02:00:00Z"), null, first, "invalid"]), Date.parse(first));
   assert.equal(earliestSlipKickoff([null, NaN, Infinity]), null);
+});
+
+test("first kickoff windows include their start and exclude their end, independent of leg order", () => {
+  const start = Date.parse("2026-12-29T00:00:00Z"), end = Date.parse("2026-12-30T00:00:00Z");
+  const window = { startInclusive: start, endExclusive: end };
+  assert.equal(firstKickoffInWindow(earliestSlipKickoff([start + 60_000, start - 1]), window), false);
+  assert.equal(firstKickoffInWindow(earliestSlipKickoff([end - 1, start]), window), true);
+  assert.equal(firstKickoffInWindow(end - 1, window), true);
+  assert.equal(firstKickoffInWindow(end, window), false);
+  assert.equal(firstKickoffInWindow(null, window), false);
 });
 
 test("a relative upcoming feed advances at Kampala civil midnight", () => {

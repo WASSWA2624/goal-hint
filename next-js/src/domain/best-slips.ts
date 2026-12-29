@@ -14,6 +14,7 @@ import type { FixtureSnapshot } from "./fixture-snapshot.ts";
 import type { CardSnapshotPick } from "./match-card.ts";
 import type { PeriodPerformance } from "./browse-period.ts";
 import type { ContentAccess } from "./paywall.ts";
+import type { MatchFeedResponse } from "./match-feed.ts";
 import { bestSlipBand, bestSlipBandLimit, bestSlipExactRange, bestSlipOddsBands, dailyBestSlipBandLimit, defaultBestSlipOddsBand,
   scheduledBestSlipRange, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
 import { bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "./best-slip-publication-hour.ts";
@@ -69,6 +70,8 @@ export type SlipsBrowseResult<T extends SlipPreviewView = SlipPreviewView> = Rea
   /** Unfinished prediction access, freshly checked at the response boundary. */
   entitled?: boolean;
   access?: ContentAccess;
+  /** Public fixture locations available in this archive scope, before location filtering. */
+  leagues?: MatchFeedResponse["leagues"];
   searchLimited: boolean; partialCoverage: boolean;
   /** The cohort matching the date, odds, probability and match count filters before result filtering or pagination. */
   statistics?: PerformanceSummaryCounts | null;

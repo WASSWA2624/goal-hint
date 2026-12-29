@@ -100,7 +100,7 @@ const ActionPair = styled.div`
   &[data-wide-booking] > [data-goal-hint-code-action] { padding: 0; }
   &[data-wide-booking] > [data-slip-ai-copy] { flex: 1 1 0; min-inline-size: max-content; }
   &[data-wide-booking] > button, &[data-wide-booking] > [data-goal-hint-code-action] > button { padding-inline: var(--gh-spacing-1_5); }
-  &[data-wide-booking] > button { border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border}; }
+  &[data-wide-booking] > button { border: var(--gh-stroke-thin) solid currentColor; }
   @media (max-width: ${({ theme }) => theme.viewport[40]}) { inline-size: 100%; }
 `;
 const Actions = styled.div`

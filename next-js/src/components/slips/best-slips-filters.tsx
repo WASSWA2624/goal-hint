@@ -183,7 +183,7 @@ export function BestSlipsFilters({ query, appliedQuery = query, today, locale, b
       hrefForDay={date => `${bestSlipsHref(locale)}${bestSlipsPageSearch(selectDates(date))}`}
       onClearDates={() => {
         const cleared = { ...appliedQuery };
-        delete cleared.cursor; delete cleared.from; delete cleared.to;
+        delete cleared.cursor; delete cleared.from; delete cleared.to; delete cleared.interval;
         onChange({ ...cleared, period: "all", page: 1 });
       }}
       onDatesChange={(from, to) => onChange(selectDates(from, to))} />

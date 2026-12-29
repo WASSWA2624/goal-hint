@@ -117,6 +117,26 @@ test('multiple odds bands and bookmakers filter the full archive before counting
   assert.equal(filtered.browse.total, 2);
 });
 
+test('minute kickoff bounds and unfiltered locations apply before Goal Hint totals and pagination', async () => {
+  const f = fixture(1, 4), tomorrow = addReportingDays(today, 1);
+  const start = Date.parse(`${today}T00:00:00Z`), end = start + 86_400_000;
+  for (const [index, at] of [start - 1, start, end - 1, end].entries()) {
+    const selection = f.slips[index].snapshotJson.slip.selections[0];
+    selection.kickoffAt = at;
+    selection.competition = { ...selection.competition, id: `league${index}`, name: `League ${index}`,
+      country: index === 1 ? 'England' : 'Spain' };
+    const row = f.slips[index], oldId = row.id;
+    row.id = evidenceFingerprint({ publicationId: row.publicationId, rank: row.rank, snapshot: row.snapshotJson });
+    for (const leg of f.legs) if (leg.slipId === oldId) leg.slipId = row.id;
+  }
+  const filtered = await f.store.browse(query({ period: 'custom', from: today, to: tomorrow,
+    start: `${today}T03:00`, end: `${tomorrow}T02:59`, countries: 'England' }), today, false, true);
+  assert.equal(filtered.statistics.total, 1);
+  assert.equal(filtered.browse.total, 1);
+  assert.equal(filtered.slips[0].rank, 2);
+  assert.deepEqual(filtered.leagues.map(item => item.id).sort(), ['league1', 'league2']);
+});
+
 test('publication pages show 20 slips and preserve every original rank across page boundaries', async () => {
   for (const count of [20, 21, 50, 51, 100]) {
     const f = fixture(1, count), rows = [];
