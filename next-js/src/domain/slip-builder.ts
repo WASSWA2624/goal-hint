@@ -93,6 +93,12 @@ export type SlipBuildResult = Readonly<{
     oddsPrunedBranches: number;
   }>;
 }>;
+export type SlipRiskRanking = Readonly<{
+  assess: (pick: SlipSelection) => { eligible: boolean; conservative: number };
+  evaluate: (slip: BuiltSlip) => { eligible: boolean };
+  compare: (a: BuiltSlip, b: BuiltSlip) => number;
+  policy: { maximumRepetition: number; maximumLegs: number };
+}>;
 export type SlipRanking = Readonly<{
   accepts: (slip: BuiltSlip) => boolean;
   compare?: (left: BuiltSlip, right: BuiltSlip) => number;
@@ -722,20 +728,26 @@ function collectCandidates(criteria: SlipCriteria, records: readonly SlipMatchRe
 
 export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRecord[], asOf: number, ranking?: SlipRanking,
   options: Readonly<{ allowPublishedFallback?: boolean; reserveCandidateFixtures?: boolean; groupByKickoff?: boolean; kickoffFirst?: boolean;
-    chronologicalKickoffs?: boolean; generationPriority?: boolean; editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
+    risk?: SlipRiskRanking; chronologicalKickoffs?: boolean; generationPriority?: boolean; editorial?: EditorialSlipSearch }> = {}): SlipBuildResult {
   serializeSlipCriteria(criteria); utcInstantFromEpochMilliseconds(asOf);
   if (hasJointProbabilityBounds(criteria) && !ranking?.probability) throw new RangeError("Whole-slip probability bounds require a qualified joint estimator.");
   const collected = collectCandidates(criteria, records, asOf, ranking, options);
   const { qualifying, range, excludedMissingOdds, excludedMissingForecast } = collected;
   let candidates = collected.candidates, searchLimited = false;
+  const risk = options.risk;
+  if (risk) {
+    candidates = candidates.filter(({ selection }) => risk.assess(selection).eligible);
+    qualifying.clear();
+    for (const { selection } of candidates) qualifying.add(selection.fixtureId);
+  }
   const allocation = (pick: SlipSelection) => options.editorial?.byPick ? slipSelectionIdentity(pick) : pick.fixtureId;
   const isAboveMaximum = (scaled: bigint, maximum: bigint) => options.editorial?.exclusiveMaximum ? scaled >= maximum : scaled > maximum;
-  const chronologicalKickoffs = options.chronologicalKickoffs === true;
+  const chronologicalKickoffs = !risk && options.chronologicalKickoffs === true;
   const groupByKickoff = options.groupByKickoff === true && !options.editorial;
   const generationPriority = options.generationPriority === true && !options.editorial;
   const candidateOrder = options.kickoffFirst || chronologicalKickoffs && !!options.editorial ? (left: Candidate, right: Candidate) =>
     left.selection.kickoffAt - right.selection.kickoffAt || compareCandidates(left, right) : compareCandidates;
-  candidates.sort(candidateOrder);
+  candidates.sort(risk ? (a, b) => risk.assess(b.selection).conservative - risk.assess(a.selection).conservative || candidateOrder(a,b) : candidateOrder);
   if (options.editorial?.order) {
     const bySelection = new Map(candidates.map((candidate) => [candidate.selection, candidate]));
     candidates = options.editorial.order(candidates.map(({ selection }) => selection)).map((selection) => bySelection.get(selection)!);
@@ -814,7 +826,8 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   const compareGenerationRank = (left: Combination, right: Combination) => compareGeneration(left, right) || compareRank(left, right);
   const compareBatchPriority = options.kickoffFirst ? (left: Combination, right: Combination) =>
     compareKickoffWindows(slipKickoffWindow(left.slip), slipKickoffWindow(right.slip)) || compareQuality(left, right) : compareQuality;
-  const compare = generationPriority ? compareGenerationRank : chronologicalKickoffs ? (left: Combination, right: Combination) => compareGeneration(left, right)
+  const compare = risk ? (a: Combination, b: Combination) => risk.compare(a.slip, b.slip) || compareRank(a, b)
+    : generationPriority ? compareGenerationRank : chronologicalKickoffs ? (left: Combination, right: Combination) => compareGeneration(left, right)
     || compareRank(left, right)
     : groupByKickoff ? (left: Combination, right: Combination) => compareBatchPriority(left, right)
       || compareSlipKickoffs(left.slip, right.slip) || compareRank(left, right) : compareRank;
@@ -822,7 +835,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
   let remainingBatchNodes: number = slipBuilderRules.maximumBatchNodes;
   let retainedSelectionLimit: number = slipBuilderRules.maximumRetainedSelections;
   const availableFixtures = new Set(candidates.map((candidate) => candidate.selection.fixtureId)).size;
-  const maximumSelections = Math.min(criteria.teamsMax ?? availableFixtures, availableFixtures);
+  const maximumSelections = Math.min(criteria.teamsMax ?? availableFixtures, availableFixtures, risk?.policy.maximumLegs ?? Infinity);
   const denominators = Array.from({ length: maximumSelections + 1 }, (_, count) => SCALE ** BigInt(count));
   const minimumProducts = denominators.map((denominator) => BigInt(criteria.totalMin) * denominator);
   const maximumProducts = criteria.totalMax === undefined ? null : denominators.map((denominator) => BigInt(criteria.totalMax!) * denominator);
@@ -856,6 +869,7 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
     }
   }
   function retain(value: Combination): boolean {
+    if (risk && !risk.evaluate(value.slip).eligible) return false;
     if (ranking && !ranking.accepts(value.slip)) return false;
     if (ranking?.probability) {
       const probability = ranking.probability(value.slip), tolerance = Number.EPSILON * value.slip.selections.length * 2;
@@ -1014,8 +1028,18 @@ export function buildSlips(criteria: SlipCriteria, records: readonly SlipMatchRe
       searchLimited ||= batch.limited;
       return batch.slips.sort((left, right) => compareKickoffWindows(slipKickoffWindow(left), slipKickoffWindow(right)));
     }
+    if (risk && criteria.reuse) {
+      const counts = new Map<string, number>(), chosen: BuiltSlip[] = [];
+      for (const { slip } of combinations) {
+        if (slip.selections.some(p => (counts.get(p.fixtureId) ?? 0) >= risk.policy.maximumRepetition)) continue;
+        for (const p of slip.selections) counts.set(p.fixtureId, (counts.get(p.fixtureId) ?? 0) + 1);
+        chosen.push(slip);
+        if (chosen.length === limit) break;
+      }
+      return chosen;
+    }
     if (criteria.reuse) return combinations.slice(0, limit).map((item) => item.slip);
-    const editorialQuality = ranking?.compareQuality;
+    const editorialQuality = risk?.compare ?? ranking?.compareQuality;
     if (editorialQuality) {
       const used = new Set<string>(), initial: Combination[] = [];
       for (const item of combinations) {

@@ -1,4 +1,5 @@
 import "server-only";
+import { officialBestPickDecisionVersion } from "../../domain/official-best-pick.ts";
 
 import { getPublicationDeadline } from "../../domain/calendar.ts";
 import type { FeaturedPrediction } from "../../domain/extended-markets.ts";
@@ -43,24 +44,25 @@ async function readUpcomingOfficialDecisions(tx: Prisma.TransactionClient, fixtu
 /** Use one observed snapshot for the saved official selection and its priced fallback. */
 export async function readUpcomingFeaturedCoverage(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],
   asOf: number, oddsPermitted: boolean, locale = "en", includeFallback = true) {
-  const eligible = new Set<string>();
+  const eligible = new Set<string>(), abstained = new Set<string>();
   const available = new Map<string, FeaturedPrediction>();
-  if (!oddsPermitted) return { eligible, available };
+  if (!oddsPermitted) return { eligible, available, abstained };
   const { applicable, expected, official } = await readUpcomingOfficialDecisions(tx, fixtures, asOf);
   for (const { fixtureId, revisionId } of applicable) {
     eligible.add(fixtureId);
     const decision = official.get(revisionId);
     const pick = decision?.status === "priced" ? toFeaturedLocalDecision(decision, locale) : null;
     if (pick) available.set(fixtureId, pick);
+    else if (decision?.version === officialBestPickDecisionVersion) abstained.add(fixtureId);
   }
   const priced = [...available].map(([fixtureId, pick]) => ({ fixtureId, pick, kickoffAt: expected.get(fixtureId)!.kickoffAt }));
   const quotes = await currentFeaturedQuotes(tx, priced, asOf);
   for (const { fixtureId, pick } of priced) available.set(fixtureId, currentFeaturedPrice(pick, quotes.get(fixtureId), asOf));
-  if (!includeFallback) return { eligible, available };
-  const remaining = applicable.filter(({ fixtureId }) => !available.has(fixtureId)).map(({ fixtureId }) => fixtureId);
+  if (!includeFallback) return { eligible, available, abstained };
+  const remaining = applicable.filter(({ fixtureId }) => !available.has(fixtureId) && !abstained.has(fixtureId)).map(({ fixtureId }) => fixtureId);
   for (const [fixtureId, pick] of await readPricedForecastFallbacks(tx, remaining, asOf, oddsPermitted, locale, expected))
     available.set(fixtureId, pick);
-  return { eligible, available };
+  return { eligible, available, abstained };
 }
 
 export async function readUpcomingFeaturedOutcomes(tx: Prisma.TransactionClient, fixtures: readonly FeaturedOccurrence[],

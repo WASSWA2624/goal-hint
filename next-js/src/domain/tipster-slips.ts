@@ -97,8 +97,8 @@ export type TipsterSlipResult = "won" | "lost" | "pending" | "void" | "cancelled
 /** Void legs are neutral beside graded picks; a slip is Void only when every leg is void. */
 export function settleTipsterSlip(results: readonly TipsterPickResult[]): TipsterSlipResult {
   if (!results.length) return "pending";
-  if (results.includes("incorrect")) return "lost";
   if (results.includes("pending") || results.includes("unavailable")) return "pending";
+  if (results.includes("incorrect")) return "lost";
   if (results.includes("correct")) return "won";
   if (results.every((result) => result === "void")) return "void";
   return "cancelled";

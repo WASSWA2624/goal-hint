@@ -26,9 +26,10 @@ test('missing or explicitly pending selections prevent an unverified win', () =>
   assert.equal(headerOutcome([result(0, 'void'), result(1, 'correct')]), 'pending');
 });
 
-test('one verified loss establishes the aggregate loss before other selections complete', () => {
-  assert.equal(headerOutcome([result(1, 'incorrect')]), 'lost');
-  assert.equal(headerOutcome([result(2, 'void'), result(1, 'incorrect'), result(0, 'pending')]), 'lost');
+test('a verified loss waits for missing and pending legs', () => {
+  assert.equal(headerOutcome([result(1, 'incorrect')]), 'pending');
+  assert.equal(headerOutcome([result(2, 'void'), result(1, 'incorrect'), result(0, 'pending')]), 'pending');
+  assert.equal(headerOutcome([result(2, 'void'), result(1, 'incorrect'), result(0, 'correct')]), 'lost');
 });
 
 test('correct results combined with a void selection remain void rather than won', () => {
@@ -64,7 +65,7 @@ test('shared headers preserve approved aggregate fallbacks without guessing a re
   assert.equal(slipHeaderOutcome(slip, [result(0, 'correct'), result(1, 'void'), result(2, 'correct')]), 'void');
 });
 
-test('header progress follows matching live observations and a verified loss still takes precedence', () => {
+test('header progress follows matching live observations and waits for every leg', () => {
   const states = slip.selections.map((selection) => ({ fixtureId: selection.fixtureId, family: selection.family,
     selection: selection.selection, status: 'scheduled', score: null, liveClock: null, outcome: 'pending' }));
   assert.deepEqual(slipHeaderState(slip, undefined, states), { outcome: 'pending', status: 'not-started' });
@@ -74,7 +75,7 @@ test('header progress follows matching live observations and a verified loss sti
   assert.deepEqual(slipHeaderState(slip, undefined, live, 'pending', 'not-started'), { outcome: 'pending', status: 'in-progress' });
   assert.deepEqual(slipHeaderState(slip, undefined, live, 'pending', 'not-started', true), { outcome: 'pending', status: 'in-progress' });
   const lost = [{ ...states[0], status: 'finished-regulation', outcome: 'incorrect' }, ...states.slice(1)];
-  assert.deepEqual(slipHeaderState(slip, undefined, lost, 'pending', 'in-progress'), { outcome: 'lost', status: 'lost' });
+  assert.deepEqual(slipHeaderState(slip, undefined, lost, 'pending', 'in-progress'), { outcome: 'pending', status: 'in-progress' });
 });
 
 test('header cancellation distinguishes all-cancelled slips from mixed void settlements', () => {

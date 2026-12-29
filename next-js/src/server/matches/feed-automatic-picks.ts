@@ -1,4 +1,5 @@
 import "server-only";
+import { assessForecast, readRiskPolicy } from "../risk/risk-service.ts";
 
 import { getPublicationDeadline, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import { feedAutomaticMarketGroups, feedMarketPickIdentity, feedPicksForMarketGroup } from "../../domain/feed-market-picks.ts";
@@ -59,6 +60,7 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
   const marketKeys = [...new Set(requested.map(({ marketKey }) => marketKey))];
   const betIds = [...new Set(requested.map(({ betId }) => betId))];
   const acceptQuote = (_pick: unknown, quote: LocalFeaturedQuote) => requestedPrice(query, quote.decimal);
+  const { policy: riskPolicy } = await readRiskPolicy(tx);
   const now = new Date(asOf);
   let after: { id: string; kickoff: Date } | undefined;
   const batchSize = 100;
@@ -96,6 +98,9 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
       storedCutoffCohortBookmakerQuotes(tx, pointInTime, asOf, betIds),
       readOfficialFeaturedDecisions(tx, currentPriced, asOf),
     ]);
+    const revisions = await tx.predictionSet.findMany({ where: { id: { in: currentPriced } },
+      select: { id: true, publishedAt: true, fixture: { select: { season: { select: { competitionId: true } } } } } });
+    const sources = new Map(revisions.map(rev => [rev.id, rev]));
     const predictions = await readFixturePickPredictions(tx, [...currentPriced,
       ...archived.flatMap(({ id, revisionId }) => archiveQuotes.has(id) ? [revisionId] : [])], marketKeys);
     for (const fixture of [...current, ...archived]) {
@@ -104,6 +109,12 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
       const original = frozen.get(id);
       const archivedDecision = isOfficialBestPickDecision(original) && original.status === "priced" ? original : undefined;
       if (!isCurrent && !archivedDecision) continue;
+      if (archivedDecision?.version === "local-featured-pre-match-v11") {
+        if (identities.has(pickIdentity(archivedDecision.marketKey, archivedDecision.selection)) &&
+          requestedEstimate(query, archivedDecision.probability, archivedDecision.confidence) && requestedPrice(query, archivedDecision.quote.decimal))
+          selected.set(id, projectAutomaticSelection(id, archivedDecision));
+        continue;
+      }
       const currentQuote = currentQuotes.get(id);
       const quotes = isCurrent ? currentQuote && { ...currentQuote, provenance: "pre-match" as const } : archiveQuotes.get(id);
       if (!quotes) {
@@ -117,8 +128,13 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
       if (!outcomes.length) continue;
       const saved = archivedDecision ?? localPolicies.get(revisionId);
       const policy = saved?.policy ?? getRuntimePolicy().choices.officialBestPick;
+      const source = sources.get(revisionId);
+      if (isCurrent && !source) continue;
+      const risks = source && assessForecast(predictions.get(revisionId) ?? [], source.fixture.season.competitionId,
+        scope.kickoffAt, +source.publishedAt, riskPolicy, asOf);
+      const safety = risks && new Map([...risks].flatMap(([key, r]) => r.eligible ? [[key, r.conservative] as const] : []));
       const decision = decideOfficialBestPick({ ...scope, decisionAt: archivedDecision?.selectedAt ?? asOf, outcomes, quotes,
-        quotesPermitted: true, acceptQuote }, policy, saved?.version);
+        quotesPermitted: true, acceptQuote, ...(safety && { safety }) }, policy, safety ? undefined : saved?.version);
       if (decision.status === "priced") selected.set(id, projectAutomaticSelection(id, decision));
     }
     if (fixtures.length < batchSize) break;

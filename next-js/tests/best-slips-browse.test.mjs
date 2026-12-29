@@ -759,7 +759,7 @@ test('public completion eligibility precedes statistics, result filtering and ev
   assert.equal(all.browse.total, 200); assert.equal(all.statistics.pending, 50);
 });
 
-test('a historical early-lost slip with another live leg is excluded in its entirety', async () => {
+test('a historical slip with a losing leg and a live leg stays pending and private', async () => {
   const f = fixture(2, 4), row = f.slips.find(item => item.publicationId === f.publications[1].id && item.rank === 1);
   const oldId = row.id, first = row.snapshotJson.slip.selections[0];
   const extra = { ...first, fixtureId: uuid(900000), forecast: { ...first.forecast, cycleId: uuid(900001), revisionId: uuid(900002) } };
@@ -769,7 +769,7 @@ test('a historical early-lost slip with another live leg is excluded in its enti
   f.legs.push({ slipId: row.id, fixtureId: extra.fixtureId, cycleId: extra.forecast.cycleId, revisionId: extra.forecast.revisionId });
   f.outcomes.set(first.fixtureId, 'lost'); f.outcomes.set(extra.fixtureId, 'in-progress');
   const fullResult = await f.store.browse(query({ period: 'yesterday' }), today);
-  assert.equal(fullResult.slips.find(view => view.id === row.id).outcome, 'lost');
+  assert.equal(fullResult.slips.find(view => view.id === row.id).outcome, 'pending');
   assert.equal(fullResult.slips.find(view => view.id === row.id).completed, false);
   const publicResult = await f.store.browse(query({ period: 'yesterday' }), today, true);
   assert.equal(publicResult.browse.total, 2); assert.equal(publicResult.statistics.total, 2);

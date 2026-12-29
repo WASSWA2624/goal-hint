@@ -140,7 +140,7 @@ test('settlement and performance exclude unresolved, void and cancelled slips', 
   assert.equal(settleTipsterSlip(['correct', 'void']), 'won');
   assert.equal(settleTipsterSlip(['correct', 'incorrect']), 'lost');
   assert.equal(settleTipsterSlip(['correct', 'pending']), 'pending');
-  assert.equal(settleTipsterSlip(['incorrect', 'pending']), 'lost');
+  assert.equal(settleTipsterSlip(['incorrect', 'pending']), 'pending');
   assert.equal(settleTipsterSlip(['correct', 'cancelled']), 'won');
   assert.equal(settleTipsterSlip(['void', 'void']), 'void');
   assert.equal(settleTipsterSlip(['cancelled', 'cancelled']), 'cancelled');
@@ -206,6 +206,10 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
   assert.equal((await service.publicFeed({ sort: 'recent' })).slips[0].code, rows[21].code,
     'the selected sort stays within the in-progress category before upcoming slips');
   legs[21].fixture = { ...legs[21].fixture, status: 'finished-regulation', regulationHome: 0, regulationAway: 1, regulationVerifiedAt: new Date(now) };
+  const unfinished = await service.publicFeed({ limit: 40 });
+  assert.equal(unfinished.statistics.pending, 22);
+  assert.equal(unfinished.statistics.lost, 0);
+  legs.at(-1).fixture = { ...legs.at(-1).fixture, status: 'finished-regulation', regulationHome: 2, regulationAway: 0, regulationVerifiedAt: new Date(now) };
   const today = await service.publicFeed({ limit: 40 });
   assert.equal(today.statistics.total, 21);
   assert.equal(today.statistics.lost, 0);

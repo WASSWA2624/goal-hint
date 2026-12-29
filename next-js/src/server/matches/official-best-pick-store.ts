@@ -1,4 +1,5 @@
 import "server-only";
+import { assessForecast, auditRisk, readRiskPolicy } from "../risk/risk-service.ts";
 
 import { localFeaturedBookmakerBetIds, type LocalFeaturedBookmakerQuotes } from "../../domain/local-featured-decision.ts";
 import { decideOfficialBestPick, isOfficialBestPickDecision, officialBestPickDecisionVersion,
@@ -27,16 +28,24 @@ export function storedFeaturedDecisionDocument(body: string | null, decision: Fe
 
 /** An undefined result identifies revisions written before exhaustive pick storage. */
 export async function estimateOfficialBestPick(tx: Prisma.TransactionClient, occurrence: DecisionOccurrence, options: OfficialBestPickOptions,
-  loadQuotes: () => Promise<LocalFeaturedBookmakerQuotes | undefined>): Promise<OfficialBestPickDecision | undefined> {
+  loadQuotes: () => Promise<LocalFeaturedBookmakerQuotes | undefined>, auditId?: string): Promise<OfficialBestPickDecision | undefined> {
   const rows = (await readFixturePickPredictions(tx, [occurrence.revisionId])).get(occurrence.revisionId);
   if (!rows) return undefined;
+  const { policy, revision } = await readRiskPolicy(tx);
+  const source = await tx.predictionSet.findUniqueOrThrow({ where: { id: occurrence.revisionId },
+    select: { publishedAt: true, fixture: { select: { season: { select: { competitionId: true } } } } } });
+  const risks = assessForecast(rows, source.fixture.season.competitionId, occurrence.kickoffAt, +source.publishedAt, policy, occurrence.decisionAt);
+  const safety = new Map([...risks].flatMap(([key, risk]) => risk.eligible ? [[key, risk.conservative] as const] : []));
   const outcomes = officialPickOutcomes(rows, occurrence);
   const quotesPermitted = options.oddsPermitted();
   const { minimumConfidence, minimumWinProbability } = options.policy;
   const hasEligibleEstimate = outcomes.some(({ confidence, settlementProbabilities }) =>
     confidence >= minimumConfidence && settlementProbabilities.win >= minimumWinProbability);
   const quotes = quotesPermitted && hasEligibleEstimate ? await loadQuotes() : undefined;
-  return decideOfficialBestPick({ ...occurrence, outcomes, quotesPermitted, quotes }, options.policy);
+  const decision = decideOfficialBestPick({ ...occurrence, outcomes, quotesPermitted, quotes, safety }, options.policy);
+  if (auditId) await auditRisk(tx, "prediction", auditId, revision, occurrence.decisionAt, {
+    revisionId: occurrence.revisionId, picks: Object.fromEntries(risks), result: decision.status, reason: decision.reason });
+  return decision;
 }
 
 export function officialPickOutcomes(rows: readonly FixturePickPrediction[], occurrence: Pick<DecisionOccurrence, "fixtureId" | "cycleId">) {
@@ -62,7 +71,7 @@ export async function appendOfficialBestPickRevision(tx: Prisma.TransactionClien
   const decision = await estimateOfficialBestPick(tx, input, options, async () => {
     const quotes = (await storedCurrentBookmakerQuotes(tx, [{ fixtureId, kickoffAt }], decisionAt, localFeaturedBookmakerBetIds)).get(fixtureId);
     return quotes && { ...quotes, provenance: "pre-match" };
-  });
+  }, id);
   if (!decision) return undefined;
   const body = storedFeaturedDecisionDocument(evidenceSerialize(decision), decision, "$");
   const marketKey = decision.status === "priced" ? decision.marketKey : null;

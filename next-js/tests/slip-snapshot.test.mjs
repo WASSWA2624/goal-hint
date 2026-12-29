@@ -57,11 +57,11 @@ test('missing or active legs never expose a public slip, even if another leg alr
   assert.equal(slipResultView('snapshot-id', '', { ...slip, selections: [...slip.selections, ...slip.selections] }, [result]), null);
 });
 
-test('slip aggregate establishes a known loss while unfinished selections remain private', () => {
+test('slip aggregate waits for the last verified selection', () => {
   const active = { ...slip.selections[0], fixtureId: '10000000-0000-4000-8000-000000000098' };
   const mixed = { ...slip, selections: [...slip.selections, active] };
   const loss = { ...result, regulationHome: 0 };
-  assert.equal(slipSnapshotOutcome(mixed, [loss]), 'lost');
+  assert.equal(slipSnapshotOutcome(mixed, [loss]), 'pending');
   assert.equal(slipResultView('snapshot-id', '', mixed, [loss]), null);
   assert.equal(slipSnapshotOutcome(mixed, [result]), 'pending');
   assert.equal(slipSnapshotOutcome(mixed, [{ ...result, status: 'canceled' }]), 'pending');

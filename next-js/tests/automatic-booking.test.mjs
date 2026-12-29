@@ -444,16 +444,19 @@ test("successive kickoff preference widens to earlier unused picks and includes 
   assert.deepEqual(selectAutomaticSlip(scope.band, [last], 1, new Set(), () => false), { limited: true });
 });
 
+const riskStorage = { riskPolicyRevision: { findFirst: () => null }, selectionRiskAudit: { createMany: () => ({ count: 1 }) } };
+const supportedPick = i => ({ ...pick(i), family: "total-goals", selection: "under-5.5", probability: 0.97, confidence: 80 });
+
 test("a failed band read is isolated and a retry distinguishes empty, partial and stopped work", async () => {
   let fail = true, published = 0;
-  const database = { query: async op => op({
+  const database = { query: async op => op({ ...riskStorage,
     publishedSlip: { count: ({ where }) => {
       if (fail && where.publication.oddsBand.in.includes("5-10")) throw new Error("transient");
       return published;
     } }, automaticBooking: { findMany: () => [] }, automaticPickClaim: { findMany: () => [] },
   }) };
   const context = { database, day, runId: scope.runId, now: () => at, deadline: at + 60000, verifyPublicOdds: () => true };
-  const pool = { target, selections: [pick(1), pick(2)], partialCoverage: false };
+  const pool = { target, selections: [supportedPick(1), supportedPick(2)], partialCoverage: false };
   const preview = { preview: true };
   const attempt = await publishVerified(context, [pool], preview);
   assert.equal(attempt.status, "unavailable");
@@ -475,17 +478,17 @@ test("a failed band read is isolated and a retry distinguishes empty, partial an
 });
 
 test("a pending booking keeps its claims while a different slip in the same band publishes", async () => {
-  const first = pick(1), spare = pick(2);
+  const first = supportedPick(1), spare = supportedPick(2);
   const pending = { ...slip([first]), id: "pending", totalOdds: "2.00", averageProbability: first.probability };
   const { id } = bookingRequest(scope, pending);
   const proposal = evidenceSerialize({ scope, slip: pending });
   const tx = {
-    publishedSlip: { count: () => 0 },
+    ...riskStorage, publishedSlip: { count: () => 0 },
     automaticBooking: {
       findMany: ({ where }) => where.oddsBand === scope.band ? [{ id, proposal, seal: evidenceFingerprint({ id, proposal }), state: "pending" }] : [],
       findUnique: () => ({ verifiedAt: new Date(at) }),
     },
-    automaticPickClaim: { findMany: ({ where }) => where.oddsBand.in.includes(scope.band) ? [{ identity: claimIdentity(first),
+    automaticPickClaim: { findMany: ({ where }) => where.oddsBand?.in.includes(scope.band) ? [{ identity: claimIdentity(first),
       fixtureId: first.fixtureId, kickoff: new Date(first.kickoffAt), footballDay: new Date(day) }] : [] },
     $executeRaw: async () => 1,
   };
@@ -516,8 +519,9 @@ test("the last minute admits staged reservation checks and the cutoff rejects th
   const tx = {
     $executeRaw: async () => 1,
     $queryRaw: async parts => Array.isArray(parts) && parts.join("").includes("UTC_TIMESTAMP") ? [{ at: new Date(clock) }] : [],
+    automaticPickClaim: { groupBy: () => [] },
     automaticBooking: { findUnique: () => null, count: () => 0 },
-    publishedSlip: { count: () => 0 },
+    ...riskStorage, publishedSlip: { count: () => 0 },
   };
   const database = { transaction: op => op(tx) };
   const book = () => bookCandidate(database, scope, candidate, () => assert.fail("No paid provider call"), window.deadlineAt);

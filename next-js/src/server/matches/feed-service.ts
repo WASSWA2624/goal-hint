@@ -450,7 +450,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
             if (display.card) record.retrospective = display.card;
             else record.retrospectiveSuppression = display.metadata;
           } else if (frozenPick || fallback) {
-            if (!browseFixtures || providerOdds && frozenPick?.status === "priced" || fallback) {
+            if (!browseFixtures || frozenPick?.version === "local-featured-pre-match-v11" || providerOdds && frozenPick?.status === "priced" || fallback) {
               if (frozenPick) record.featuredDecisionFrozen = true;
               record.featuredPrediction = providerOdds && frozenPick?.status === "priced" ? toFeaturedLocalDecision(frozenPick, query.locale) : fallback ?? null;
             }

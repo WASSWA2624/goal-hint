@@ -92,7 +92,7 @@ export function slipResultView(id: string, createdAt: string, snapshot: unknown,
   return { id, createdAt, slip, results: finished, outcome, status: slipSnapshotStatus(slip, results, outcome) };
 }
 
-/** Aggregate outcomes can establish a loss before every leg completes, without releasing active selections. */
+/** A slip settles only after every original leg has a verified adjudication. */
 export function slipSnapshotOutcome(slip: BuiltSlip, results: readonly SlipResult[]): SlipResultView["outcome"] {
   return slipOutcome(slipLegResults(slip, results));
 }

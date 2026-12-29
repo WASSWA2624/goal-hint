@@ -19,7 +19,7 @@ export function createStoredSlipBuild({ database, competitionIds, consume, joint
 }>) {
   return function readStoredSlipBuild(criteria: SlipCriteria, clock?: Clock, locale = "en", build: typeof buildSlips = buildSlips, viewerCountry: string | null = null) {
     const providerOdds = oddsEnabled();
-    return createSlipBuildService({ ...(clock ? { clock } : {}), ...(build !== buildSlips ? { build } : {
+    return createSlipBuildService({ riskDatabase: database, ...(clock ? { clock } : {}), ...(build !== buildSlips ? { build } : {
       recheck: (slips, asOf) => currentSlipFixtures(database(), slips, asOf,
         criteria.availability ? { state: criteria.availability, country: viewerCountry } : undefined),
     }), jointModel, providerOdds,

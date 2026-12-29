@@ -3385,3 +3385,21 @@ model AutomaticPlanChunk {
 
   @@unique([runId, ordinal])
 }
+
+model RiskPolicyRevision {
+  revision  Int      @id @default(autoincrement()) @db.UnsignedInt
+  actor     String   @db.VarChar(64)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  policy    Json
+}
+
+model SelectionRiskAudit {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  kind           String   @db.VarChar(20)
+  referenceId    String   @db.VarChar(64)
+  policyRevision Int      @db.UnsignedInt
+  assessedAt     DateTime @db.DateTime(3)
+  details        Json
+
+  @@index([referenceId, kind], map: "SelectionRiskAudit_reference_idx")
+}

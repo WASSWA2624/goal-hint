@@ -1023,7 +1023,7 @@ export const en = {
   "match.resultWithPhase": "{result} {phase}",
   "match.regulationScoreNote": "Score after 90 minutes",
   "match.scoreline": "{label}: {home} {homeScore}, {away} {awayScore}",
-  "match.noPick": "No prediction",
+  "match.noPick": "No Reliable Prediction",
   "match.feedNoPick": "No pick available",
   "match.feedNoPickReason": "No published pick met the current criteria.",
   "match.forecastAvailable": "Forecast available",

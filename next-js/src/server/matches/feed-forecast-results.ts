@@ -1,4 +1,5 @@
 import "server-only";
+import { officialBestPickDecisionVersion } from "../../domain/official-best-pick.ts";
 
 import type { InstantWindow, UtcInstant } from "../../domain/calendar.ts";
 import type { FeedQuery } from "../../domain/feed-query.ts";
@@ -39,6 +40,7 @@ export async function projectMatchesForecasts(tx: Prisma.TransactionClient, reco
   for (const record of records) {
     const sealed = frozen.get(record.fixtureId);
     const archived = sealed?.status === "priced" ? toFeaturedLocalDecision(sealed, query.locale) : fallbacks?.get(record.fixtureId);
+    if (sealed?.version === officialBestPickDecisionVersion && sealed.status === "abstained") record.featuredPrediction = null;
     if (archived) {
       record.featuredPrediction = archived;
       if (sealed) record.featuredDecisionFrozen = true;

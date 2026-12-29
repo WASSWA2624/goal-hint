@@ -40,13 +40,25 @@ test("best pick considers only exact current prices and keeps materially higher 
 test("v10 selects the exact maximum across price tiers and preserves v9 replay", () => {
   const rows = [outcome(goals, "over", 0.98, 55), outcome(btts, "yes", 0.9799999999999999, 94)];
   const offers = quotes(book(1, [quote(goals, "over", "1.01"), quote(btts, "yes", "1.10")]));
-  const chosen = decide(rows, offers, v9OfficialBestPickPolicy);
+  const chosen = decide(rows, offers, v9OfficialBestPickPolicy, {}, "local-featured-pre-match-v10");
   assert.deepEqual([chosen.version, chosen.marketKey, chosen.eligibleOutcomes, chosen.policy.probabilityTieTolerance],
     ["local-featured-pre-match-v10", goals, 2, 0]);
   assert.equal(decide([rows[0], outcome(btts, "yes", 0.98, 94)], offers).marketKey, btts);
   assert.equal(officialBestPickDecisionSchema.safeParse({ ...chosen, highestEligibleProbability: 0.99 }).success, false);
   assert.equal(officialBestPickDecisionSchema.safeParse({ ...chosen, version: "local-featured-pre-match-v9" }).success, false);
   assert.equal(decide(rows, offers, v9OfficialBestPickPolicy, {}, "local-featured-pre-match-v9").marketKey, btts);
+});
+
+test("v11 ranks only qualified priced outcomes by conservative probability", () => {
+  const rows = [outcome(goals, "over", .97), outcome(btts, "yes", .93)];
+  const offers = quotes(book(1, [quote(goals, "over", "1.10"), quote(btts, "yes", "1.20")]));
+  const safety = new Map([[goals + "/over", .81], [btts + "/yes", .90]]);
+  const result = decide(rows, offers, undefined, { safety });
+  assert.equal(result.version, "local-featured-pre-match-v11");
+  assert.equal(result.marketKey, btts);
+  assert.equal(result.probability, .93);
+  safety.clear();
+  assert.equal(decide(rows, offers, undefined, { safety }).status, "abstained");
 });
 
 test("the v9 close-probability band is anchored to the maximum before confidence and price decide", () => {

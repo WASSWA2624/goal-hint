@@ -76,14 +76,14 @@ test('only regulation evidence settles; void and cancelled outcomes never invent
   }
 });
 
-test('a verified losing leg settles the original whole-slip loss while other legs remain unavailable', () => {
+test('an unavailable leg defers a whole-slip loss', () => {
   const candidates = [shadowCandidate('a', '2.50'), shadowCandidate('b', '2.00', 0.7)];
   const slip = selectShadowSlips({ candidates, model: shadowModel(candidates, [shadowStudy(candidates)]), asOf: shadowAt,
     maximumFixtureExposure: 2 }).bands[1].slips[0];
   const original = captureShadowSlipForEvaluation({ id: 'pair', mode: 'synthetic', capturedAt: shadowAt, evidenceCutoffAt: shadowAt - 1000,
     modelVersion: 'synthetic-v1', evidenceReference: 'synthetic-original', band: '5-10', slip,
     oddsObservedAt: [shadowAt - 2000, shadowAt - 2000] });
-  assert.equal(evaluateShadowSlips({ captures: [original], results: [result(original, 'finished-regulation', 0, 1)], asOf }).overall.lost, 1);
+  assert.equal(evaluateShadowSlips({ captures: [original], results: [result(original, 'finished-regulation', 0, 1)], asOf }).overall.unavailable, 1);
 });
 
 test('seals, pre-cutoff timestamps and original quote arithmetic reject changed history', () => {

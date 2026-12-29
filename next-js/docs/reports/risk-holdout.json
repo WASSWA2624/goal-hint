@@ -1,0 +1,3457 @@
+{
+  "offers": 526,
+  "baselineReplay": {
+    "n": 45,
+    "wins": 9,
+    "accuracy": 0.2,
+    "predicted": 0.18066,
+    "brier": 0.10626,
+    "logLoss": 0.32856,
+    "maxLosses": 17,
+    "interval": {
+      "lower": 0.10896004402509006,
+      "upper": 0.3382325131392944
+    },
+    "roi": -0.36333
+  },
+  "riskReplay": {
+    "n": 0,
+    "wins": 0,
+    "accuracy": null,
+    "predicted": null,
+    "brier": null,
+    "logLoss": null,
+    "maxLosses": 0,
+    "interval": null,
+    "roi": null
+  },
+  "fixtures": 952,
+  "trainingCells": 608,
+  "all": {
+    "n": 59024,
+    "wins": 26656,
+    "accuracy": 0.45161,
+    "predicted": 0.45161,
+    "brier": 0.12819,
+    "logLoss": 0.39279,
+    "maxLosses": 5,
+    "interval": {
+      "lower": 0.4476013390017116,
+      "upper": 0.4556307656260137
+    },
+    "roi": null
+  },
+  "eligible": {
+    "n": 12486,
+    "wins": 11956,
+    "accuracy": 0.95755,
+    "predicted": 0.96057,
+    "brier": 0.03847,
+    "logLoss": 0.14975,
+    "maxLosses": 5,
+    "interval": {
+      "lower": 0.9538731466245713,
+      "upper": 0.960950304779328
+    },
+    "roi": null
+  },
+  "strongest": {
+    "n": 951,
+    "wins": 951,
+    "accuracy": 1,
+    "predicted": 0.99952,
+    "brier": 0,
+    "logLoss": 0.00048,
+    "maxLosses": 0,
+    "interval": {
+      "lower": 0.9959767148812954,
+      "upper": 0.9999999999999999
+    },
+    "roi": null
+  },
+  "original": {
+    "n": 769,
+    "wins": 734,
+    "accuracy": 0.95449,
+    "predicted": 0.95974,
+    "brier": 0.04101,
+    "logLoss": 0.17293,
+    "maxLosses": 2,
+    "interval": {
+      "lower": 0.9373596712421877,
+      "upper": 0.9670947473605378
+    },
+    "roi": -0.01611
+  },
+  "retained": {
+    "n": 579,
+    "wins": 557,
+    "accuracy": 0.962,
+    "predicted": 0.96283,
+    "brier": 0.0364,
+    "logLoss": 0.16068,
+    "maxLosses": 2,
+    "interval": {
+      "lower": 0.9431406649616549,
+      "upper": 0.9747759696780138
+    },
+    "roi": -0.01048
+  },
+  "slips": {
+    "n": 141,
+    "wins": 27,
+    "accuracy": 0.19149,
+    "predicted": 0.20264,
+    "brier": 0.11691,
+    "logLoss": 0.37331,
+    "maxLosses": 20,
+    "interval": {
+      "lower": 0.1350712947551214,
+      "upper": 0.26427254016523294
+    },
+    "roi": -0.17787
+  },
+  "retainedSlips": {
+    "n": 0,
+    "wins": 0,
+    "accuracy": null,
+    "predicted": null,
+    "brier": null,
+    "logLoss": null,
+    "maxLosses": 0,
+    "interval": null,
+    "roi": null
+  },
+  "replayByOdds": {},
+  "baselineByOdds": {
+    "2–5": {
+      "n": 10,
+      "wins": 6,
+      "accuracy": 0.6,
+      "predicted": 0.50669,
+      "brier": 0.23518,
+      "logLoss": 0.66326,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.3126695474501864,
+        "upper": 0.8318224187964902
+      },
+      "roi": 0.268
+    },
+    "5–10": {
+      "n": 10,
+      "wins": 3,
+      "accuracy": 0.3,
+      "predicted": 0.17675,
+      "brier": 0.23264,
+      "logLoss": 0.68017,
+      "maxLosses": 4,
+      "interval": {
+        "lower": 0.10778928748621183,
+        "upper": 0.6032267800204347
+      },
+      "roi": 0.597
+    },
+    "10–20": {
+      "n": 10,
+      "wins": 0,
+      "accuracy": 0,
+      "predicted": 0.0859,
+      "brier": 0.00848,
+      "logLoss": 0.09048,
+      "maxLosses": 10,
+      "interval": {
+        "lower": 0,
+        "upper": 0.2775401687666166
+      },
+      "roi": -1
+    },
+    "20–50": {
+      "n": 9,
+      "wins": 0,
+      "accuracy": 0,
+      "predicted": 0.03737,
+      "brier": 0.00182,
+      "logLoss": 0.03832,
+      "maxLosses": 9,
+      "interval": {
+        "lower": 0,
+        "upper": 0.2991527535509594
+      },
+      "roi": -1
+    },
+    "50+": {
+      "n": 6,
+      "wins": 0,
+      "accuracy": 0,
+      "predicted": 0.01666,
+      "brier": 0.00037,
+      "logLoss": 0.01685,
+      "maxLosses": 6,
+      "interval": {
+        "lower": 0,
+        "upper": 0.3903430336530645
+      },
+      "roi": -1
+    }
+  },
+  "byMarket": {
+    "both-teams-to-score": {
+      "n": 1904,
+      "wins": 952,
+      "accuracy": 0.5,
+      "predicted": 0.5,
+      "brier": 0.24678,
+      "logLoss": 0.68727,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.4775635098763788,
+        "upper": 0.5224364901236213
+      },
+      "roi": null
+    },
+    "double-chance-total-2.5": {
+      "n": 5712,
+      "wins": 1904,
+      "accuracy": 0.33333,
+      "predicted": 0.33333,
+      "brier": 0.20908,
+      "logLoss": 0.60623,
+      "maxLosses": 6,
+      "interval": {
+        "lower": 0.32122375235305756,
+        "upper": 0.3456669466474186
+      },
+      "roi": null
+    },
+    "result-total-2.5": {
+      "n": 5712,
+      "wins": 952,
+      "accuracy": 0.16667,
+      "predicted": 0.16667,
+      "brier": 0.12856,
+      "logLoss": 0.41548,
+      "maxLosses": 10,
+      "interval": {
+        "lower": 0.15722648686287571,
+        "upper": 0.1765549111380766
+      },
+      "roi": null
+    },
+    "double-chance": {
+      "n": 2856,
+      "wins": 1904,
+      "accuracy": 0.66667,
+      "predicted": 0.66667,
+      "brier": 0.19815,
+      "logLoss": 0.58126,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.6491639169468726,
+        "upper": 0.6837216526594998
+      },
+      "roi": null
+    },
+    "match-result": {
+      "n": 2856,
+      "wins": 952,
+      "accuracy": 0.33333,
+      "predicted": 0.33333,
+      "brier": 0.19815,
+      "logLoss": 0.58126,
+      "maxLosses": 4,
+      "interval": {
+        "lower": 0.31627834734050003,
+        "upper": 0.35083608305312725
+      },
+      "roi": null
+    },
+    "away-goals": {
+      "n": 13328,
+      "wins": 6664,
+      "accuracy": 0.5,
+      "predicted": 0.5,
+      "brier": 0.08183,
+      "logLoss": 0.25842,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.49151247623755256,
+        "upper": 0.5084875237624474
+      },
+      "roi": null
+    },
+    "home-goals": {
+      "n": 13328,
+      "wins": 6664,
+      "accuracy": 0.5,
+      "predicted": 0.5,
+      "brier": 0.09265,
+      "logLoss": 0.29117,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.49151247623755256,
+        "upper": 0.5084875237624474
+      },
+      "roi": null
+    },
+    "total-goals": {
+      "n": 13328,
+      "wins": 6664,
+      "accuracy": 0.5,
+      "predicted": 0.5,
+      "brier": 0.12835,
+      "logLoss": 0.40475,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.49151247623755256,
+        "upper": 0.5084875237624474
+      },
+      "roi": null
+    }
+  },
+  "bySelection": {
+    "no": {
+      "n": 952,
+      "wins": 464,
+      "accuracy": 0.48739,
+      "predicted": 0.51337,
+      "brier": 0.24678,
+      "logLoss": 0.68727,
+      "maxLosses": 10,
+      "interval": {
+        "lower": 0.45575756126037775,
+        "upper": 0.5191336759487999
+      },
+      "roi": null
+    },
+    "yes": {
+      "n": 952,
+      "wins": 488,
+      "accuracy": 0.51261,
+      "predicted": 0.48663,
+      "brier": 0.24678,
+      "logLoss": 0.68727,
+      "maxLosses": 8,
+      "interval": {
+        "lower": 0.48086632405120006,
+        "upper": 0.5442424387396222
+      },
+      "roi": null
+    },
+    "draw-away-over": {
+      "n": 952,
+      "wins": 229,
+      "accuracy": 0.24055,
+      "predicted": 0.23195,
+      "brier": 0.17022,
+      "logLoss": 0.51583,
+      "maxLosses": 23,
+      "interval": {
+        "lower": 0.21447243509789704,
+        "upper": 0.2687055307910117
+      },
+      "roi": null
+    },
+    "draw-away-under": {
+      "n": 952,
+      "wins": 321,
+      "accuracy": 0.33718,
+      "predicted": 0.34705,
+      "brier": 0.21528,
+      "logLoss": 0.62052,
+      "maxLosses": 10,
+      "interval": {
+        "lower": 0.3078616412558325,
+        "upper": 0.3678168393627135
+      },
+      "roi": null
+    },
+    "home-away-over": {
+      "n": 952,
+      "wins": 420,
+      "accuracy": 0.44118,
+      "predicted": 0.42395,
+      "brier": 0.2373,
+      "logLoss": 0.66786,
+      "maxLosses": 9,
+      "interval": {
+        "lower": 0.4099340360418485,
+        "upper": 0.4728917376009809
+      },
+      "roi": null
+    },
+    "home-away-under": {
+      "n": 952,
+      "wins": 291,
+      "accuracy": 0.30567,
+      "predicted": 0.31531,
+      "brier": 0.2111,
+      "logLoss": 0.61353,
+      "maxLosses": 13,
+      "interval": {
+        "lower": 0.27723675826271477,
+        "upper": 0.3356698153787756
+      },
+      "roi": null
+    },
+    "home-draw-over": {
+      "n": 952,
+      "wins": 299,
+      "accuracy": 0.31408,
+      "predicted": 0.29735,
+      "brier": 0.20057,
+      "logLoss": 0.58891,
+      "maxLosses": 13,
+      "interval": {
+        "lower": 0.2853882610463244,
+        "upper": 0.3442574877890474
+      },
+      "roi": null
+    },
+    "home-draw-under": {
+      "n": 952,
+      "wins": 344,
+      "accuracy": 0.36134,
+      "predicted": 0.38439,
+      "brier": 0.22004,
+      "logLoss": 0.63075,
+      "maxLosses": 15,
+      "interval": {
+        "lower": 0.33144180716652266,
+        "upper": 0.39236180213443256
+      },
+      "roi": null
+    },
+    "away-over": {
+      "n": 952,
+      "wins": 175,
+      "accuracy": 0.18382,
+      "predicted": 0.17927,
+      "brier": 0.1367,
+      "logLoss": 0.43383,
+      "maxLosses": 28,
+      "interval": {
+        "lower": 0.16050551833636978,
+        "upper": 0.2096830149938389
+      },
+      "roi": null
+    },
+    "away-under": {
+      "n": 952,
+      "wins": 134,
+      "accuracy": 0.14076,
+      "predicted": 0.13899,
+      "brier": 0.11795,
+      "logLoss": 0.3948,
+      "maxLosses": 30,
+      "interval": {
+        "lower": 0.12010561452017744,
+        "upper": 0.16429464594138857
+      },
+      "roi": null
+    },
+    "draw-over": {
+      "n": 952,
+      "wins": 54,
+      "accuracy": 0.05672,
+      "predicted": 0.05267,
+      "brier": 0.0535,
+      "logLoss": 0.21721,
+      "maxLosses": 58,
+      "interval": {
+        "lower": 0.04373213387362629,
+        "upper": 0.07327637464912475
+      },
+      "roi": null
+    },
+    "draw-under": {
+      "n": 952,
+      "wins": 187,
+      "accuracy": 0.19643,
+      "predicted": 0.20806,
+      "brier": 0.15319,
+      "logLoss": 0.48079,
+      "maxLosses": 31,
+      "interval": {
+        "lower": 0.172432042978255,
+        "upper": 0.22286525314277592
+      },
+      "roi": null
+    },
+    "home-over": {
+      "n": 952,
+      "wins": 245,
+      "accuracy": 0.25735,
+      "predicted": 0.24468,
+      "brier": 0.17632,
+      "logLoss": 0.534,
+      "maxLosses": 16,
+      "interval": {
+        "lower": 0.23059574909000372,
+        "upper": 0.28606056718666795
+      },
+      "roi": null
+    },
+    "home-under": {
+      "n": 952,
+      "wins": 157,
+      "accuracy": 0.16492,
+      "predicted": 0.17633,
+      "brier": 0.13371,
+      "logLoss": 0.43225,
+      "maxLosses": 28,
+      "interval": {
+        "lower": 0.14269756025744668,
+        "upper": 0.18982782888652866
+      },
+      "roi": null
+    },
+    "away-or-draw": {
+      "n": 952,
+      "wins": 550,
+      "accuracy": 0.57773,
+      "predicted": 0.579,
+      "brier": 0.21725,
+      "logLoss": 0.62184,
+      "maxLosses": 10,
+      "interval": {
+        "lower": 0.5461044259158133,
+        "upper": 0.6087329446275903
+      },
+      "roi": null
+    },
+    "home-or-away": {
+      "n": 952,
+      "wins": 711,
+      "accuracy": 0.74685,
+      "predicted": 0.73926,
+      "brier": 0.1847,
+      "logLoss": 0.5539,
+      "maxLosses": 5,
+      "interval": {
+        "lower": 0.7182730593918021,
+        "upper": 0.7734402119284669
+      },
+      "roi": null
+    },
+    "home-or-draw": {
+      "n": 952,
+      "wins": 643,
+      "accuracy": 0.67542,
+      "predicted": 0.68174,
+      "brier": 0.19249,
+      "logLoss": 0.56804,
+      "maxLosses": 5,
+      "interval": {
+        "lower": 0.6450235580609393,
+        "upper": 0.7044067241113371
+      },
+      "roi": null
+    },
+    "away-win": {
+      "n": 952,
+      "wins": 309,
+      "accuracy": 0.32458,
+      "predicted": 0.31826,
+      "brier": 0.19249,
+      "logLoss": 0.56804,
+      "maxLosses": 14,
+      "interval": {
+        "lower": 0.29559327588866297,
+        "upper": 0.3549764419390607
+      },
+      "roi": null
+    },
+    "draw": {
+      "n": 952,
+      "wins": 241,
+      "accuracy": 0.25315,
+      "predicted": 0.26074,
+      "brier": 0.1847,
+      "logLoss": 0.5539,
+      "maxLosses": 23,
+      "interval": {
+        "lower": 0.22655978807153304,
+        "upper": 0.28172694060819786
+      },
+      "roi": null
+    },
+    "home-win": {
+      "n": 952,
+      "wins": 402,
+      "accuracy": 0.42227,
+      "predicted": 0.421,
+      "brier": 0.21725,
+      "logLoss": 0.62184,
+      "maxLosses": 9,
+      "interval": {
+        "lower": 0.39126705537240947,
+        "upper": 0.45389557408418657
+      },
+      "roi": null
+    },
+    "away-over-0.5": {
+      "n": 952,
+      "wins": 660,
+      "accuracy": 0.69328,
+      "predicted": 0.66446,
+      "brier": 0.20074,
+      "logLoss": 0.58705,
+      "maxLosses": 7,
+      "interval": {
+        "lower": 0.6632561080219144,
+        "upper": 0.7217449214373599
+      },
+      "roi": null
+    },
+    "away-under-0.5": {
+      "n": 952,
+      "wins": 292,
+      "accuracy": 0.30672,
+      "predicted": 0.33554,
+      "brier": 0.20074,
+      "logLoss": 0.58705,
+      "maxLosses": 18,
+      "interval": {
+        "lower": 0.27825507856264,
+        "upper": 0.3367438919780855
+      },
+      "roi": null
+    },
+    "away-over-1.5": {
+      "n": 952,
+      "wins": 322,
+      "accuracy": 0.33824,
+      "predicted": 0.32679,
+      "brier": 0.20719,
+      "logLoss": 0.60123,
+      "maxLosses": 14,
+      "interval": {
+        "lower": 0.30888508505438356,
+        "upper": 0.36888579246339753
+      },
+      "roi": null
+    },
+    "away-under-1.5": {
+      "n": 952,
+      "wins": 630,
+      "accuracy": 0.66176,
+      "predicted": 0.67321,
+      "brier": 0.20719,
+      "logLoss": 0.60123,
+      "maxLosses": 5,
+      "interval": {
+        "lower": 0.6311142075366024,
+        "upper": 0.6911149149456163
+      },
+      "roi": null
+    },
+    "away-over-2.5": {
+      "n": 952,
+      "wins": 126,
+      "accuracy": 0.13235,
+      "predicted": 0.13217,
+      "brier": 0.10796,
+      "logLoss": 0.3649,
+      "maxLosses": 33,
+      "interval": {
+        "lower": 0.11229646575175818,
+        "upper": 0.15536461951592634
+      },
+      "roi": null
+    },
+    "away-under-2.5": {
+      "n": 952,
+      "wins": 826,
+      "accuracy": 0.86765,
+      "predicted": 0.86783,
+      "brier": 0.10796,
+      "logLoss": 0.3649,
+      "maxLosses": 3,
+      "interval": {
+        "lower": 0.8446353804840736,
+        "upper": 0.8877035342482418
+      },
+      "roi": null
+    },
+    "away-over-3.5": {
+      "n": 952,
+      "wins": 41,
+      "accuracy": 0.04307,
+      "predicted": 0.04709,
+      "brier": 0.03822,
+      "logLoss": 0.1638,
+      "maxLosses": 136,
+      "interval": {
+        "lower": 0.031903348651609,
+        "upper": 0.0579040001810846
+      },
+      "roi": null
+    },
+    "away-under-3.5": {
+      "n": 952,
+      "wins": 911,
+      "accuracy": 0.95693,
+      "predicted": 0.95291,
+      "brier": 0.03822,
+      "logLoss": 0.1638,
+      "maxLosses": 1,
+      "interval": {
+        "lower": 0.9420959998189155,
+        "upper": 0.968096651348391
+      },
+      "roi": null
+    },
+    "away-over-4.5": {
+      "n": 952,
+      "wins": 14,
+      "accuracy": 0.01471,
+      "predicted": 0.0155,
+      "brier": 0.01436,
+      "logLoss": 0.06622,
+      "maxLosses": 217,
+      "interval": {
+        "lower": 0.008779827626401261,
+        "upper": 0.024532804926942306
+      },
+      "roi": null
+    },
+    "away-under-4.5": {
+      "n": 952,
+      "wins": 938,
+      "accuracy": 0.98529,
+      "predicted": 0.9845,
+      "brier": 0.01436,
+      "logLoss": 0.06622,
+      "maxLosses": 1,
+      "interval": {
+        "lower": 0.9754671950730578,
+        "upper": 0.9912201723735987
+      },
+      "roi": null
+    },
+    "away-over-5.5": {
+      "n": 952,
+      "wins": 4,
+      "accuracy": 0.0042,
+      "predicted": 0.00489,
+      "brier": 0.00424,
+      "logLoss": 0.02418,
+      "maxLosses": 402,
+      "interval": {
+        "lower": 0.0016351016934748929,
+        "upper": 0.0107535618675168
+      },
+      "roi": null
+    },
+    "away-under-5.5": {
+      "n": 952,
+      "wins": 948,
+      "accuracy": 0.9958,
+      "predicted": 0.99511,
+      "brier": 0.00424,
+      "logLoss": 0.02418,
+      "maxLosses": 1,
+      "interval": {
+        "lower": 0.9892464381324831,
+        "upper": 0.9983648983065251
+      },
+      "roi": null
+    },
+    "away-over-6.5": {
+      "n": 952,
+      "wins": 0,
+      "accuracy": 0,
+      "predicted": 0.00152,
+      "brier": 0.00007,
+      "logLoss": 0.00156,
+      "maxLosses": 952,
+      "interval": {
+        "lower": 4.336808689942018e-19,
+        "upper": 0.004019075964050947
+      },
+      "roi": null
+    },
+    "away-under-6.5": {
+      "n": 952,
+      "wins": 952,
+      "accuracy": 1,
+      "predicted": 0.99848,
+      "brier": 0.00007,
+      "logLoss": 0.00156,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.995980924035949,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "home-over-0.5": {
+      "n": 952,
+      "wins": 706,
+      "accuracy": 0.7416,
+      "predicted": 0.72887,
+      "brier": 0.18187,
+      "logLoss": 0.54994,
+      "maxLosses": 4,
+      "interval": {
+        "lower": 0.7128565484355118,
+        "upper": 0.7683947383885812
+      },
+      "roi": null
+    },
+    "home-under-0.5": {
+      "n": 952,
+      "wins": 246,
+      "accuracy": 0.2584,
+      "predicted": 0.27113,
+      "brier": 0.18187,
+      "logLoss": 0.54994,
+      "maxLosses": 18,
+      "interval": {
+        "lower": 0.2316052616114188,
+        "upper": 0.2871434515644882
+      },
+      "roi": null
+    },
+    "home-over-1.5": {
+      "n": 952,
+      "wins": 403,
+      "accuracy": 0.42332,
+      "predicted": 0.40477,
+      "brier": 0.22595,
+      "logLoss": 0.64351,
+      "maxLosses": 10,
+      "interval": {
+        "lower": 0.39230288864646323,
+        "upper": 0.45495213770936804
+      },
+      "roi": null
+    },
+    "home-under-1.5": {
+      "n": 952,
+      "wins": 549,
+      "accuracy": 0.57668,
+      "predicted": 0.59523,
+      "brier": 0.22595,
+      "logLoss": 0.64351,
+      "maxLosses": 10,
+      "interval": {
+        "lower": 0.5450478622906318,
+        "upper": 0.6076971113535368
+      },
+      "roi": null
+    },
+    "home-over-2.5": {
+      "n": 952,
+      "wins": 176,
+      "accuracy": 0.18487,
+      "predicted": 0.18564,
+      "brier": 0.13793,
+      "logLoss": 0.43838,
+      "maxLosses": 23,
+      "interval": {
+        "lower": 0.16149779857258043,
+        "upper": 0.21078313165686344
+      },
+      "roi": null
+    },
+    "home-under-2.5": {
+      "n": 952,
+      "wins": 776,
+      "accuracy": 0.81513,
+      "predicted": 0.81436,
+      "brier": 0.13793,
+      "logLoss": 0.43838,
+      "maxLosses": 5,
+      "interval": {
+        "lower": 0.7892168683431365,
+        "upper": 0.8385022014274196
+      },
+      "roi": null
+    },
+    "home-over-3.5": {
+      "n": 952,
+      "wins": 68,
+      "accuracy": 0.07143,
+      "predicted": 0.07475,
+      "brier": 0.06055,
+      "logLoss": 0.22429,
+      "maxLosses": 76,
+      "interval": {
+        "lower": 0.056733412835181025,
+        "upper": 0.08956865227686261
+      },
+      "roi": null
+    },
+    "home-under-3.5": {
+      "n": 952,
+      "wins": 884,
+      "accuracy": 0.92857,
+      "predicted": 0.92525,
+      "brier": 0.06055,
+      "logLoss": 0.22429,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.9104313477231374,
+        "upper": 0.9432665871648189
+      },
+      "roi": null
+    },
+    "home-over-4.5": {
+      "n": 952,
+      "wins": 31,
+      "accuracy": 0.03256,
+      "predicted": 0.02769,
+      "brier": 0.02851,
+      "logLoss": 0.12026,
+      "maxLosses": 88,
+      "interval": {
+        "lower": 0.023033753061207477,
+        "upper": 0.04584962677913426
+      },
+      "roi": null
+    },
+    "home-under-4.5": {
+      "n": 952,
+      "wins": 921,
+      "accuracy": 0.96744,
+      "predicted": 0.97231,
+      "brier": 0.02851,
+      "logLoss": 0.12026,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.9541503732208657,
+        "upper": 0.9769662469387924
+      },
+      "roi": null
+    },
+    "home-over-5.5": {
+      "n": 952,
+      "wins": 12,
+      "accuracy": 0.01261,
+      "predicted": 0.0098,
+      "brier": 0.01093,
+      "logLoss": 0.04913,
+      "maxLosses": 303,
+      "interval": {
+        "lower": 0.007225033723040599,
+        "upper": 0.021902805031832593
+      },
+      "roi": null
+    },
+    "home-under-5.5": {
+      "n": 952,
+      "wins": 940,
+      "accuracy": 0.98739,
+      "predicted": 0.9902,
+      "brier": 0.01093,
+      "logLoss": 0.04913,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.9780971949681674,
+        "upper": 0.9927749662769594
+      },
+      "roi": null
+    },
+    "home-over-6.5": {
+      "n": 952,
+      "wins": 3,
+      "accuracy": 0.00315,
+      "predicted": 0.00342,
+      "brier": 0.00279,
+      "logLoss": 0.01268,
+      "maxLosses": 653,
+      "interval": {
+        "lower": 0.0010722597765357288,
+        "upper": 0.009224006885220778
+      },
+      "roi": null
+    },
+    "home-under-6.5": {
+      "n": 952,
+      "wins": 949,
+      "accuracy": 0.99685,
+      "predicted": 0.99658,
+      "brier": 0.00279,
+      "logLoss": 0.01268,
+      "maxLosses": 1,
+      "interval": {
+        "lower": 0.9907759931147793,
+        "upper": 0.9989277402234642
+      },
+      "roi": null
+    },
+    "over-0.5": {
+      "n": 952,
+      "wins": 878,
+      "accuracy": 0.92227,
+      "predicted": 0.90669,
+      "brier": 0.06942,
+      "logLoss": 0.26196,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.903512947125216,
+        "upper": 0.9376306063673293
+      },
+      "roi": null
+    },
+    "under-0.5": {
+      "n": 952,
+      "wins": 74,
+      "accuracy": 0.07773,
+      "predicted": 0.09331,
+      "brier": 0.06942,
+      "logLoss": 0.26196,
+      "maxLosses": 62,
+      "interval": {
+        "lower": 0.06236939363267072,
+        "upper": 0.09648705287478407
+      },
+      "roi": null
+    },
+    "over-1.5": {
+      "n": 952,
+      "wins": 706,
+      "accuracy": 0.7416,
+      "predicted": 0.71953,
+      "brier": 0.18736,
+      "logLoss": 0.56339,
+      "maxLosses": 6,
+      "interval": {
+        "lower": 0.7128565484355118,
+        "upper": 0.7683947383885812
+      },
+      "roi": null
+    },
+    "under-1.5": {
+      "n": 952,
+      "wins": 246,
+      "accuracy": 0.2584,
+      "predicted": 0.28047,
+      "brier": 0.18736,
+      "logLoss": 0.56339,
+      "maxLosses": 18,
+      "interval": {
+        "lower": 0.2316052616114188,
+        "upper": 0.2871434515644882
+      },
+      "roi": null
+    },
+    "over-2.5": {
+      "n": 952,
+      "wins": 474,
+      "accuracy": 0.4979,
+      "predicted": 0.47662,
+      "brier": 0.24156,
+      "logLoss": 0.67691,
+      "maxLosses": 8,
+      "interval": {
+        "lower": 0.4662097904949784,
+        "upper": 0.5296054157065512
+      },
+      "roi": null
+    },
+    "under-2.5": {
+      "n": 952,
+      "wins": 478,
+      "accuracy": 0.5021,
+      "predicted": 0.52338,
+      "brier": 0.24156,
+      "logLoss": 0.67691,
+      "maxLosses": 9,
+      "interval": {
+        "lower": 0.47039458429344877,
+        "upper": 0.5337902095050215
+      },
+      "roi": null
+    },
+    "over-3.5": {
+      "n": 952,
+      "wins": 270,
+      "accuracy": 0.28361,
+      "predicted": 0.27578,
+      "brier": 0.19819,
+      "logLoss": 0.58654,
+      "maxLosses": 17,
+      "interval": {
+        "lower": 0.2558939682329167,
+        "upper": 0.31307227052463465
+      },
+      "roi": null
+    },
+    "under-3.5": {
+      "n": 952,
+      "wins": 682,
+      "accuracy": 0.71639,
+      "predicted": 0.72422,
+      "brier": 0.19819,
+      "logLoss": 0.58654,
+      "maxLosses": 6,
+      "interval": {
+        "lower": 0.6869277294753653,
+        "upper": 0.7441060317670833
+      },
+      "roi": null
+    },
+    "over-4.5": {
+      "n": 952,
+      "wins": 142,
+      "accuracy": 0.14916,
+      "predicted": 0.14121,
+      "brier": 0.12029,
+      "logLoss": 0.40005,
+      "maxLosses": 41,
+      "interval": {
+        "lower": 0.12794112005563668,
+        "upper": 0.1731983155998108
+      },
+      "roi": null
+    },
+    "under-4.5": {
+      "n": 952,
+      "wins": 810,
+      "accuracy": 0.85084,
+      "predicted": 0.85879,
+      "brier": 0.12029,
+      "logLoss": 0.40005,
+      "maxLosses": 3,
+      "interval": {
+        "lower": 0.8268016844001892,
+        "upper": 0.8720588799443633
+      },
+      "roi": null
+    },
+    "over-5.5": {
+      "n": 952,
+      "wins": 59,
+      "accuracy": 0.06197,
+      "predicted": 0.06525,
+      "brier": 0.05713,
+      "logLoss": 0.22841,
+      "maxLosses": 96,
+      "interval": {
+        "lower": 0.0483487644807497,
+        "upper": 0.07912172853817727
+      },
+      "roi": null
+    },
+    "under-5.5": {
+      "n": 952,
+      "wins": 893,
+      "accuracy": 0.93803,
+      "predicted": 0.93475,
+      "brier": 0.05713,
+      "logLoss": 0.22841,
+      "maxLosses": 2,
+      "interval": {
+        "lower": 0.9208782714618228,
+        "upper": 0.9516512355192502
+      },
+      "roi": null
+    },
+    "over-6.5": {
+      "n": 952,
+      "wins": 24,
+      "accuracy": 0.02521,
+      "predicted": 0.02767,
+      "brier": 0.02448,
+      "logLoss": 0.11603,
+      "maxLosses": 167,
+      "interval": {
+        "lower": 0.01699860626807447,
+        "upper": 0.037237995277620964
+      },
+      "roi": null
+    },
+    "under-6.5": {
+      "n": 952,
+      "wins": 928,
+      "accuracy": 0.97479,
+      "predicted": 0.97233,
+      "brier": 0.02448,
+      "logLoss": 0.11603,
+      "maxLosses": 1,
+      "interval": {
+        "lower": 0.9627620047223789,
+        "upper": 0.9830013937319254
+      },
+      "roi": null
+    }
+  },
+  "byLeague": {
+    "c19c8397-171a-880a-a50e-4c25056c3148": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99848,
+      "brier": 0,
+      "logLoss": 0.00152,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "3124bbd8-b899-8c6c-8a7f-0db04fe0c3af": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99965,
+      "brier": 0,
+      "logLoss": 0.00035,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "4387a0d8-c76b-8e26-a294-4c457930164e": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99906,
+      "brier": 0,
+      "logLoss": 0.00094,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "4c9994bb-e525-8593-a9a3-f242caedf510": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99977,
+      "brier": 0,
+      "logLoss": 0.00023,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "b2b09a13-52d4-8625-bad6-fb28c5af1061": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99963,
+      "brier": 0,
+      "logLoss": 0.00037,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "4c896a07-65e1-4581-9191-0a2861a39c6e": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99995,
+      "brier": 0,
+      "logLoss": 0.00005,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "4dc20f40-b1ad-8f00-b186-65083f929dd5": {
+      "n": 25,
+      "wins": 25,
+      "accuracy": 1,
+      "predicted": 0.9995,
+      "brier": 0,
+      "logLoss": 0.0005,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8668035060468213,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "3c104341-2323-8e98-a092-e632a4b36562": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 1,
+      "brier": 0,
+      "logLoss": 0,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "6eb50ddc-f467-8064-b500-3c6c0ddb5cc1": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99988,
+      "brier": 0,
+      "logLoss": 0.00012,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "d7922385-5253-83bb-893c-325be79b3152": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99958,
+      "brier": 0,
+      "logLoss": 0.00042,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "795f4743-dabd-866f-9697-708da95a58f0": {
+      "n": 6,
+      "wins": 6,
+      "accuracy": 1,
+      "predicted": 0.99912,
+      "brier": 0,
+      "logLoss": 0.00088,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6096569663469354,
+        "upper": 0.9999999999999999
+      },
+      "roi": null
+    },
+    "0cce6981-5d13-48f6-9b9e-15102c9556f9": {
+      "n": 9,
+      "wins": 9,
+      "accuracy": 1,
+      "predicted": 0.99918,
+      "brier": 0,
+      "logLoss": 0.00082,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7008472464490407,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "f91e8149-fef0-8f4a-b079-7502443ff477": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99994,
+      "brier": 0,
+      "logLoss": 0.00006,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "84eb489d-eb80-8c2c-8c94-5f7927fe77d2": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99908,
+      "brier": 0,
+      "logLoss": 0.00092,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "984fc6d6-e89f-8f88-bb71-562176056fb7": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.9999,
+      "brier": 0,
+      "logLoss": 0.0001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "233c094b-a233-85e4-9eb7-fa1ec78d7003": {
+      "n": 16,
+      "wins": 16,
+      "accuracy": 1,
+      "predicted": 0.99963,
+      "brier": 0,
+      "logLoss": 0.00037,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8063865817272802,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "67a6025e-6a2c-8f0f-9a88-36eb864fedc6": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99983,
+      "brier": 0,
+      "logLoss": 0.00017,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "2eefd4df-7677-887c-b7e7-f1b765632ff4": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99956,
+      "brier": 0,
+      "logLoss": 0.00044,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "36f260d4-406f-8378-8ce2-1cfdc289657c": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99969,
+      "brier": 0,
+      "logLoss": 0.00031,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "10506c49-fc8a-813e-a0f7-437406cf9234": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99996,
+      "brier": 0,
+      "logLoss": 0.00004,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "998f02ae-3427-8676-ac4c-79d73808c11f": {
+      "n": 37,
+      "wins": 37,
+      "accuracy": 1,
+      "predicted": 0.99995,
+      "brier": 0,
+      "logLoss": 0.00005,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.9059390425448564,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "d5957a52-1b5f-8176-81ac-fe2fdeb9fe52": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99999,
+      "brier": 0,
+      "logLoss": 0.00001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "cd37d2a1-7a3d-874b-bfba-0bd5b85781c5": {
+      "n": 13,
+      "wins": 13,
+      "accuracy": 1,
+      "predicted": 0.99989,
+      "brier": 0,
+      "logLoss": 0.00011,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7718981569447083,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "0e7375b7-4a0e-8635-aecb-293349523da0": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99858,
+      "brier": 0,
+      "logLoss": 0.00143,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "68122d87-9084-8f76-bd39-b27e3726f30b": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99985,
+      "brier": 0,
+      "logLoss": 0.00015,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "70ad008c-efd7-895c-8c56-97c8c697792b": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99946,
+      "brier": 0,
+      "logLoss": 0.00054,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "cddc64c8-579e-8c03-bc3f-3520dfd434c6": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.99998,
+      "brier": 0,
+      "logLoss": 0.00002,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "2d0ef577-d4f9-8262-ab3c-7f17f28a4186": {
+      "n": 12,
+      "wins": 12,
+      "accuracy": 1,
+      "predicted": 0.99996,
+      "brier": 0,
+      "logLoss": 0.00004,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7574992425007574,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "08225e0e-6a64-8a59-b60a-776880067f78": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99907,
+      "brier": 0,
+      "logLoss": 0.00094,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "fd9366c0-003f-8632-bb1c-7d2d548b90ce": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99948,
+      "brier": 0,
+      "logLoss": 0.00052,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "48f61709-daf7-8241-9e68-ac13fb13c4a2": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.9999,
+      "brier": 0,
+      "logLoss": 0.0001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "f33f3f6d-a3ac-8732-867e-f4907c4cba45": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.9997,
+      "brier": 0,
+      "logLoss": 0.0003,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "de54a979-3527-8534-ac05-90c6e1848a83": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99961,
+      "brier": 0,
+      "logLoss": 0.00039,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "c8d6aac6-7ae3-89e6-85d0-2d4b3899d302": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99944,
+      "brier": 0,
+      "logLoss": 0.00056,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "320ab930-e1b7-8ab1-a1a2-b540a6c7d68f": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99953,
+      "brier": 0,
+      "logLoss": 0.00047,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "62a144cb-b822-8e75-8887-1bafd9329202": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99626,
+      "brier": 0.00001,
+      "logLoss": 0.00374,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "8871ea6a-4891-8b2d-941a-2b760201b87c": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99926,
+      "brier": 0,
+      "logLoss": 0.00074,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "dc6502b5-4b92-8414-8cc2-ff4214427848": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.9997,
+      "brier": 0,
+      "logLoss": 0.0003,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "8ff76c28-0e51-8a02-980c-0b1a430fec63": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99991,
+      "brier": 0,
+      "logLoss": 0.00009,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "443a739b-06dc-8fbc-9ad9-f6dc21e45c71": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.9996,
+      "brier": 0,
+      "logLoss": 0.0004,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "01ce56f6-6fca-8a9f-b8ef-f7181ad34b81": {
+      "n": 11,
+      "wins": 11,
+      "accuracy": 1,
+      "predicted": 0.99959,
+      "brier": 0,
+      "logLoss": 0.00041,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7411599827511859,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "2b6312f5-65aa-8af0-a2fd-95ca4bbc0be6": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99999,
+      "brier": 0,
+      "logLoss": 0.00001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "9ebbd094-ffa6-8a10-871f-0f024b9c28b6": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99986,
+      "brier": 0,
+      "logLoss": 0.00014,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "d48aea66-4607-8d59-99c4-86add3da55e0": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99973,
+      "brier": 0,
+      "logLoss": 0.00027,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "43aee5e5-b042-88fb-bf49-0ccca6d8bd62": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.9999,
+      "brier": 0,
+      "logLoss": 0.0001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "edab725c-6310-8baf-91cf-5180b1f59caa": {
+      "n": 21,
+      "wins": 21,
+      "accuracy": 1,
+      "predicted": 0.99938,
+      "brier": 0,
+      "logLoss": 0.00062,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8453561767357979,
+        "upper": 0.9999999999999999
+      },
+      "roi": null
+    },
+    "6d650525-0338-8774-b445-c81a82601d6e": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99971,
+      "brier": 0,
+      "logLoss": 0.00029,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "deceae8d-fbec-8a15-866c-fe01e750bd72": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 1,
+      "brier": 0,
+      "logLoss": 0,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "4c65a879-4294-81ef-b1c6-05fa3621ad77": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99991,
+      "brier": 0,
+      "logLoss": 0.00009,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "78376bef-3333-8712-8e7b-831d38c5a0e3": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99994,
+      "brier": 0,
+      "logLoss": 0.00006,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "42dc3a9d-7152-800e-94f7-ce90eff163dd": {
+      "n": 11,
+      "wins": 11,
+      "accuracy": 1,
+      "predicted": 0.99971,
+      "brier": 0,
+      "logLoss": 0.00029,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7411599827511859,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "38e51efd-f0eb-83bb-a2fb-f8222e52667e": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99875,
+      "brier": 0,
+      "logLoss": 0.00125,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "9023aa40-729d-8178-9f7d-7ffbb09d2940": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99998,
+      "brier": 0,
+      "logLoss": 0.00002,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "664f1de6-853f-8757-82ae-3f4753ca320f": {
+      "n": 20,
+      "wins": 20,
+      "accuracy": 1,
+      "predicted": 0.99884,
+      "brier": 0,
+      "logLoss": 0.00116,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8388698745050667,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "5ec7f38d-f0e9-89cb-8e2b-d35abafba0e7": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.9998,
+      "brier": 0,
+      "logLoss": 0.0002,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "b6d4dece-36df-84cd-b4e5-be379bc02754": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99916,
+      "brier": 0,
+      "logLoss": 0.00084,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "26b5dad5-119b-89bf-b473-c0df65645de3": {
+      "n": 11,
+      "wins": 11,
+      "accuracy": 1,
+      "predicted": 0.99912,
+      "brier": 0,
+      "logLoss": 0.00088,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7411599827511859,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "2e887460-b3ac-8a72-a107-7278429dc32b": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.9998,
+      "brier": 0,
+      "logLoss": 0.0002,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "f575cc6b-63ec-8e22-848a-8604376e100b": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99994,
+      "brier": 0,
+      "logLoss": 0.00006,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "12ffa960-a150-884e-9f38-81ba9b0a9830": {
+      "n": 6,
+      "wins": 6,
+      "accuracy": 1,
+      "predicted": 0.99983,
+      "brier": 0,
+      "logLoss": 0.00017,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6096569663469354,
+        "upper": 0.9999999999999999
+      },
+      "roi": null
+    },
+    "59a15fe0-c62e-85b7-b0a4-aabb59284940": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99978,
+      "brier": 0,
+      "logLoss": 0.00022,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "2248e4f5-5ba1-8dde-af05-a0c32f4481cf": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99931,
+      "brier": 0,
+      "logLoss": 0.00069,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "1ee89326-aa88-8578-a263-f969c8223e0c": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.99961,
+      "brier": 0,
+      "logLoss": 0.00039,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "83c69002-134d-8ce4-ac0a-0539c71bc20e": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99996,
+      "brier": 0,
+      "logLoss": 0.00004,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "0d782a78-7f1b-8290-878d-8964a8461ce8": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99989,
+      "brier": 0,
+      "logLoss": 0.00011,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "3e402f22-26e5-84c8-b235-a8e4f7109cee": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 1,
+      "brier": 0,
+      "logLoss": 0,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "f6098d0e-3258-8617-a281-5db8d8533479": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99977,
+      "brier": 0,
+      "logLoss": 0.00023,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "d6f4d5fa-8595-832a-bcfe-ac32fc3b3c0f": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99999,
+      "brier": 0,
+      "logLoss": 0.00001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "b84392a9-07fd-8f13-8979-99b798ad4ea4": {
+      "n": 9,
+      "wins": 9,
+      "accuracy": 1,
+      "predicted": 0.99975,
+      "brier": 0,
+      "logLoss": 0.00025,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7008472464490407,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "38e3a6cb-bd21-8825-936b-978e42bf6c69": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99962,
+      "brier": 0,
+      "logLoss": 0.00038,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "b88d4f08-d559-809b-a20c-79846d98abb7": {
+      "n": 12,
+      "wins": 12,
+      "accuracy": 1,
+      "predicted": 0.99974,
+      "brier": 0,
+      "logLoss": 0.00026,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7574992425007574,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "ec97c163-bf9c-8cfb-a420-0b12ee6e1895": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99913,
+      "brier": 0,
+      "logLoss": 0.00087,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "c72d944b-5b17-8671-b6f6-f9dfa1dc8e6f": {
+      "n": 5,
+      "wins": 5,
+      "accuracy": 1,
+      "predicted": 0.9992,
+      "brier": 0,
+      "logLoss": 0.0008,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5655085052479191,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "1804bc7a-b273-8159-b26e-ddf8ec64a300": {
+      "n": 17,
+      "wins": 17,
+      "accuracy": 1,
+      "predicted": 0.99937,
+      "brier": 0,
+      "logLoss": 0.00063,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8156763396284354,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "5372c2c0-ecfa-85e4-8123-11f86227b047": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99999,
+      "brier": 0,
+      "logLoss": 0.00001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "a6aa3d07-67d4-8268-8dca-bc3c8fbd41f0": {
+      "n": 6,
+      "wins": 6,
+      "accuracy": 1,
+      "predicted": 0.99986,
+      "brier": 0,
+      "logLoss": 0.00014,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6096569663469354,
+        "upper": 0.9999999999999999
+      },
+      "roi": null
+    },
+    "c94359a7-a8d5-8efa-a905-86537b88a4fc": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.99938,
+      "brier": 0,
+      "logLoss": 0.00063,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "853d725f-578c-8320-890a-4c502efe3342": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99984,
+      "brier": 0,
+      "logLoss": 0.00016,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "9c009dc1-7331-8ebd-afbb-2bf3980cca3b": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.99969,
+      "brier": 0,
+      "logLoss": 0.00031,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "7051f8aa-9ce5-826e-80c3-91c129d3bd45": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.99958,
+      "brier": 0,
+      "logLoss": 0.00043,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "fc8a413f-24be-8f6e-8873-2cfcfa467c61": {
+      "n": 15,
+      "wins": 15,
+      "accuracy": 1,
+      "predicted": 0.99995,
+      "brier": 0,
+      "logLoss": 0.00005,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7961107336956521,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "c809f409-af0c-8f93-8b40-8be264d4994a": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99973,
+      "brier": 0,
+      "logLoss": 0.00027,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "c01f6105-c3f8-8ee9-aa84-6bcdc4e9815d": {
+      "n": 9,
+      "wins": 9,
+      "accuracy": 1,
+      "predicted": 0.99877,
+      "brier": 0,
+      "logLoss": 0.00123,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7008472464490407,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "0d1d5129-c0bc-8b7e-ae9a-7ddbb45ddedf": {
+      "n": 11,
+      "wins": 11,
+      "accuracy": 1,
+      "predicted": 0.99997,
+      "brier": 0,
+      "logLoss": 0.00003,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7411599827511859,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "de5b807d-42ed-8d9b-9251-5549ed143cc7": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.9977,
+      "brier": 0.00001,
+      "logLoss": 0.0023,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "c8896cf6-c240-89e8-b883-726078ee53bb": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99972,
+      "brier": 0,
+      "logLoss": 0.00028,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "7cbce84b-387a-8638-a9f6-833af16a3e7c": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99863,
+      "brier": 0,
+      "logLoss": 0.00137,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "b30f2c43-d1ba-880d-b4d0-c419b78d720f": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 1,
+      "brier": 0,
+      "logLoss": 0,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "04393be2-468c-89ab-8b94-b2fd051901d8": {
+      "n": 12,
+      "wins": 12,
+      "accuracy": 1,
+      "predicted": 0.99932,
+      "brier": 0,
+      "logLoss": 0.00068,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7574992425007574,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "c7ef8ceb-3f2d-8cd7-9afa-d9b7c3a8ced8": {
+      "n": 11,
+      "wins": 11,
+      "accuracy": 1,
+      "predicted": 0.99939,
+      "brier": 0,
+      "logLoss": 0.00061,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7411599827511859,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "995dc2c4-857a-8b1a-b704-a3f673354013": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.99996,
+      "brier": 0,
+      "logLoss": 0.00004,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "dc1184cc-2d87-8bf8-911c-9ea8d5db2909": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.99948,
+      "brier": 0,
+      "logLoss": 0.00052,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "9476a0e5-245f-8d2d-95f7-aeb13e5475d4": {
+      "n": 15,
+      "wins": 15,
+      "accuracy": 1,
+      "predicted": 0.99934,
+      "brier": 0,
+      "logLoss": 0.00066,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7961107336956521,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "621648c3-84b3-8fc8-adac-dc14e4a50eb6": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99879,
+      "brier": 0,
+      "logLoss": 0.00121,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "018713f4-5665-83d9-b37e-a68fb59e7b9c": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99705,
+      "brier": 0.00001,
+      "logLoss": 0.00296,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "15fa69b0-149a-8f42-a88d-3e94f76c7301": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99992,
+      "brier": 0,
+      "logLoss": 0.00008,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "0d7944d1-6b0f-8424-afd6-dd2b224075b2": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99964,
+      "brier": 0,
+      "logLoss": 0.00036,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "763cd204-a104-8853-aafa-e0282d6aec3b": {
+      "n": 11,
+      "wins": 11,
+      "accuracy": 1,
+      "predicted": 0.99993,
+      "brier": 0,
+      "logLoss": 0.00007,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7411599827511859,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "ccb6052a-dfa4-8ad7-9d0e-7a740a0ac071": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.99992,
+      "brier": 0,
+      "logLoss": 0.00008,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "6a0d3b8a-24ed-8085-9984-0aa0750c64c2": {
+      "n": 16,
+      "wins": 16,
+      "accuracy": 1,
+      "predicted": 0.9997,
+      "brier": 0,
+      "logLoss": 0.0003,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8063865817272802,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "3268c89c-815b-88b1-8687-bfa1e57b058e": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99992,
+      "brier": 0,
+      "logLoss": 0.00008,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "82d2fbfc-9591-804c-ac47-8b7f4ec176bf": {
+      "n": 3,
+      "wins": 3,
+      "accuracy": 1,
+      "predicted": 0.99998,
+      "brier": 0,
+      "logLoss": 0.00002,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.43849391955098227,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "9f0bf84b-3929-801d-9e6d-0b79103ff6ed": {
+      "n": 13,
+      "wins": 13,
+      "accuracy": 1,
+      "predicted": 0.9997,
+      "brier": 0,
+      "logLoss": 0.0003,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7718981569447083,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "2bc52012-3e49-85b7-8f0f-e03d1b76401c": {
+      "n": 12,
+      "wins": 12,
+      "accuracy": 1,
+      "predicted": 0.99928,
+      "brier": 0,
+      "logLoss": 0.00072,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7574992425007574,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "d619f1f0-fc53-85b7-bc65-60e0cfadd676": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.9992,
+      "brier": 0,
+      "logLoss": 0.0008,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "8a765ced-158d-8620-a93f-e1473c03b7c1": {
+      "n": 9,
+      "wins": 9,
+      "accuracy": 1,
+      "predicted": 0.9998,
+      "brier": 0,
+      "logLoss": 0.0002,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7008472464490407,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "538646fb-c8f3-8077-b57c-8791405015f3": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.999,
+      "brier": 0,
+      "logLoss": 0.001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "09140572-d14f-81be-a7ff-51f6ce7fde84": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.99998,
+      "brier": 0,
+      "logLoss": 0.00002,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "aebff24e-38eb-85d3-9b25-780292ecde0c": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99982,
+      "brier": 0,
+      "logLoss": 0.00018,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "2a690a18-d9aa-8b60-8146-dbf2d0bf4c04": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.9999,
+      "brier": 0,
+      "logLoss": 0.0001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "52a6d30f-a27a-8d79-aa01-d2b77373a28a": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99959,
+      "brier": 0,
+      "logLoss": 0.00041,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "5f13e366-3757-8983-b545-b5a3b5011bd1": {
+      "n": 1,
+      "wins": 1,
+      "accuracy": 1,
+      "predicted": 0.9998,
+      "brier": 0,
+      "logLoss": 0.0002,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.20654329147389294,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "cd5017c2-c29b-838e-bdb6-9b7ecc0dcda3": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.9999,
+      "brier": 0,
+      "logLoss": 0.0001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "ec2d6282-1eb6-82d6-8a21-b1991b911e81": {
+      "n": 5,
+      "wins": 5,
+      "accuracy": 1,
+      "predicted": 0.9992,
+      "brier": 0,
+      "logLoss": 0.0008,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5655085052479191,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "d8275776-b946-8405-ba6e-f472bc06a3fe": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99985,
+      "brier": 0,
+      "logLoss": 0.00015,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "f236111d-1cde-8cfc-b4c6-37a8ae2f39cc": {
+      "n": 11,
+      "wins": 11,
+      "accuracy": 1,
+      "predicted": 0.99948,
+      "brier": 0,
+      "logLoss": 0.00052,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7411599827511859,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "4bce345e-c42d-8e66-bf16-98f5f2667ad9": {
+      "n": 5,
+      "wins": 5,
+      "accuracy": 1,
+      "predicted": 0.99986,
+      "brier": 0,
+      "logLoss": 0.00014,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5655085052479191,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "b145a0ce-67a1-8587-af7e-466522b73c1a": {
+      "n": 5,
+      "wins": 5,
+      "accuracy": 1,
+      "predicted": 0.99955,
+      "brier": 0,
+      "logLoss": 0.00045,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5655085052479191,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "cee71214-52ae-80b8-8df5-b087800685f7": {
+      "n": 5,
+      "wins": 5,
+      "accuracy": 1,
+      "predicted": 0.99995,
+      "brier": 0,
+      "logLoss": 0.00005,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5655085052479191,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "80d0b341-3af8-83a0-ab8e-df8129b46186": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99836,
+      "brier": 0,
+      "logLoss": 0.00165,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "7b5c309b-f815-81d7-bb08-8aaa0510e24b": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99991,
+      "brier": 0,
+      "logLoss": 0.00009,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "8818575f-35c2-8722-bad9-12f7f682eb9d": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99911,
+      "brier": 0,
+      "logLoss": 0.0009,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "deef0157-ea03-883e-825c-4505f48caae4": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.99954,
+      "brier": 0,
+      "logLoss": 0.00046,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "6be341fd-e8e0-8cb7-8035-bb69e124933a": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.99972,
+      "brier": 0,
+      "logLoss": 0.00028,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "8025d5c7-25c3-8ad1-ba07-574c0c24c073": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99926,
+      "brier": 0,
+      "logLoss": 0.00074,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "7f568af3-ad7c-8e39-ae1f-97c5bc756ff2": {
+      "n": 6,
+      "wins": 6,
+      "accuracy": 1,
+      "predicted": 0.99964,
+      "brier": 0,
+      "logLoss": 0.00036,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6096569663469354,
+        "upper": 0.9999999999999999
+      },
+      "roi": null
+    },
+    "fbfeafc4-5431-88bf-b5f5-180b5963ebe4": {
+      "n": 9,
+      "wins": 9,
+      "accuracy": 1,
+      "predicted": 0.99977,
+      "brier": 0,
+      "logLoss": 0.00023,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7008472464490407,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "a032000c-ce6c-820a-8c0c-b1b51c14ae8c": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99955,
+      "brier": 0,
+      "logLoss": 0.00045,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "dc888aee-9cdc-87e5-b1e9-13915baebeeb": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99874,
+      "brier": 0,
+      "logLoss": 0.00126,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "432a04a0-d278-873e-89c2-dff797ff039e": {
+      "n": 16,
+      "wins": 16,
+      "accuracy": 1,
+      "predicted": 0.99995,
+      "brier": 0,
+      "logLoss": 0.00005,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8063865817272802,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "a40f06ce-d70e-8036-a57e-c51205d91762": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99923,
+      "brier": 0,
+      "logLoss": 0.00077,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "4ac4b2ad-beb9-84f7-b880-57e29ea80be1": {
+      "n": 13,
+      "wins": 13,
+      "accuracy": 1,
+      "predicted": 0.99925,
+      "brier": 0,
+      "logLoss": 0.00075,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7718981569447083,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "a43b3953-fbd1-87c0-9f04-340e5f2c94bd": {
+      "n": 7,
+      "wins": 7,
+      "accuracy": 1,
+      "predicted": 0.99889,
+      "brier": 0,
+      "logLoss": 0.00111,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6456611570247934,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "e1e6e068-1abb-8527-b30a-227f75970e59": {
+      "n": 23,
+      "wins": 23,
+      "accuracy": 1,
+      "predicted": 0.9995,
+      "brier": 0,
+      "logLoss": 0.0005,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8568788745827374,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "b6c29e54-9f8e-858e-bc64-0db475a74d94": {
+      "n": 12,
+      "wins": 12,
+      "accuracy": 1,
+      "predicted": 0.99943,
+      "brier": 0,
+      "logLoss": 0.00057,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7574992425007574,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "df25947e-459e-8722-824b-acf45a7704c2": {
+      "n": 23,
+      "wins": 23,
+      "accuracy": 1,
+      "predicted": 0.99928,
+      "brier": 0,
+      "logLoss": 0.00072,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.8568788745827374,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "ac5f0c55-3bf2-88de-903c-0d6c34267439": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.9982,
+      "brier": 0.00001,
+      "logLoss": 0.00181,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "aecd2425-5fd4-86de-b28b-4737d55bd344": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.99936,
+      "brier": 0,
+      "logLoss": 0.00064,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "836ff904-dc59-8d49-9120-aaf827b69009": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.99993,
+      "brier": 0,
+      "logLoss": 0.00007,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "56556a77-53d9-8343-92e9-3aeb38257588": {
+      "n": 4,
+      "wins": 4,
+      "accuracy": 1,
+      "predicted": 0.99997,
+      "brier": 0,
+      "logLoss": 0.00003,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5100999795960008,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "6e507163-67b5-819b-99c3-3a8b59c45d3e": {
+      "n": 6,
+      "wins": 6,
+      "accuracy": 1,
+      "predicted": 0.99911,
+      "brier": 0,
+      "logLoss": 0.00089,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6096569663469354,
+        "upper": 0.9999999999999999
+      },
+      "roi": null
+    },
+    "64a398a8-1f43-8519-a947-38fe3ccfc013": {
+      "n": 12,
+      "wins": 12,
+      "accuracy": 1,
+      "predicted": 0.99953,
+      "brier": 0,
+      "logLoss": 0.00047,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7574992425007574,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "7783ec99-3f61-8061-8bbe-0fd6e85daf42": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.99966,
+      "brier": 0,
+      "logLoss": 0.00034,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "bd672dad-1dbc-8249-a0f3-9b22a276a4a6": {
+      "n": 5,
+      "wins": 5,
+      "accuracy": 1,
+      "predicted": 0.99983,
+      "brier": 0,
+      "logLoss": 0.00017,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.5655085052479191,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "9fb5e5e3-4665-899b-9017-7aa5c4015787": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.99975,
+      "brier": 0,
+      "logLoss": 0.00025,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "91d1a731-f7fa-858e-aeee-5873c3da3be7": {
+      "n": 8,
+      "wins": 8,
+      "accuracy": 1,
+      "predicted": 0.99999,
+      "brier": 0,
+      "logLoss": 0.00001,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.6755843804891231,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "21d6b423-41a6-4b8f-9117-53d90e2b5ab0": {
+      "n": 2,
+      "wins": 2,
+      "accuracy": 1,
+      "predicted": 0.99955,
+      "brier": 0,
+      "logLoss": 0.00045,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.34237195288961925,
+        "upper": 1
+      },
+      "roi": null
+    },
+    "696b5cbf-7780-83e1-9a09-90700f306a4e": {
+      "n": 10,
+      "wins": 10,
+      "accuracy": 1,
+      "predicted": 0.99864,
+      "brier": 0,
+      "logLoss": 0.00136,
+      "maxLosses": 0,
+      "interval": {
+        "lower": 0.7224598312333834,
+        "upper": 1
+      },
+      "roi": null
+    }
+  },
+  "byVote": {
+    "extreme": {
+      "n": 37112,
+      "wins": 8032,
+      "accuracy": 0.21643,
+      "predicted": 0.21549,
+      "brier": 0.14027,
+      "logLoss": 0.42547,
+      "maxLosses": 27,
+      "interval": {
+        "lower": 0.212265615847367,
+        "upper": 0.22064499340579882
+      },
+      "roi": null
+    },
+    "very high": {
+      "n": 2820,
+      "wins": 1698,
+      "accuracy": 0.60213,
+      "predicted": 0.60245,
+      "brier": 0.23927,
+      "logLoss": 0.67164,
+      "maxLosses": 10,
+      "interval": {
+        "lower": 0.5839350771615378,
+        "upper": 0.6200423697320842
+      },
+      "roi": null
+    },
+    "elevated": {
+      "n": 2255,
+      "wins": 1785,
+      "accuracy": 0.79157,
+      "predicted": 0.77918,
+      "brier": 0.16516,
+      "logLoss": 0.51236,
+      "maxLosses": 5,
+      "interval": {
+        "lower": 0.7743202961590717,
+        "upper": 0.8078365049198531
+      },
+      "roi": null
+    },
+    "moderate": {
+      "n": 1312,
+      "wins": 1082,
+      "accuracy": 0.8247,
+      "predicted": 0.83377,
+      "brier": 0.14478,
+      "logLoss": 0.46559,
+      "maxLosses": 5,
+      "interval": {
+        "lower": 0.8031807028242124,
+        "upper": 0.844313646039663
+      },
+      "roi": null
+    },
+    "high": {
+      "n": 3024,
+      "wins": 2088,
+      "accuracy": 0.69048,
+      "predicted": 0.69477,
+      "brier": 0.21269,
+      "logLoss": 0.61615,
+      "maxLosses": 5,
+      "interval": {
+        "lower": 0.6737658856014991,
+        "upper": 0.7067031587500944
+      },
+      "roi": null
+    },
+    "low": {
+      "n": 1965,
+      "wins": 1786,
+      "accuracy": 0.90891,
+      "predicted": 0.91142,
+      "brier": 0.08212,
+      "logLoss": 0.30068,
+      "maxLosses": 3,
+      "interval": {
+        "lower": 0.8953726915973811,
+        "upper": 0.9208433005880746
+      },
+      "roi": null
+    },
+    "extremely low": {
+      "n": 7629,
+      "wins": 7538,
+      "accuracy": 0.98807,
+      "predicted": 0.99004,
+      "brier": 0.01162,
+      "logLoss": 0.05729,
+      "maxLosses": 3,
+      "interval": {
+        "lower": 0.9853782952954624,
+        "upper": 0.9902740751140062
+      },
+      "roi": null
+    },
+    "relatively low": {
+      "n": 1150,
+      "wins": 980,
+      "accuracy": 0.85217,
+      "predicted": 0.86064,
+      "brier": 0.12614,
+      "logLoss": 0.42047,
+      "maxLosses": 6,
+      "interval": {
+        "lower": 0.8304881923519682,
+        "upper": 0.8715145782189662
+      },
+      "roi": null
+    },
+    "very low": {
+      "n": 1757,
+      "wins": 1667,
+      "accuracy": 0.94878,
+      "predicted": 0.95283,
+      "brier": 0.04862,
+      "logLoss": 0.20447,
+      "maxLosses": 5,
+      "interval": {
+        "lower": 0.9374537325127862,
+        "upper": 0.9581407377677885
+      },
+      "roi": null
+    }
+  },
+  "byOdds": {
+    "2–5": {
+      "n": 43,
+      "wins": 21,
+      "accuracy": 0.48837,
+      "predicted": 0.465,
+      "brier": 0.24202,
+      "logLoss": 0.67698,
+      "maxLosses": 4,
+      "interval": {
+        "lower": 0.34617209277756,
+        "upper": 0.6324793623392592
+      },
+      "roi": 0.01279
+    },
+    "5–10": {
+      "n": 36,
+      "wins": 3,
+      "accuracy": 0.08333,
+      "predicted": 0.15656,
+      "brier": 0.08899,
+      "logLoss": 0.33534,
+      "maxLosses": 13,
+      "interval": {
+        "lower": 0.0287480892712918,
+        "upper": 0.21827010276918848
+      },
+      "roi": -0.52611
+    },
+    "50+": {
+      "n": 15,
+      "wins": 0,
+      "accuracy": 0,
+      "predicted": 0.01561,
+      "brier": 0.00036,
+      "logLoss": 0.01579,
+      "maxLosses": 15,
+      "interval": {
+        "lower": 0,
+        "upper": 0.20388926630434784
+      },
+      "roi": -1
+    },
+    "10–20": {
+      "n": 28,
+      "wins": 1,
+      "accuracy": 0.03571,
+      "predicted": 0.07082,
+      "brier": 0.03719,
+      "logLoss": 0.16766,
+      "maxLosses": 23,
+      "interval": {
+        "lower": 0.00633235649754188,
+        "upper": 0.17712576118498663
+      },
+      "roi": -0.60071
+    },
+    "20–50": {
+      "n": 19,
+      "wins": 2,
+      "accuracy": 0.10526,
+      "predicted": 0.03813,
+      "brier": 0.09611,
+      "logLoss": 0.34329,
+      "maxLosses": 9,
+      "interval": {
+        "lower": 0.029357941395096593,
+        "upper": 0.313945504948417
+      },
+      "roi": 1.32263
+    }
+  },
+  "retainedByOdds": {}
+}

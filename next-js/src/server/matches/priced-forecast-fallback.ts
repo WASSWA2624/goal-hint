@@ -1,4 +1,5 @@
 import "server-only";
+import { officialBestPickDecisionVersion } from "../../domain/official-best-pick.ts";
 
 import { getPublicationDeadline, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import { featuredPredictionSchema, type FeaturedPrediction } from "../../domain/extended-markets.ts";
@@ -120,9 +121,11 @@ export async function readPricedForecastFallbacks(tx: Tx, fixtureIds: readonly s
       readOfficialFeaturedDecisions(tx, open.map(({ revisionId }) => revisionId), asOf),
       readFrozenLocalFeaturedPicks(tx, closed.map(({ fixtureId }) => fixtureId)),
     ]);
-    const current = open.flatMap(row => official.get(row.revisionId)?.status === "priced" ? [] :
+    const current = open.flatMap(row => official.get(row.revisionId)?.status === "priced" ||
+      official.get(row.revisionId)?.version === officialBestPickDecisionVersion ? [] :
       [{ ...row, kickoffAt: row.kickoff.getTime(), decisionAt: asOf }]);
-    const archived = await readArchivedOccurrences(tx, closed.filter(({ fixtureId }) => frozen.get(fixtureId)?.status !== "priced"), asOf);
+    const archived = await readArchivedOccurrences(tx, closed.filter(({ fixtureId }) => frozen.get(fixtureId)?.status !== "priced" &&
+      frozen.get(fixtureId)?.version !== officialBestPickDecisionVersion), asOf);
     const [currentQuotes, archivedQuotes] = await Promise.all([
       storedCurrentBookmakerQuotes(tx, current, asOf, localFeaturedBookmakerBetIds),
       storedArchivedFallbackBookmakerQuotes(tx, archived, asOf),

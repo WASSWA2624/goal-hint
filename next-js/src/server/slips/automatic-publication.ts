@@ -1,4 +1,5 @@
 import "server-only";
+import { auditRisk, readRiskPolicy, slipRiskContext, type SlipRisk } from "../risk/risk-service.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { automaticBestSlipBandLimit, automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
@@ -63,7 +64,7 @@ export async function readPools(database: DatabaseRuntime, plan: { runId: string
 
 /** Fill the band where possible, using the strongest packing first and testing alternatives for unused capacity. */
 export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: number, pool: TargetPool,
-  excluded: ReadonlySet<string>, hasTime: () => boolean, limit = automaticBestSlipBandLimit, retrySearch = false) {
+  excluded: ReadonlySet<string>, hasTime: () => boolean, limit = automaticBestSlipBandLimit, retrySearch = false, risk?: SlipRisk) {
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(day);
   const eligible = pool.selections.filter(pick => pick.bookingQuote?.targetId === pool.target.id &&
     pick.bookingQuote.version === availabilityVersion && pick.bookmaker?.name === pool.target.name && automaticSelectionPrice(pick, at, startInclusive, endExclusive) !== null)
@@ -77,7 +78,7 @@ export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: n
     let previousEnd = -Infinity;
     while (slips.length < capacity && hasTime()) {
       const available = candidates.filter(({ claim }) => !used.has(claim)).map(({ pick }) => pick);
-      const found = selectAutomaticSlip(band, available, pool.target.legLimit, identities, hasTime, previousEnd, nodeLimit);
+      const found = selectAutomaticSlip(band, available, pool.target.legLimit, identities, hasTime, previousEnd, nodeLimit, risk);
       limited ||= found.limited;
       if (!found.slip) break;
       found.slip.selections.forEach(pick => used.add(claimIdentity(pick)));
@@ -101,7 +102,8 @@ export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: n
     visited.add(key);
     pass++;
     const candidate = pack(omit, retrySearch ? 15_000 : 4_000);
-    if (candidate.length > slips.length) slips = candidate;
+    const weaker = risk && slips.some((slip, i) => !candidate[i] || risk.compare(candidate[i], slip) > 0);
+    if (!weaker && candidate.length > slips.length) slips = candidate;
     if (candidate.length && candidate.length + 1 >= slips.length) branch(omit, candidate);
   }
   if (slips.length < capacity && alternatives.length) limited = true;
@@ -151,6 +153,8 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
 }: Readonly<{ preview?: boolean; reconcileFailed?: boolean; book?: typeof bookCandidate;
   append?: ReturnType<typeof createPublishedSlips>["append"] }> = {}): Promise<DailySlipPublicationResult> {
   const { database, day, runId, deadline, now, verifyPublicOdds } = context;
+  const { policy, revision } = await database.query(tx => readRiskPolicy(tx));
+  const assessedAt = now(), risk = slipRiskContext(policy, assessedAt);
   const slot = bestSlipPublicationHour(now());
   const hasTime = () => !context.signal?.aborted && now() < deadline && bestSlipPublicationOpen(day, now()) && verifyPublicOdds();
   const client = preview ? null : automaticProvider(database, day, runId, deadline, { now, signal: context.signal });
@@ -169,6 +173,12 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
       console.warn(JSON.stringify({ event: "automatic-publication", stage: "read-claims", day, runId, band: id, reason: "unavailable" }));
     }
   }
+  const claims = await database.query(tx => tx.automaticPickClaim.findMany({ where: { footballDay: new Date(day) },
+    select: { fixtureId: true } }));
+  const counts = new Map<string, number>();
+  const count = (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
+  claims.forEach(row => count(row.fixtureId));
+  const exhausted = (pick: SlipSelection) => (counts.get(pick.fixtureId) ?? 0) >= policy.maximumRepetition;
   const halted = new Map<number, string>();
   while (hasTime() && queues.some(q => !q.stats.reason)) {
     for (const queue of queues) {
@@ -187,7 +197,8 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
       try {
         if (!saved && queue.capacityHeld) { stats.reason = "band-limit"; continue; }
         if (!saved && !proposals.length) {
-          const chunk = automaticChunk(day, stats.band, now(), pool, excluded, hasTime, remaining, context.retrySearch);
+          pool.selections = pool.selections.filter(pick => !exhausted(pick) && risk.assess(pick).eligible);
+          const chunk = automaticChunk(day, stats.band, now(), pool, excluded, hasTime, remaining, context.retrySearch, risk);
           proposals.push(...chunk.slips);
           stats.searchLimited ||= chunk.limited;
         }
@@ -197,12 +208,14 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
           stats.reason = !hasTime() ? "deadline" : !pool.selections.length ? "exhausted" : stats.searchLimited ? "search-limited" : "no-combination";
           continue;
         }
+        if (!risk.evaluate(slip).eligible || !saved && slip.selections.some(exhausted)) continue;
         const scope = saved?.scope ?? queue.scope;
         const keys = new Set(slip.selections.map(claimIdentity));
         stats.generated++;
         if (!client) {
           // A preview consumes the same shared band capacity without writing claims.
           capacity.set(stats.band, remaining - 1);
+          if (!saved) slip.selections.forEach(p => count(p.fixtureId));
         } else {
           if (!hasTime()) { stats.reason = "deadline"; continue; }
           if (!saved && !reconcileFailed && queue.failed.has(bookingRequest(scope, slip).id)) {
@@ -210,6 +223,7 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
             continue;
           }
           const result = await book(database, scope, slip, client.forTarget(target, callDeadline), deadline, !!saved);
+          if (!saved && (result.status === "verified" || result.status === "pending")) slip.selections.forEach(p => count(p.fixtureId));
           if (result.status === "verified") {
             queue.consecutiveFailures = 0;
             const row = await database.query(tx => tx.automaticBooking.findUnique({ where: { id: result.id }, select: { verifiedAt: true } }));
@@ -249,6 +263,7 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
       }
     }
   }
+  if (!preview) await database.query(tx => auditRisk(tx, "scheduled", runId, revision, assessedAt, risk.report([])));
   const reports = queues.map(({ stats }) => ({ ...stats, reason: stats.reason || "deadline" }));
   if (client) for (const stats of reports) console.info(JSON.stringify({ event: "automatic-publication", day, runId, ...stats, runUsage: client.totals }));
   const stagedBandResults = automaticBestSlipOddsBands.map(({ id: band }) => {

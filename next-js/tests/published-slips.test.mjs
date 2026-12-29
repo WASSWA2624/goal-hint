@@ -288,16 +288,18 @@ test('daily slip performance includes every published slip and updates from orig
   assert.equal(day.slips.find((view) => view.outcome === 'void').status, 'cancelled');
 });
 
-test('a lost leg settles aggregate loss immediately while active selections and quotes stay private', async () => {
+test('a lost leg waits for every result while active selections and quotes stay private', async () => {
   const first = slip(1), second = slip(2);
   const mixed = { ...first, selections: [priceSelection(first.selections[0], '2.00'), priceSelection(second.selections[0], '2.00')] };
   const f = fixture(); f.seed({ slips: [mixed] });
   f.outcomes.set(fixtureId(1), 'lost');
-  assert.deepEqual((await f.store.day(today)).statistics, { total: 1, won: 0, lost: 1, pending: 0, void: 0, cancelled: 0 });
+  assert.deepEqual((await f.store.day(today)).statistics, { total: 1, won: 0, lost: 0, pending: 1, void: 0, cancelled: 0 });
   const history = await f.store.history(query);
-  assert.deepEqual(history.records, []); assert.equal(history.statistics.lost, 1); assert.equal(history.statistics.pending, 0);
+  assert.deepEqual(history.records, []); assert.equal(history.statistics.lost, 0); assert.equal(history.statistics.pending, 1);
   assert.equal(history.statistics.returnsSampleCount, 0); assert.equal(history.statistics.meanQuotedOdds, null);
   assert.doesNotMatch(JSON.stringify(history), /home-win|5\.00|estimatedProbability/);
+  f.outcomes.set(fixtureId(2), 'won');
+  assert.equal((await f.store.day(today)).statistics.lost, 1);
 });
 
 test('supervised release checks again promptly within its window and skips dated forecast exceptions', async () => {

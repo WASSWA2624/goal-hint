@@ -1,4 +1,5 @@
 import "server-only";
+import { readRiskPolicy, slipRiskContext } from "../risk/risk-service.ts";
 import { z } from "zod";
 import { availabilityVersion, targetSchema, type BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { bookmakerBookingCode } from "../../domain/bookmaker-codes.ts";
@@ -194,6 +195,11 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
     }
     // Count in-flight reservations before publications so a concurrent append
     // cannot make a transition invisible to this capacity check.
+    const { policy } = await readRiskPolicy(tx);
+    if (!slipRiskContext(policy, +clock.at).evaluate(slip).eligible) return "stale";
+    const uses = await tx.automaticPickClaim.groupBy({ by: ["fixtureId"], where: { footballDay: new Date(day),
+      fixtureId: { in: ids }, bookingId: { not: id } }, _count: { _all: true } });
+    if (uses.some(row => row._count._all >= policy.maximumRepetition)) return "conflict";
     const heldCount = await tx.automaticBooking.count({ where: { footballDay: new Date(day), oddsBand: { in: automaticStorageBands(band) },
       state: { in: ["reserved", "pending", "verified"] }, id: { not: id } } });
     if (heldCount + await automaticBandPublishedCount(tx, day, band) >= automaticBestSlipBandLimit) return "full";

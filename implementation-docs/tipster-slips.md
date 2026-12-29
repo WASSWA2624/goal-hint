@@ -224,9 +224,8 @@ fixture status, available live or verified regulation scores and crest metadata
 only to authorised selections.
 
 Slip and creator performance comes from the existing result settlement
-function and the immutable published selections. A definitive losing leg loses
-the slip even if another leg is unresolved; otherwise unresolved legs remain
-pending. Void and cancelled legs are neutral beside graded legs; an all-void
+function and the immutable published selections. A slip stays pending while any result is missing, unavailable or
+pending, even after a loss. Once all legs settle, any losing leg loses the slip. Void and cancelled legs are neutral beside graded legs; an all-void
 slip is void, and a slip with only void/cancelled legs is cancelled when any
 leg was cancelled. Win rate uses only won and lost slips. Its period uses the
 last verified settlement time. Average total odds

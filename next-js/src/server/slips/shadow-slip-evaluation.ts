@@ -99,8 +99,7 @@ function outcome(capture: SealedShadowSlipCapture, observations: ReadonlyMap<str
     if (settled.status === "unavailable" || isPlayedFinalStatus(result.context.status) || result.context.status === "unknown") return "unavailable" as const;
     return "pending" as const;
   });
-  // Match the existing aggregate rule: a verified lost leg establishes a loss immediately.
-  return legs.includes("lost") ? "lost" : legs.includes("unavailable") ? "unavailable" : legs.includes("pending") ? "pending"
+  return legs.includes("unavailable") ? "unavailable" : legs.includes("pending") ? "pending" : legs.includes("lost") ? "lost"
     : legs.includes("cancelled") ? "cancelled" : legs.includes("void") ? "void" : "won";
 }
 

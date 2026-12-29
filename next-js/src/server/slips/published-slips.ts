@@ -1,4 +1,5 @@
 import "server-only";
+import { readRiskPolicy, slipRiskContext, auditRisk } from "../risk/risk-service.ts";
 import { visibleBookingScope } from "../../domain/bookmaker-availability.ts";
 import { attachBooking, bookingProof, bookingRequest, type BookingProof } from "./automatic-booking.ts";
 
@@ -408,6 +409,14 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const parent = state.parents.get(publicationId), count = state.counts.get(oddsBand) ?? 0;
           if (state.publishedHours.get(oddsBand)?.has(input.hourAt)) return emptyAppend("already-published");
           if (state.closed.has(oddsBand) || await automaticBandPublishedCount(tx, day, oddsBand) >= automaticBestSlipBandLimit) return emptyAppend("full");
+          const { policy, revision } = await readRiskPolicy(tx);
+          const risk = slipRiskContext(policy, now);
+          const decision = risk.evaluate(proposed);
+          await auditRisk(tx, "publication", booking.requestId, revision, now, risk.report([proposed]));
+          if (!decision.eligible) return emptyAppend("stale");
+          const uses = await tx.automaticPickClaim.groupBy({ by: ["fixtureId"], where: { footballDay: date,
+            fixtureId: { in: fixtureIds } }, _count: { _all: true } });
+          if (uses.some(row => row._count._all > policy.maximumRepetition)) return emptyAppend("stale");
           const bound = await bindForecasts(tx, proposed, now);
           const at = await databaseTime(tx);
           if (!authorized(at)) return emptyAppend("stale");

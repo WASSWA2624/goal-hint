@@ -1,5 +1,7 @@
 # UI implementation
 
+The [risk editor](../next-js/src/components/admin/risk-settings.tsx) in owner Settings saves its own policy revision. Shared slip cards identify Higher risk (20 to below 50 odds) and Speculative (50 or above). Missing or unresolved match settlements keep the overall slip pending.
+
 The local Bookmaker availability selector uses the shared select control in Matches and both Builder modes. Match Details and the manual picker show the last check. Automatic Best Slip cards reuse the existing booking-code action and show a small accessible country or global indicator. Historical cards without recorded scope remain neutral.
 
 ## Application shells and routes

@@ -315,8 +315,8 @@ export function buildDailyBestSlips(day: ReportingDate, band: BestSlipOddsBand, 
 }
 
 export function bestSlipBuilder(model: JointSlipModel) {
-  return ((criteria, records, asOf) => {
-    const result = jointSlipBuilder(model)(criteria, records, asOf);
+  return ((criteria, records, asOf, ranking, options) => {
+    const result = jointSlipBuilder(model)(criteria, records, asOf, ranking, options);
     return { ...result, slips: result.slips.map((slip): BestSlip => ({ ...slip, estimatedProbability: result.jointProbabilities![slip.id]!,
       selections: [...slip.selections].sort((left, right) => right.probability - left.probability || left.fixtureId.localeCompare(right.fixtureId)) })) };
   }) satisfies typeof buildSlips;

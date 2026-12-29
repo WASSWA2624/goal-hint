@@ -1,4 +1,6 @@
 import "server-only";
+import { readRiskPolicy } from "../risk/risk-service.ts";
+import { assessPick } from "../../domain/selection-risk.ts";
 import { bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticSlipMinimumProbability } from "../../domain/best-slips.ts";
 import { outcomeByKey, type BookingTarget } from "../../domain/bookmaker-availability.ts";
@@ -53,6 +55,7 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
     list.push(pick);
     byRevision.set(pick.revisionId, list);
   }
+  const { policy } = await readRiskPolicy(tx);
   const fixtures: Fixture[] = [];
   for (const { record, ref, kickoffAt, revisionId } of current) {
     const { fixtureId } = record;
@@ -71,6 +74,7 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
       if (official && !officialBestPickQuoteIsEligible(offer, at, official.policy)) continue;
       const candidate: Alternative = { ...ref, competition: record.competition, family: item.marketFamily, selection: item.outcome,
         probability: pick.probability, source: "local-engine", offer, ...(pick.confidence !== null && { confidence: pick.confidence }) };
+      if (!assessPick(candidate, policy, at).eligible) continue;
       const revision = revisions.get(revisionId), extension = extensions.get(revisionId);
       if (qualifiedEditorialSlipRevision(candidate, revision, extension, at) &&
         slipRevisionMatches(candidate, revision ?? null, extension, at, { editorial: true })) alternatives.set(key, candidate);

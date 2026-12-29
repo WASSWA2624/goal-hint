@@ -1,4 +1,7 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
+import { builderRisk, auditRisk } from "../risk/risk-service.ts";
+import type { DatabaseRuntime } from "../database/client.ts";
 
 import { getPublicationDeadline, getReportingDate, utcInstantFromEpochMilliseconds, type Clock } from "../../domain/calendar.ts";
 import { feedQueryRules, getFeedToday, type FeedParameters } from "../../domain/feed-query.ts";
@@ -32,6 +35,7 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
   /** Effective public odds policy. Tests alone override it to exercise priced stored projections. */
   providerOdds?: boolean;
   build?: typeof buildSlips;
+  riskDatabase?: () => DatabaseRuntime;
   recheck?: (slips: readonly BuiltSlip[], asOf: number) => Promise<ReadonlySet<string>>;
   jointModel?: SlipJointModelBinding | (() => SlipJointModelBinding | null) | null;
 }>) {
@@ -153,9 +157,12 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
       const current = records.filter((record) => record.kickoffAt === null || completedAt < getPublicationDeadline(record.kickoffAt));
       if (joint && !approvedSlipJointModel(joint, completedAt)) return { ...base, state: "model-unavailable" };
       readStage = "build";
-      const kickoffPolicy = { chronologicalKickoffs: true };
+      const database = options.riskDatabase?.();
+      const assessment = database && await database.query(tx => builderRisk(tx,
+        current.flatMap(row => row.forecast ? [row.forecast.revisionId] : []), completedAt));
+      const kickoffPolicy = { chronologicalKickoffs: true, ...(assessment && { risk: assessment.risk }) };
       let data = joint ? jointSlipBuilder(joint.model, "exact-odds")(criteria, current, asOf, undefined, kickoffPolicy)
-        : options.build ? options.build(criteria, current, asOf)
+        : options.build ? options.build(criteria, current, asOf, undefined, assessment ? { risk: assessment.risk } : undefined)
         : buildSlips(criteria, current, asOf, undefined, { ...kickoffPolicy, allowPublishedFallback: true, reserveCandidateFixtures: true });
       let checkedAt = completedAt;
       if (options.recheck && data.slips.length) {
@@ -186,6 +193,8 @@ export function createSlipBuildService(options: Readonly<SlipReadSource & {
         || data.slips.some((slip) => slip.selections.some((selection) => returnedAt >= getPublicationDeadline(utcInstantFromEpochMilliseconds(selection.kickoffAt))))) {
         throw new MatchFeedError("unavailable");
       }
+      if (assessment && database) await database.query(tx => auditRisk(tx, "auto-build", randomUUID(), assessment.revision,
+        completedAt, assessment.risk.report(data.slips)));
       const state = data.slips.length > 0 ? "generated" : data.qualifyingMatches > 0 ? "no-combinations"
         : data.excludedMissingOdds > 0 ? "odds-unavailable" : "no-qualifying";
       return { ...base, state,

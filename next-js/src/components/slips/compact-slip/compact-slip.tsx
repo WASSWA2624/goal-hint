@@ -1,5 +1,7 @@
 "use client";
 
+import { slipRiskLabel } from "@/domain/risk-policy";
+
 import { useId, type ReactNode } from "react";
 import styled from "styled-components";
 import Link from "@/components/navigation/navigation-link";
@@ -196,6 +198,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
     data-phone-shareable={nativeDisclosure && action && !inlineAction ? "" : undefined}>
     {showProbability && variant !== "clean-ledger" && <VisuallyHidden id={`${id}-average-note`}>{messages.text("slips.averageHint")}</VisuallyHidden>}
     {!tipsterCardHeader && !desktopBrowse && !(ordinaryTipster && variant === "clean-ledger") && leadingContent}
+    {slipRiskLabel(Number(totalOdds)) && <div data-whole-slip-probability>{slipRiskLabel(Number(totalOdds))}</div>}
     {nativeDisclosure ? <details data-slip-disclosure open={initiallyOpen}>
       {header}
       {content}

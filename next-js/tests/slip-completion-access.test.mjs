@@ -16,7 +16,8 @@ test('an early loss never releases another unfinished original selection', () =>
   const results = [result(0, { regulationHome: 0, regulationAway: 2 }), result(1, {
     completed: false, fixtureCompleted: false, status: 'live', regulationVerified: false,
   })];
-  assert.equal(slipSnapshotOutcome(slip, results), 'lost');
+  assert.equal(slipSnapshotOutcome(slip, results), 'pending');
+  assert.equal(slipSnapshotOutcome(slip, [results[0], result(1)]), 'lost');
   assert.equal(slipCompleted(slip, results), false);
   assert.equal(slipCompleted(slip, [results[0]]), false);
 });
