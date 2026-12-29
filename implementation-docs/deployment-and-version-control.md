@@ -1,5 +1,15 @@
 # Deployment and version control
 
+## 30 December slip coverage release
+
+Staging and production both verified web commit b1cfd353e7d13dd7fcbe7bccd44c055474ec4d7d and Next build pjsttnqCZNaVaXlcuFP17. The same clean archive (SHA-256 da58493391b5fc159c019f310ae71187bceca76d0658be2eebf502a74f06a44b) verified 118 migrations with no schema changes. Chrome recorded zero page errors on both hosts. Staging had no fixtures. Production paged through all 138 matches and showed five slips in the previous day's 5-10 band. The current day had no published slips during preparation.
+
+The worker and publisher passed the isolated launcher test, both client imports, 92 hosted tests, a read-only staging preflight, production access checks and both release pair checks. The production selector moved from 245e30f8 to b1cfd353. The previous worker shut down cleanly, the replacement reported ready at 00:15 Kampala and both pollers reported active. The same preparation job resumed on attempt two. The first reconciliation found 65 fixtures with eligible prices and deferred 23 recent empty responses under the provider cooldown. No provider failures were reported. Early bookmaker discovery and final publication were still pending at verification. Staging provider jobs remain disabled.
+
+The [holdout replay](../next-js/docs/reports/risk-holdout.json) used 536 recorded offers from 92 fixtures on 27-28 December. Using identical inputs and 15,000 search nodes, the prior selector returned zero qualifying slips. The new selector returned two in the 2-5 band. The six-leg slip won and three of four legs on the other slip won. Results matched under the default policy and production revision 4. The latter allows 50 legs. Neither policy changed. The sample cannot establish live coverage, accuracy or profitability.
+
+Lint, type checking, Prisma validation, the theme contract and the standalone build passed. The 198 focused checks and MySQL-backed publication (150), odds (67) and slip (220) suites passed. The full run had 4,030 passes, 57 failures and one skip. All 57 failures reproduced by name in the previous development commit 8208bba3. All eight failing migration tests from the 242 script checks also reproduced there.
+
 ## 29 December selection risk and slip settlement
 
 Staging, then production, activated web commit `245e30f87ea456d01348eb0697c2b904c1b88d3c` with Next build `nDsQGjT_IYUXNWAvwVwkP` from one isolated release archive (SHA-256 `666b2430e219f441578c60c754753496c5b8fd75f32446c9661463d78967dd98`). Both applied the additive `20261229160000_selection_risk` migration and verified 118 migrations. Both web profiles read policy revision zero and the audit table over TLS. Anonymous requests for risk settings received HTTP 401.
