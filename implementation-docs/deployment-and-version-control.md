@@ -1,5 +1,15 @@
 # Deployment and version control
 
+## 29 December selection risk and slip settlement
+
+Staging, then production, activated web commit `245e30f87ea456d01348eb0697c2b904c1b88d3c` with Next build `nDsQGjT_IYUXNWAvwVwkP` from one isolated release archive (SHA-256 `666b2430e219f441578c60c754753496c5b8fd75f32446c9661463d78967dd98`). Both applied the additive `20261229160000_selection_risk` migration and verified 118 migrations. Both web profiles read policy revision zero and the audit table over TLS. Anonymous requests for risk settings received HTTP 401.
+
+Hosted Chrome checks returned zero page errors. Staging had no fixtures. Production paged through 106 matches and 24 pending slips. On production, widths 390 and 1280 in both themes showed equal 28 px header buttons, five Higher risk and three Speculative labels in the first 20 slips, with no horizontal overflow. A simulated owner exercised policy editing locally in both themes. No hosted administrator settings were changed.
+
+The two production service accounts received [policy read and audit insert privileges](../next-js/docs/deployment/selection-risk-grants.sql). The football and publisher packages include the generated Prisma client and use the active dependency and approval directories. Both imports, 43 hosted tests, the launcher fixture, candidate pair, rollback pair and football database checks passed. The previous worker drained before restart. Exactly one replacement ran from `245e30f8` and reported ready at 16:18:10 UTC with history import off. Live result polling completed and the match details poller entered its active state. Staging provider jobs stayed off. The next scheduled forecast and publisher cycle and its risk audit writes remain unverified.
+
+Local lint, typecheck, theme contract, 220 slip tests, 224 targeted checks, 24 completion and shadow tests and 146 publication tests passed. These sets overlap. Two isolated publication tests skipped because the required MySQL binary was unavailable. The publication integration fixture was updated separately to include the new schema, grants and eligible selections. The [historical comparison](prediction-engine.md#historical-comparison) found negative flat-stake returns and no qualifying simulated slips. Empty bands can be expected.
+
 ## 29 December slip filters and header actions
 
 Staging and production activated web commit `fdc5622cb31958333cddc8a6565c63ee39f71680`, Next build `IzZFHqT7yBAE3FHILVKgt`, from the same archive with SHA-256 `a7a7209888823123644892c47f8ebe66a7332c0bf1538cbf3a49d3a6f69ba6a7`. Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate with no page errors. Staging feeds were empty. Production paged Matches from 50 to 106 and Slips from 20 to 24; an anonymous mobile check confirmed populated country and country-scoped league menus and equal-height slip header actions.

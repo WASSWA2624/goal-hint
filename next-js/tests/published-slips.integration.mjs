@@ -73,6 +73,9 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   await root.query(await migration('20261225120000_manage_bet_codes_bookmakers'));
   await root.query(await migration('20261226110000_bookmaker_availability'));
   await root.query(await migration('20261226120000_global_betpawa_registry'));
+  await root.query(await migration('20261229160000_selection_risk'));
+  await root.query("GRANT SELECT ON goal_hint_test.RiskPolicyRevision TO 'paid_application'@'127.0.0.1'");
+  await root.query("GRANT INSERT ON goal_hint_test.SelectionRiskAudit TO 'paid_application'@'127.0.0.1'");
   assert.deepEqual(await root.query('SELECT bodyJson,integrity FROM DailySlipPublication'),before);
   assert.equal((await root.query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('SavedSlip','SavedSlipFixture')")).length,0);
   assert.equal(await database.query(tx=>tx.slipConfiguration.count()),1);
@@ -126,11 +129,13 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   async function verified(selection, code) {
     const quote = { targetId: target.id, version: availabilityVersion, eventKey: 'native-event',
       outcomeKey: selection, checkedAt: decisionAt, expiresAt: kickoffAt, price: '4.00' };
-    const leg = { ...pricedEditorialSelection(1, { kickoffAt, at: decisionAt, ...current, probability: 0.85 }),
+    const market = outcomeBySelection.get('total-goals/' + selection);
+    const base = pricedEditorialSelection(1, { kickoffAt, at: decisionAt, ...current, probability: 0.97 });
+    const leg = { ...base, family: market.marketFamily, confidence: 75,
+      offer: { ...base.offer, betId: market.binding.betId, betName: market.binding.betName, providerSelection: market.binding.label },
       selection, bookmaker: { id: target.id, name: target.name }, bookingQuote: quote };
-    const value = { id: 'verified-' + selection, totalOdds: '4.00', averageProbability: 0.85, oddsBasis: 'bookmaker', selections: [leg] };
+    const value = { id: 'verified-' + selection, totalOdds: '4.00', averageProbability: 0.97, oddsBasis: 'bookmaker', selections: [leg] };
     const { id } = bookingRequest(scope, value), proposal = evidenceSerialize({ scope, slip: value });
-    const market = outcomeBySelection.get('match-result/' + selection);
     await root.query(`INSERT INTO BookmakerAvailability
       (footballDay,targetId,fixtureId,kickoff,version,marketKey,pickKey,status,reason,eventKey,outcomeKey,price,checkedAt,expiresAt)
       VALUES (?,1,?,?,?,?,?,'supported','exact',?,?,?, ?,?)`,
@@ -147,7 +152,7 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
     return { day, oddsBand: scope.band, hourAt: slot.hourAt, commitBefore: slot.nextAt, slip: value, partialCoverage: false,
       searchLimited: false, verifyPublicOdds: () => true, booking: { target, requestId: id, verifiedAt: decisionAt, staged: false, runId } };
   }
-  const first = await verified('home-win','CODE-A'), second = await verified('draw','CODE-B');
+  const first = await verified('under-5.5','CODE-A'), second = await verified('under-6.5','CODE-B');
   await assert.rejects(() => store.append({ ...first, booking: undefined }));
   const raced = await Promise.all([store.append(first), store.append(first)]);
   assert.equal(raced.filter(({ status }) => status === 'published').length, 1, JSON.stringify(raced));
@@ -167,7 +172,8 @@ test('MySQL keeps legacy links and atomically attaches verified country codes wi
   assert.deepEqual((await createPublishedSlips(clockedDatabase, {viewerCountry:'KE'}).day(day)).slips, []);
   assert.equal(await createPublishedSlips(clockedDatabase).byRank(day, 1), null);
   assert.deepEqual((await root.query('SELECT code FROM PublishedSlipBookmakerCode ORDER BY code')).map(row => row.code), ['CODE-A','CODE-B']);
-  const late = await verified('away-win','CODE-C');
+  assert.equal((await root.query("SELECT COUNT(*) AS n FROM SelectionRiskAudit WHERE kind='publication'"))[0].n, 2n);
+  const late = await verified('under-4.5','CODE-C');
   decisionAt = getReportingDayBounds(day).startInclusive + 150 * 60_000;
   assert.equal((await store.append(late)).status, 'stale');
   assert.equal((await root.query('SELECT code FROM PublishedSlipBookmakerCode')).length, 2);
