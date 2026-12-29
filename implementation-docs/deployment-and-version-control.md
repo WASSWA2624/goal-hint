@@ -1,5 +1,11 @@
 # Deployment and version control
 
+## 29 December slip filters and header actions
+
+Staging and production activated web commit `fdc5622cb31958333cddc8a6565c63ee39f71680`, Next build `IzZFHqT7yBAE3FHILVKgt`, from the same archive with SHA-256 `a7a7209888823123644892c47f8ebe66a7332c0bf1538cbf3a49d3a6f69ba6a7`. Both verified the unchanged 117-migration ledger and passed the hosted Chrome feed gate with no page errors. Staging feeds were empty. Production paged Matches from 50 to 106 and Slips from 20 to 24; an anonymous mobile check confirmed populated country and country-scoped league menus and equal-height slip header actions.
+
+Local lint, typecheck, theme contract and all 220 slip tests passed, as did focused filter, kickoff and hosted-gate tests. Fixture browser checks covered both themes, mobile and desktop widths, fine and touch pointers, selector drafts and representative slip audiences. The full unit suite had 4,020 passes, 57 failures and one skip; many failures appear unrelated or based on older expectations. The legacy slip-rendering script also failed an assertion expecting a native disclosure element. Real authenticated hosted workflows, populated staging slips and physical device keyboard behavior were not verified. Windows denied replacement of the default local release ZIP, so the same verified artifact was built in an isolated worktree for both deployments.
+
 ## 29 December previous-day slips fallback
 
 Staging and production activated web commit `0f68c309a45d2a6934939b05167a068c9a223f93`, build `B3DP2-BxsLfp4VGo4Ep18`, from archive SHA-256 `3d337186296d20e9b0f7bcebc9ef68f0037c07a3a3e1037ff4b71130c0f56cb7`. Both verified all 117 migrations and passed the hosted Chrome feed checks without page errors. Production showed 73 slips in the default feed and paged from 20 to 60.
