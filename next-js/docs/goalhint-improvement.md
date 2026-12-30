@@ -2,7 +2,7 @@
 
 ## Baseline at 12d0e96c
 
-The unmodified local regression selection passed 303 tests. Development has odds import, targeted refresh, Dixon–Coles and the pre-match batch off. Production settings and saved production policies were not accessed. Paths below are relative to src unless stated.
+The unmodified local regression selection passed 303 tests. Development has odds import, targeted refresh, Dixon–Coles and the pre-match batch off. The baseline used local settings only. The later deployment check read the production policy and verified its revision. Paths below are relative to src unless stated.
 
 | Prompt area | Status before edits | Evidence and differences |
 | --- | --- | --- |
@@ -45,6 +45,12 @@ The unmodified local regression selection passed 303 tests. Development has odds
 | Net return per flat unit on those picks | −0.04509 | −0.01636 |
 
 The screen removed 2,190 picks on margin, 200 on form and 276 on missing context. No 90%+ observations qualified at exactly 2 or 5. Their simple break-even rates are 50% and 20%. Both policies produced zero qualifying slips in all five bands within the publication window on all nine days. No slip win rate, uncertainty, losing streak, spread, diversity or return is estimable. Provider calls in replay were zero. Historical provider costs are unavailable. The reduced coverage and different selected samples preclude claims of improvement.
+
+## Release checks for 1a18941a
+
+- Node 24.18.1 passed type checking, lint with zero warnings, the shared theme contract, database validation and the clean standalone Next.js build. All 69 tests in the final booking, worker settings, runtime policy and admin routes selection passed, including isolated MySQL.
+- The full Node suite passed 4,044 tests, skipped one and failed 56. The same 56 failure names reproduced on the original commit across the affected test files. The script suite passed 239 of 242. All three failures reproduced against the baseline. One check flagged a historical single-statement trigger. Two historical checkout overlay checks compare raw file hashes on Windows. The hosted migration tool accepts both LF and CRLF checksums.
+- The mocked browser ran 70 view, theme and width combinations with no horizontal overflow. It captured 20 reference screenshots for existing views and 70 after the change. The new owner views have no prior equivalents. Hosted Chrome checks opened Filters, expanded Odds and cancelled on both sites in light mode at 390 px and dark mode at 320 px. The footer stayed visible and horizontal overflow was zero. An early click during page startup timed out before the dialog opened. The successful checks waited for the live React control. The local evidence archive at `output/playwright/goalhint-1a18941a-evidence.zip` includes 94 screenshots and the release file list.
 
 ## Verification scope and remaining work
 

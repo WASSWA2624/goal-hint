@@ -4,7 +4,9 @@
 
 [AI configuration](../next-js/docs/slip-ai.md) controls grouped review and proposal stages, verified model choices, prompt, limits, billing calendar and country overrides. The publisher reloads revisions at dispatch boundaries. This integration uses a separate disabled-by-default key and usage ledger. It adds no new cron schedule and makes no retrieval calls. Provider Batch is incompatible with the active deadline.
 
-## Worker management in local source
+## Worker management
+
+The 30 December [deployment](deployment-and-version-control.md#30-december-contextual-risk-and-worker-settings-release) enabled worker settings, regional pricing and contextual risk on both sites. The production football worker and stored publisher use `1a18941a` with the same switches. The worker reported ready at 23:39 Kampala. After the launch check, the temporary supervisor drained and exited. The 23:45 cron run started one worker with both pollers. Result polling completed. The initial in-play odds update reported partial coverage. The next ordinary publication cycle was still pending.
 
 [Owner settings](../next-js/src/app/api/admin/workers/route.ts) expose verified targets, counts, caps, overlap, tie tolerance and five odds bands. POST compares the revision under the allocation lock and audits the previous and current values. Preview uses stored data only. The new table and grants are required for the panel. `GOAL_HINT_WORKER_SETTINGS=true` applies saved settings on subsequent planning and rechecks limits before booking and publication. Existing jobs and clocks continue to run. There is no new Run All action, independent schedule editor, country time-zone inheritance or worker notification channel. [Settings and migration](../next-js/docs/goalhint-improvement.md)
 

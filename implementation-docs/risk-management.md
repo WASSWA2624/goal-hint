@@ -2,7 +2,7 @@
 
 ## Optional match context and margin
 
-`GOAL_HINT_CONTEXT_RISK` accepts `off` (default), `shadow` and `enforce`. Shadow records contextual assessments while keeping baseline eligibility. Enforce requires valid evidence on the forecast. Older forecasts without this evidence fail with `missing-context` until replaced normally. No policy revision is seeded or reset.
+`GOAL_HINT_CONTEXT_RISK` accepts `off` (default), `shadow` and `enforce`. Shadow records contextual assessments while keeping baseline eligibility. Enforce requires valid evidence on the forecast. Older forecasts without this evidence fail with `missing-context` until replaced normally. No policy revision is seeded or reset. Staging and production enabled enforcement with `1a18941a`. Production retained saved risk revision 4. [Rollout evidence](deployment-and-version-control.md#30-december-contextual-risk-and-worker-settings-release)
 
 [History aggregation](../next-js/src/server/risk/match-context.ts) uses distinct completed scores available by the forecast cutoff in the same competition, excluding the subject fixture. The Local Engine lookback and decay weight recent games more heavily. Reverse-venue observations get half weight. Direct meetings form a separate group. [Outcome scoring](../next-js/src/domain/match-context.ts) settles each score in the current teams' orientation, so an Over or Under tests the exact threshold against both scoring and conceding histories. The favourite's own attacking record gets more weight for its team-goal line, using the model's home and away win probabilities. Each frequency shrinks toward the calibrated probability by the model's six-match prior.
 
