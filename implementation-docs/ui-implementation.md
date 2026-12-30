@@ -1,6 +1,8 @@
 # UI implementation
 
-The [risk editor](../next-js/src/components/admin/risk-settings.tsx) in owner Settings saves its own policy revision. Shared slip cards identify Higher risk (20 to below 50 odds) and Speculative (50 or above). Missing or unresolved match settlements keep the overall slip pending.
+**Admin → Settings → Risk management** has its own [editor](../next-js/src/components/admin/risk-settings.tsx) and [versioned save](risk-management.md#policy-and-editing). Owners can change limits, expand a market to set a vote floor or exclude picks, and search competitions by country or name. Matching exclusions appear first, followed by up to 50 other matches. **Undo** restores the last saved policy. **Save risk settings** validates the draft and reports the result in the panel. A concurrent edit requires a reload.
+
+The compact slip card uses **Higher risk** from total odds 20 to below 50 and **Speculative** from 50. These labels use the slip's odds. [Individual votes and cumulative risk](risk-management.md#how-a-slip-qualifies) are separate calculations. Both Goal Hint and Tipster slips stay pending until all legs resolve.
 
 The local Bookmaker availability selector uses the shared select control in Matches and both Builder modes. Match Details shows the last check. The manual picker shows only a confirmed exact-pick logo beside the name. Auto Build opens Filters at the chosen setting and stages availability in an anchored searchable menu. Automatic Best Slip cards reuse the existing booking-code action and show a small accessible country or global indicator. Historical cards without recorded scope remain neutral.
 

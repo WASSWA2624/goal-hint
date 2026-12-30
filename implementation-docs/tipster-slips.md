@@ -101,6 +101,8 @@ save or publish through the approved-owner service.
 
 ## Manual publication
 
+A Tipster can start from an [Auto Build result](slip-builder.md#build-flow-and-result-handling) or choose legs in Manual Build. Auto Build applies the [selection risk policy](risk-management.md) at generation. A manual draft follows the Tipster validation and pricing rules below. Publishing a Tipster slip uses the creator's allowance and does not reserve capacity in the five Goal Hint bands.
+
 `/en/builder` shows both tabs and opens Auto Build by default. Registered members can
 edit a slip at `/en/builder?mode=manual`; ordinary accounts save private slips, while
 approved tipsters and allowlisted administrators can save drafts for publication. On first
@@ -223,9 +225,9 @@ independently qualify to view selections. The detail service adds current
 fixture status, available live or verified regulation scores and crest metadata
 only to authorised selections.
 
-Slip and creator performance comes from the existing result settlement
-function and the immutable published selections. A slip stays pending while any result is missing, unavailable or
-pending, even after a loss. Once all legs settle, any losing leg loses the slip. Void and cancelled legs are neutral beside graded legs; an all-void
+[Tipster settlement](../next-js/src/domain/tipster-slips.ts) uses the immutable published selections. A missing,
+unavailable or pending result keeps the slip
+pending, even after a loss. Once all legs settle, any losing leg loses the slip. A correct pick with only void or cancelled companions wins. The [Goal Hint archive](automatic-slips.md#access-settlement-and-sharing) grades a mix of correct and void legs as void. For Tipsters an all-void
 slip is void, and a slip with only void/cancelled legs is cancelled when any
 leg was cancelled. Win rate uses only won and lost slips. Its period uses the
 last verified settlement time. Average total odds
