@@ -6,7 +6,7 @@ Goal Hint serves a global audience with an English interface for football inform
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | Staging and production serve commit b1cfd353 and Next build pjsttnqCZNaVaXlcuFP17. Both verified 118 migrations and hosted Chrome checks. Staging had no fixtures. Production paged through 138 matches and displayed five historical slips in the tested band. [Release evidence](../implementation-docs/deployment-and-version-control.md#30-december-slip-coverage-release). |
+| Web | Staging and production serve commit `67c16b55` and Next build `G2k8dWpKz--YoDpwUFFCn`. Both verified 118 migrations and passed hosted Chrome checks. Staging returned empty fixture and slip lists. Production verified a populated Matches feed and three published slips in the qualifying view. [Release evidence](../implementation-docs/deployment-and-version-control.md#30-december-builder-and-slips-release). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production runs the b1cfd353 football worker and matching publisher. The worker resumed overnight preparation at 00:15 Kampala on 30 December, with both pollers active. Early discovery and publication were still pending at verification. Staging provider jobs remain disabled. [Release evidence](../implementation-docs/deployment-and-version-control.md#30-december-slip-coverage-release). |
 

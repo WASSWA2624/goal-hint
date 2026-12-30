@@ -1,5 +1,13 @@
 # Deployment and version control
 
+## 30 December Builder and Slips release
+
+Staging and production verified web commit `67c16b55d409cfaaa5de83ff150041ce9e122ff7` and Next build `G2k8dWpKz--YoDpwUFFCn` from the same ZIP with SHA-256 `78c771a7f468754eeda5ae0b7be01a3b8f9f007dd5cabfc015c7ac745d03ad96`. Both hosts verified all 118 migrations. Staging retained its `noindex` header. The Chrome release checks recorded zero page errors on either host. Staging returned empty fixture and slip lists. Production reported 99 matches in the summary and displayed three slips in the qualifying view. This release was web only. Hosted Builder, Matches and Slips filter interactions passed at 390 and 1280 px in light and dark themes on both hosts. Production also verified that Share and Expand operate independently and have matching 28 px frames with 1 px outlines.
+
+The isolated Chrome fixture exercised Builder at 320, 390 and 1280 px in light and dark themes. It verified draft edits, preset reload, bookmaker scope changes and matched badge heights. Simulated Slips roles covered independent Share and disclosure controls and existing booking actions. The tipster booking dialog had an intermittent focus failure in the combined role run and passed the isolated rerun. The keyboard check used a shortened viewport. Account-dependent actions used fixture data and mocked responses.
+
+Lint, type checking, the theme contract and the standalone build passed. All 220 MySQL-backed Slips tests and all 81 focused filter and bookmaker tests passed. The full suite reported 4,029 passes, 58 failures and one skip before the manual draft template assertion was updated. The 283-test rerun reproduced exactly the same 57 failures as the previous development commit, and the updated draft assertion passed.
+
 ## 30 December slip coverage release
 
 Staging and production both verified web commit b1cfd353e7d13dd7fcbe7bccd44c055474ec4d7d and Next build pjsttnqCZNaVaXlcuFP17. The same clean archive (SHA-256 da58493391b5fc159c019f310ae71187bceca76d0658be2eebf502a74f06a44b) verified 118 migrations with no schema changes. Chrome recorded zero page errors on both hosts. Staging had no fixtures. Production paged through all 138 matches and showed five slips in the previous day's 5-10 band. The current day had no published slips during preparation.
