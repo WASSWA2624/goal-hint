@@ -121,13 +121,13 @@ test("owner sign-out revokes the session or reports failure, clears the cookies 
   assert.equal((await logout(request(ownerRoutes.logout, { method: "POST", headers: { "sec-fetch-site": "cross-site", cookie: `goal-hint-analytics=${token}; goal-hint-member=${token}` } })))
     .status, 403);
   const response = await logout(request(ownerRoutes.logout, { method: "POST", headers: { ...sameSite, cookie: `goal-hint-analytics=${token}; goal-hint-member=${token}` } }));
-  assert.equal(response.status, 303); assert.equal(response.headers.get("location"), "/en/matches");
+  assert.equal(response.status, 303); assert.equal(response.headers.get("location"), "/en/slips");
   assert.match(response.headers.getSetCookie().find(value => value.startsWith("goal-hint-analytics=")), /^goal-hint-analytics=; Path=\/; HttpOnly; SameSite=Strict; Max-Age=0$/);
   assert.deepEqual(calls.logout, [token]);
   assert.deepEqual(calls.verify, [], "The legacy owner session cannot authorize a sign-out audit.");
   assert.deepEqual(events, [{ action: "sign-out", username: "member-admin:00000000-0000-4000-8000-000000000991" }]);
   for (const [label, scripted, cookieValue, next] of [
-    ["a lapsed session", fakeServices(), "s".repeat(43), "/en/matches"], ["no session cookie", fakeServices(), null, "/en/matches"],
+    ["a lapsed session", fakeServices(), "s".repeat(43), "/en/slips"], ["no session cookie", fakeServices(), null, "/en/slips"],
     ["failing storage", fakeServices({ storageDown: true }), token, "/en/account?view=login&status=logout-unconfirmed"],
     ["no owner sign-in", fakeServices({ auth: false }), token, "/en/account?view=login&status=logout-unconfirmed"],
   ]) {

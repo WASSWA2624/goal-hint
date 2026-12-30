@@ -96,7 +96,7 @@ export type SlipBuildResult = Readonly<{
 }>;
 export type SlipRiskRanking = Readonly<{
   assess: (pick: SlipSelection) => { eligible: boolean; conservative: number };
-  evaluate: (slip: BuiltSlip) => { eligible: boolean };
+  evaluate: (slip: BuiltSlip) => { eligible: boolean; preferred?: number };
   compare: (a: BuiltSlip, b: BuiltSlip) => number;
   policy: { maximumRepetition: number; maximumLegs: number; maximumSlipRisk: number };
 }>;

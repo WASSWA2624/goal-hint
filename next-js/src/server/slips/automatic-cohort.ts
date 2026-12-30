@@ -1,9 +1,10 @@
 import "server-only";
+import { activeMappingVersion, contextMode, countryPricingEnabled } from "../risk/rollout.ts";
 import { readRiskPolicy } from "../risk/risk-service.ts";
 import { assessPick } from "../../domain/selection-risk.ts";
 import { bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticSlipMinimumProbability } from "../../domain/best-slips.ts";
-import { availabilityVersion, outcomeByKey, type BookingTarget } from "../../domain/bookmaker-availability.ts";
+import { outcomeByKey, type BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { getPublicationDeadline, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
 import { localFeaturedBookmakerBetIds } from "../../domain/local-featured-decision.ts";
 import type { StoredMatchFeedRecord } from "../../domain/match-feed.ts";
@@ -30,7 +31,7 @@ type Alternative = Omit<SlipSelection, "bookmaker" | "odds" | "oddsBasis">;
 type Fixture = DiscoveryFixture & { alternatives: Map<string, Alternative> };
 export type TargetPool = { target: BookingTarget; selections: SlipSelection[]; partialCoverage: boolean };
 
-async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], at: number, runId?: string) {
+async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly StoredMatchFeedRecord[], at: number, runId?: string, rejected?: Map<string, number>) {
   const current = records.flatMap(record => {
     const { forecast, kickoffAt } = record;
     if (!forecast || kickoffAt === null || !record.cycleId || record.cycle?.state !== "open" ||
@@ -42,12 +43,13 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
   });
   if (!current.length) return [];
   const ids = current.map(item => item.revisionId);
+  const independent = countryPricingEnabled();
   const [picks, revisions, extensions, quotes, decisions] = await Promise.all([
     tx.fixturePickPrediction.findMany({ where: { revisionId: { in: ids }, status: "estimated", probability: { not: null } },
       select: { revisionId: true, marketKey: true, pickKey: true, probability: true, confidence: true, source: true } }),
     storedRevisions(tx, ids), readSlipGoalExtensions(tx, ids),
-    storedCurrentBookmakerQuotes(tx, current.map(item => item.record), at, localFeaturedBookmakerBetIds),
-    runId ? readSlipBatchDecisions(tx, records, runId, at) : readOfficialFeaturedDecisions(tx, ids, at),
+    independent ? undefined : storedCurrentBookmakerQuotes(tx, current.map(item => item.record), at, localFeaturedBookmakerBetIds),
+    independent ? undefined : runId ? readSlipBatchDecisions(tx, records, runId, at) : readOfficialFeaturedDecisions(tx, ids, at),
   ]);
   const byRevision = new Map<string, typeof picks>();
   for (const pick of picks) if (pick.revisionId) {
@@ -56,26 +58,33 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
     byRevision.set(pick.revisionId, list);
   }
   const { policy } = await readRiskPolicy(tx);
+  const mode = contextMode();
   const fixtures: Fixture[] = [];
   for (const { record, ref, kickoffAt, revisionId } of current) {
     const { fixtureId } = record;
     const home = record.homeTeam.name, away = record.awayTeam.name, league = record.competition.name;
-    const prices = quotes.get(fixtureId);
+    const prices = quotes?.get(fixtureId);
     if (!home || !away || !league) continue;
-    const official = decisions.get(revisionId), alternatives = new Map<string, Alternative>();
+    const official = decisions?.get(revisionId), alternatives = new Map<string, Alternative>();
     for (const pick of byRevision.get(revisionId) ?? []) {
       const key = discoveryKey(pick), item = outcomeByKey.get(key);
       if (!item || pick.probability === null) continue;
       const offer = exactOffer(prices, { fixtureId, kickoffAt }, item.marketKey, item.pickKey, at);
-      if (!offer) continue;
+      if (!independent && !offer) continue;
       if (item.legacy && record.forecast?.markets.some(m => m.market.family === item.legacy!.family && m.outcome && m.outcome.status !== "pending")) continue;
       if (!ref || pick.source !== "local-engine" || pick.probability < automaticSlipMinimumProbability || !item.binding ||
-        (runId || official) && official?.status !== "priced") continue;
-      if (official && !officialBestPickQuoteIsEligible(offer, at, official.policy)) continue;
+        !independent && (runId || official) && official?.status !== "priced") continue;
+      if (official && offer && !officialBestPickQuoteIsEligible(offer, at, official.policy)) continue;
       const candidate: Alternative = { ...ref, competition: record.competition, family: item.marketFamily, selection: item.outcome,
-        probability: pick.probability, source: "local-engine", offer, ...(pick.confidence !== null && { confidence: pick.confidence }) };
-      if (!assessPick(candidate, policy, at).eligible) continue;
+        probability: pick.probability, source: "local-engine", ...(offer && { offer }), ...(pick.confidence !== null && { confidence: pick.confidence }) };
       const revision = revisions.get(revisionId), extension = extensions.get(revisionId);
+      const result = revision?.candidate.markets["match-result"];
+      const context = result?.available && result.provenance.kind === "local-engine" ? result.provenance.matchContext : null;
+      const { reason } = assessPick({ ...candidate, ...(mode !== "off" && { context, enforceContext: mode === "enforce" }) }, policy, at);
+      if (reason) {
+        if (rejected) rejected.set(reason, (rejected.get(reason) ?? 0) + 1);
+        continue;
+      }
       if (qualifiedEditorialSlipRevision(candidate, revision, extension, at) &&
         slipRevisionMatches(candidate, revision ?? null, extension, at, { editorial: true })) alternatives.set(key, candidate);
     }
@@ -107,13 +116,12 @@ export async function warmBookmakerDiscovery(context: AutomaticContext) {
       FROM RunFixture r JOIN FootballFixture f ON f.id=r.fixtureId AND f.activeCycleId=r.cycleId AND f.kickoff=r.kickoffAt
       JOIN FootballTeam h ON h.id=f.homeTeamId JOIN FootballTeam a ON a.id=f.awayTeamId
       JOIN FootballSeason s ON s.id=f.seasonId JOIN FootballCompetition c ON c.id=s.competitionId
-      LEFT JOIN FixtureOddsState o ON o.fixtureId=f.id AND o.withdrawnAt IS NULL
       WHERE r.runId=${runId} AND f.status='scheduled' AND f.kickoff>=${new Date(window.startInclusive)}
         AND f.kickoff<${new Date(window.endExclusive)} AND h.name<>'' AND a.name<>'' AND c.name<>''
         AND NOT EXISTS (SELECT 1 FROM BookmakerAvailability av WHERE av.targetId=${target.id}
-          AND av.fixtureId=f.id AND av.kickoff=f.kickoff AND av.version=${availabilityVersion}
-          AND av.footballDay=${new Date(day)})
-      ORDER BY (o.fixtureId IS NOT NULL) DESC, f.kickoff, f.id LIMIT 100`);
+          AND av.fixtureId=f.id AND av.kickoff=f.kickoff AND av.version=${activeMappingVersion()}
+          AND av.footballDay=${new Date(day)} AND av.checkedAt>=${new Date(target.selectedAt ?? 0)})
+      ORDER BY f.kickoff, f.id LIMIT 100`);
     if (!rows.length || !active()) continue;
     catalog ??= await manageBetCodesBookmakers(signal);
     const item = catalog.find(book => book.key === target.providerKey);
@@ -124,13 +132,13 @@ export async function warmBookmakerDiscovery(context: AutomaticContext) {
       const fixtures = rows.slice(start, start + 20).map(row => ({
         ...row, kickoffAt: +row.kickoff, keys: catalogueKeys, priority: new Set<string>(),
       }));
-      checked += await checkpointDiscovery(database, day, target, fixtures, client.forTarget(target), false, now, true);
+      checked += await checkpointDiscovery(database, day, target, fixtures, client.forTarget(target), false, now, true, { runId });
     }
     console.info(JSON.stringify({ event: "automatic-discovery-warmup", day, country: target.country, checked, usage: client.totals }));
   }
 }
 
-export async function discoverPools(context: AutomaticContext): Promise<TargetPool[]> {
+export async function discoverPools(context: AutomaticContext, rejected?: Map<string, number>): Promise<TargetPool[]> {
   const { database, day, runId, now, deadline, competitionIds } = context;
   const targets = (await database.query(tx => bookingTargets(tx))).filter(target => context.targetId === undefined || target.id === context.targetId);
   if (!targets.length) {
@@ -174,11 +182,11 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
     for (let index = 0; index < page.records.length; index += 50) {
       const batch = page.records.slice(index, index + 50).filter(record => !seen.has(record.fixtureId));
       batch.forEach(record => seen.add(record.fixtureId));
-      fixtures.push(...await database.query(tx => forecastFixtures(tx, batch, asOf, context.staged ? runId : undefined)));
+      fixtures.push(...await database.query(tx => forecastFixtures(tx, batch, asOf, context.staged ? runId : undefined, rejected)));
     }
     const pending = await Promise.all(pools.map(async pool => {
       pool.partialCoverage ||= page.partialCoverage;
-      const cached = await database.query(tx => availabilityRows(tx, fixtures, pool.target.id, now()));
+      const cached = await database.query(tx => availabilityRows(tx, fixtures, pool.target.id, now(), pool.target.selectedAt));
       const present = new Set(cached.map(row => quoteKey(row.fixtureId, discoveryKey(row))));
       pool.hits += present.size;
       const missing = (f: Fixture, key: string) => !present.has(quoteKey(f.fixtureId, key));
@@ -192,7 +200,7 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       for (const { pool, work } of pending) {
         if (pool.stop || !hasTime() || work.length <= offset) continue;
         await context.checkpoint?.();
-        try { pool.checked += await checkpointDiscovery(database, day, pool.target, work.slice(offset, offset + 20), pool.call!, pool.resolve, now); }
+        try { pool.checked += await checkpointDiscovery(database, day, pool.target, work.slice(offset, offset + 20), pool.call!, pool.resolve, now, false, { runId }); }
         catch (error) {
           if (!(error instanceof ProviderStop)) throw error;
           pool.partialCoverage = true;
@@ -201,7 +209,7 @@ export async function discoverPools(context: AutomaticContext): Promise<TargetPo
       }
     }
     for (const pool of pools) {
-      const rows = await database.query(tx => availabilityRows(tx, fixtures, pool.target.id, now()));
+      const rows = await database.query(tx => availabilityRows(tx, fixtures, pool.target.id, now(), pool.target.selectedAt));
       const byKey = new Map(rows.map(row => [quoteKey(row.fixtureId, discoveryKey(row)), row]));
       for (const fixture of fixtures) for (const key of fixture.keys) {
         const row = byKey.get(quoteKey(fixture.fixtureId, key)), quote = row && exactBookingQuote(row);

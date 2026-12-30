@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { defaultSlipAi, maxCharge } from "../src/domain/slip-ai.ts";
+import { aiRevision, aiUsage, reserveReview, settleReview } from "../src/server/slips/ai-ledger.ts";
+import { defaultWorkerSettings } from "../src/domain/worker-settings.ts";
+import { readWorkerSettings, lockAllocation, capacityLedger, capacityFor } from "../src/server/slips/worker-settings.ts";
 import { outcomeByKey } from "../src/domain/bookmaker-availability.ts";
 import { checkpointDiscovery, readAvailability } from "../src/server/slips/availability-store.ts";
 import { ProviderStop } from "../src/server/slips/automatic-provider.ts";
@@ -88,4 +92,82 @@ test("isolated MySQL combines discovery, preserves old slots and scopes warmed p
   await root.query("UPDATE BookmakerDefault SET enabled = FALSE WHERE country = 'UG'");
   assert.equal((await lookup("UG")).byFixture.size, 0);
   assert.equal(count, 1);
+
+  await root.query(await readFile(new URL("../prisma/migrations/20261230160000_worker_settings/migration.sql", import.meta.url), "utf8"));
+  await root.query(`CREATE TABLE DailySlipPublication (id CHAR(64) PRIMARY KEY, eatDate DATE, oddsBand VARCHAR(16));
+    CREATE TABLE PublishedSlip (id CHAR(64) PRIMARY KEY, publicationId CHAR(64));
+    INSERT INTO DailySlipPublication VALUES ('p','2026-12-27','1.5-5');
+    INSERT INTO PublishedSlip VALUES ('s1','p'),('s2','p'),('s3','p')`);
+  for (const table of ["WorkerSettingsRevision", "AutomaticBooking", "DailySlipPublication", "PublishedSlip"])
+    await root.query("GRANT SELECT, INSERT ON " + instance.databaseName + "." + table + " TO 'paid_application'@'127.0.0.1'");
+  assert.equal((await database.query(readWorkerSettings)).revision, 0);
+  await root.query("GRANT SELECT, UPDATE ON " + instance.databaseName + ".WorkerSettingsLock TO 'paid_application'@'127.0.0.1'");
+  await root.query("GRANT INSERT ON " + instance.databaseName + ".BookmakerObservation TO 'paid_application'@'127.0.0.1'");
+  process.env.GOAL_HINT_WORKER_SETTINGS = "true";
+  process.env.GOAL_HINT_COUNTRY_PRICING = "true";
+  t.after(() => {
+    delete process.env.GOAL_HINT_WORKER_SETTINGS;
+    delete process.env.GOAL_HINT_COUNTRY_PRICING;
+  });
+  await root.query("UPDATE BookmakerDefault SET enabled=TRUE, updatedAt='2026-12-26 20:00:00' WHERE country='UG'");
+  const [active] = await database.query(tx => bookingTargets(tx));
+  const refresh = (action, delta) => checkpointDiscovery(database, day, active, [match], action, false, () => now + delta,
+    false, { runId: "refresh", refresh: true });
+  await refresh(provider, 0);
+  assert.equal((await lookup("UG", match, now)).byFixture.get(match.fixtureId)[key].price, "2.15");
+  await assert.rejects(refresh(timeout, 1), error => error.reason === "timeout");
+  assert.equal((await lookup("UG", match, now + 1)).byFixture.get(match.fixtureId)[key].price, "2.15");
+  await refresh(unsupported, 2);
+  assert.equal((await lookup("UG", match, now + 2)).byFixture.get(match.fixtureId)[key].status, "unsupported");
+  assert.equal((await root.query("SELECT id FROM BookmakerObservation WHERE runId='refresh'")).length, 3);
+  await root.query("UPDATE BookmakerDefault SET updatedAt='2026-12-26 21:15:01' WHERE country='UG'");
+  assert.equal((await lookup("UG", match, now + 1001)).byFixture.size, 0);
+  await refresh(provider, 1002);
+  assert.equal((await lookup("UG", match, now + 1003)).byFixture.size, 0);
+  const settings = { ...defaultWorkerSettings, daily: 5 };
+  await root.query("INSERT INTO WorkerSettingsRevision (actor,settings) VALUES (?,?)", ["test", JSON.stringify(settings)]);
+  assert.deepEqual(await database.query(readWorkerSettings), { revision: 1, settings });
+  const insert = (tx, id, state, slipId, targetId) => tx.$executeRaw`INSERT INTO AutomaticBooking
+    (id,footballDay,country,oddsBand,targetId,state,createdAt,slipId,seal,runId)
+    VALUES (${id},${day},'UG','1.5-5',${targetId},${state},UTC_TIMESTAMP(),${slipId},'test','run')`;
+  await database.query(tx => insert(tx, "a", "published", "s1", 1));
+  await database.query(tx => insert(tx, "b", "pending", null, 1));
+  const reserve = (id, targetId) => database.transaction(async tx => {
+    await lockAllocation(tx);
+    const ledger = await capacityLedger(tx, new Date(day));
+    if (!capacityFor(settings, ledger, "1.5-5", "UG", "run").remaining) return 0;
+    await delay(20);
+    return insert(tx, id, "reserved", null, targetId);
+  }, { isolationLevel: "ReadCommitted" });
+  assert.deepEqual((await Promise.all([reserve("c", 1), reserve("d", 2)])).sort(), [0,1]);
+  assert.equal(await reserve("e", 2), 0);
+  assert.equal((await database.query(tx => capacityLedger(tx, new Date(day)))).length, 5);
+  assert.equal((await database.query(tx => capacityLedger(tx, new Date("2026-12-28")))).length, 0);
+  await root.query(await readFile(new URL("../prisma/migrations/20261230163000_slip_ai/migration.sql", import.meta.url), "utf8"));
+  for (const table of ["SlipAiRevision", "SlipAiRequest"])
+    await root.query("GRANT SELECT, INSERT, UPDATE ON " + instance.databaseName + "." + table + " TO 'paid_application'@'127.0.0.1'");
+  assert.equal((await database.query(tx => aiRevision(tx))).settings.enabled, false);
+  const ai = { ...defaultSlipAi, enabled: true, concurrency: 2, daily: 1, maxInput: 48000 };
+  assert.ok(maxCharge(ai) > 5_000_000 && maxCharge(ai) < 10_000_000);
+  const save = value => root.query("INSERT INTO SlipAiRevision (actor,settings) VALUES ('test',?)",[JSON.stringify(value)]);
+  await save(ai);
+  const request = (id, country = "UG", revision = 1) => reserveReview(database,
+    { id, country, revision, snapshot: "scope", stage: "both", deadline: Date.now() + 20000 });
+  const pair = await Promise.all([request("ug"), request("ke","KE")]);
+  assert.deepEqual(pair.map(p => p.kind).sort(), ["budget","reserved"]);
+  const winner = pair[0].kind === "reserved" ? "ug" : "ke";
+  const usage = () => database.query(tx => aiUsage(tx, ai.timezone));
+  assert.equal((await usage()).held, maxCharge(ai));
+  const result = { rank: [1], slips: [] };
+  await settleReview(database,winner,ai,"accepted",{ input: 120, output: 20, cached: 10, write: 10, reasoning: 8 },result);
+  assert.equal((await usage()).held, 0);
+  assert.equal((await usage()).daily, 21350);
+  assert.equal((await request(winner,winner.toUpperCase())).kind, "cached");
+  await save({ ...ai, enabled: false });
+  assert.equal((await request("stale")).kind, "disabled");
+  await save({ ...ai, monthly: 0, daily: null });
+  assert.equal((await request("monthly","UG",3)).kind, "budget");
+  await save({ ...ai, daily: null, countries: { UG: { daily: 0 } } });
+  assert.equal((await request("country","UG",4)).kind, "budget");
+  assert.equal((await request("other","KE",4)).kind, "reserved");
 });

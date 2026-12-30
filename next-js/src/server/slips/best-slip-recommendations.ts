@@ -1,4 +1,5 @@
 import "server-only";
+import { countryPricingEnabled, activeMappingVersion } from "../risk/rollout.ts";
 
 import { canonicalSlipOutcome } from "../../domain/slip-markets.ts";
 import { getPublicationDeadline } from "../../domain/calendar.ts";
@@ -196,6 +197,14 @@ export async function lockFeaturedSlipOdds(tx: Prisma.TransactionClient, fixture
 export async function verifyFeaturedSlipOffers(tx: Prisma.TransactionClient, selections: readonly SlipSelection[], at: number,
   readQuotes = storedCurrentBookmakerQuotes, readOfficial = readOfficialFeaturedDecisions, officialFeaturedOnly = false, batchRunId?: string) {
   if (!selections.length) return false;
+  // The caller locks and verifies every exact default quote and binds the current
+  // forecast. Official Best Pick and API reference receipts remain independent.
+  if (countryPricingEnabled() && selections.some(p => p.bookingQuote)) {
+    return selections.every(p => p.source === "local-engine" && !!p.forecast && !!p.bookmaker &&
+      p.bookingQuote?.version === activeMappingVersion() && p.bookingQuote.targetId === p.bookmaker.id &&
+      p.bookingQuote.checkedAt <= at && at < p.bookingQuote.expiresAt && p.bookingQuote.price === p.odds &&
+      !!canonicalSlipOutcome(p.family, p.selection));
+  }
   const ids = [...new Set(selections.map(({ fixtureId }) => fixtureId))];
   const locked = await lockFeaturedSlipOdds(tx, ids);
   if (locked.length !== ids.length) return false;

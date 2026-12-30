@@ -13,7 +13,7 @@ export const availabilityEvidence = z.object({
 export type AvailabilityEvidence = z.infer<typeof availabilityEvidence>;
 export type AvailabilityIndex = Record<string, AvailabilityEvidence>;
 export const targetSchema = z.strictObject({
-  id: z.number().int().positive(), country: z.string().regex(/^(?:[A-Z]{2}|\*)$/u),
+  selectedAt: z.int().nonnegative().optional(), id: z.number().int().positive(), country: z.string().regex(/^(?:[A-Z]{2}|\*)$/u),
   providerKey: z.string().min(1).max(64), bookmakerId: z.uuid(), name: z.string().min(1).max(100),
   legLimit: z.number().int().min(1).max(50), evidence: z.string().regex(/^[a-f0-9]{64}$/u),
 });

@@ -1,4 +1,5 @@
 import "server-only";
+import { countryPricingEnabled } from "../risk/rollout.ts";
 
 import type { Clock } from "../../domain/calendar.ts";
 import { buildSlips, generatedSlipCriteria, type SlipCriteria } from "../../domain/slip-builder.ts";
@@ -18,6 +19,7 @@ export function createStoredSlipBuild({ database, competitionIds, consume, joint
   oddsEnabled?: () => boolean;
 }>) {
   return function readStoredSlipBuild(criteria: SlipCriteria, clock?: Clock, locale = "en", build: typeof buildSlips = buildSlips, viewerCountry: string | null = null) {
+    if (build === buildSlips && countryPricingEnabled()) criteria = { ...criteria, availability: "supported" };
     const providerOdds = oddsEnabled();
     return createSlipBuildService({ riskDatabase: database, ...(clock ? { clock } : {}), ...(build !== buildSlips ? { build } : {
       recheck: (slips, asOf) => currentSlipFixtures(database(), slips, asOf,

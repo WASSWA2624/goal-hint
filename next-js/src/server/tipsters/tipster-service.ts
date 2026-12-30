@@ -8,6 +8,8 @@ import { tipsterPerformanceDateWindow } from "../../domain/tipster-performance-w
 import { slipKickoffIntervalRange } from "../../domain/slip-filter-window.ts";
 import { dateTimeIntervalRange } from "../../domain/date-time.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
+import { activeWorkerSettings } from "../slips/worker-settings.ts";
+import { inWorkerBand } from "../../domain/worker-settings.ts";
 import { bestSlipsBrowseBands } from "../../domain/best-slip-odds-bands.ts";
 import { nextTipsterId } from "../../domain/tipster-id.ts";
 import { settleTipsterSlip as summarizeSlip, tipsterDraftSchema, tipsterApplicationSchema,
@@ -1042,7 +1044,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     const joinedSince = filters.joinedSince ? new Date(filters.joinedSince.length === 10
       ? getReportingDayBounds(parseReportingDate(filters.joinedSince)).startInclusive
       : dateTimeIntervalRange({ from: filters.joinedSince, to: filters.joinedSince }, publicPolicy.reportingTimeZone).window.startInclusive) : undefined;
-    const membershipCutoff = filters.membershipDays === undefined ? undefined : new Date(at - filters.membershipDays * 86_400_000);
+    const joinedEnd = filters.joinedUntil ? dateTimeIntervalRange({ from: filters.joinedUntil, to: filters.joinedUntil },
+      publicPolicy.reportingTimeZone).window.endExclusive - 1 : at;
+    const membershipCutoff = new Date(Math.min(joinedEnd, at - (filters.membershipDays ?? 0) * 86_400_000));
     const like = (value: string, term: string | undefined) => !term || value.toLocaleLowerCase("en").includes(term.toLocaleLowerCase("en"));
     const publication: Prisma.TipsterSlipPublicationWhereInput = {
       publishedAt: { lte: new Date(at) },
@@ -1057,6 +1061,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     };
     return database.transaction(async tx => {
       const settings = await policyFor(tx);
+      const rules = filters.oddsBands?.length ? await activeWorkerSettings(tx) : undefined;
       const rows = await tx.tipsterSlip.findMany({ where: { status: "published", publication: { is: publication },
         profile: { is: { publishingDisabledAt: null, application: { is: { status: "approved" } },
           createdAt: { ...(joinedSince && { gte: joinedSince }), ...(membershipCutoff && { lte: membershipCutoff }) } } } },
@@ -1144,6 +1149,11 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           const totalOdds = odds.total(pub.totalOdds, slipMatches, pub.selectionCount);
           if (!withinTipsterBounds(totalOdds, filters.oddsMin, filters.oddsMax)) continue;
           if (filters.oddsBands?.length && (totalOdds === null || !filters.oddsBands.some(id => {
+            if (rules) {
+              const rule = rules.settings.bands.find(item => item.id === id);
+              const [whole, fraction = ""] = String(totalOdds).split(".");
+              return !!rule && inWorkerBand(rule, BigInt(whole + fraction), 10n ** BigInt(fraction.length));
+            }
             const band = bestSlipsBrowseBands.find(item => item.id === id)!;
             return totalOdds >= band.minimumTotal / 100 && (band.maximumTotal === null || totalOdds < band.maximumTotal / 100);
           }))) continue;

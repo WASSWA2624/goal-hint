@@ -1,0 +1,24 @@
+CREATE TABLE SlipAiRevision (
+  revision INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  actor VARCHAR(64) NOT NULL,
+  createdAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  settings JSON NOT NULL
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+
+CREATE TABLE SlipAiRequest (
+  id CHAR(64) NOT NULL PRIMARY KEY,
+  snapshot CHAR(64) NOT NULL,
+  revision INT UNSIGNED NOT NULL,
+  country CHAR(2) NOT NULL,
+  model VARCHAR(48) NOT NULL,
+  stage VARCHAR(20) NOT NULL,
+  state VARCHAR(20) NOT NULL,
+  createdAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  finishedAt DATETIME(3) NULL,
+  reserved BIGINT UNSIGNED NOT NULL,
+  charged BIGINT UNSIGNED NULL,
+  tokenUsage JSON NULL,
+  resultJson JSON NULL,
+  INDEX SlipAiRequest_spend_idx (createdAt, country),
+  INDEX SlipAiRequest_state_idx (state, createdAt)
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;

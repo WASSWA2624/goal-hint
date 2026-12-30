@@ -1,5 +1,15 @@
 # Automatic slips
 
+## Optional selection and allocation rules
+
+These source changes are off by default. With `GOAL_HINT_COUNTRY_PRICING=true`, [pool construction](../next-js/src/server/slips/automatic-cohort.ts) can use a version 3 verified country quote with no API offer or priced official decision. Forecast identity, probability, risk, permission, occurrence and booking checks still apply. Discovery can start as fixtures become available. Version 3 and proposals with a settings snapshot forbid odds changes. The booking verifier checks each price and reported total against the request. Ambiguous results stay held.
+
+With `GOAL_HINT_WORKER_SETTINGS=true`, [publication](../next-js/src/server/slips/automatic-publication.ts) uses saved enabled ranges, priorities, tolerance and caps. Search applies the [context policy](risk-management.md) when enforced. Alternative packings are bounded and can miss a better allocation. The daily ledger includes outstanding reservations and distinct published rows. The current scope and risk are checked again at reservation and append. A changed range can block an older proposal. Sealed bookings retain the rule and revision used at creation. Legacy records still use their original checks. The fixed bands and five-slip cap described below apply to the legacy path. [Settings guide](../next-js/docs/goalhint-improvement.md)
+
+### Optional AI assistance
+
+With both regional pricing and saved settings active, the publisher can submit locally qualified candidates to a separate [AI review](../next-js/docs/slip-ai.md). Grouped requests use a server credential, country-scoped snapshot digest, ledger reservation and time limit. Shadow proposals remain outside the allocator. Approved assistance can add candidates and break ties within the local search. The ordinary booking and publication checks still apply. Missing credentials, oversized groups, stale revisions and unresolved responses keep the generator local.
+
 ## Current source and earlier releases
 
 Goal Hint publishes verified slips for five odds bands. The [football worker](server-management-and-worker-optimization.md#pre-match-batch) prepares fixtures, forecasts, prices and a private pool of candidate legs. The publisher checks the pool, searches combinations, reserves the picks and verifies each booking before publication. Both scheduled generation and Auto Build apply the [shared risk policy](risk-management.md). A slip stays pending until every leg resolves.

@@ -1,4 +1,5 @@
 import "server-only";
+import { countryPricingEnabled } from "../risk/rollout.ts";
 import { z } from "zod";
 import { targetSchema, type BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { isCountry } from "../../domain/payment-markets.ts";
@@ -17,12 +18,13 @@ export async function bookingTargets(tx: Prisma.TransactionClient, country?: str
 }
 
 export async function bookingTargetOptions(tx: Prisma.TransactionClient, country?: string | null, lock = false) {
-  const rows = await tx.$queryRaw<(BookingTarget & { logoKey: string | null })[]>(Prisma.sql`SELECT v.id,d.country,d.providerKey,b.id bookmakerId,b.logoKey,
+  const rows = await tx.$queryRaw<(BookingTarget & { logoKey: string | null; changed: Date })[]>(Prisma.sql`SELECT v.id,d.country,d.providerKey,d.updatedAt changed,b.id bookmakerId,b.logoKey,
     b.name,v.legLimit,v.evidence ${activeTargetSql}
     ${country === undefined ? Prisma.empty : Prisma.sql`AND d.country IN (${country ?? ""},'*')`}
     ORDER BY ${country === undefined ? Prisma.sql`d.country` : Prisma.sql`(d.country=${country ?? ""}) DESC`} ${lock ? Prisma.sql`LOCK IN SHARE MODE` : Prisma.empty}`);
-  return rows.flatMap(({ logoKey, ...row }) => {
-    const target = targetSchema.safeParse({ ...row, id: Number(row.id), legLimit: Math.min(50, Number(row.legLimit)) });
+  return rows.flatMap(({ logoKey, changed, ...row }) => {
+    if (countryPricingEnabled() && row.country === "*") return [];
+    const target = targetSchema.safeParse({ ...row, ...(countryPricingEnabled() && { selectedAt: +changed }), id: Number(row.id), legLimit: Math.min(50, Number(row.legLimit)) });
     return target.success && (isCountry(row.country) || row.country === "*") ? [{
       target: target.data, logoUrl: bookmakerLogoUrl(row.bookmakerId, logoKey, row.providerKey),
     }] : [];
@@ -30,7 +32,7 @@ export async function bookingTargetOptions(tx: Prisma.TransactionClient, country
 }
 
 export async function currentTarget(tx: Prisma.TransactionClient, target: BookingTarget) {
-  return (await bookingTargets(tx, target.country, true)).some(row => row.id === target.id && row.providerKey === target.providerKey
+  return (await bookingTargets(tx, target.country, true)).some(row => row.id === target.id && row.selectedAt === target.selectedAt && row.providerKey === target.providerKey
     && row.bookmakerId === target.bookmakerId && row.country === target.country && row.legLimit === target.legLimit && row.evidence === target.evidence);
 }
 
@@ -48,6 +50,10 @@ export async function setBookmakerDefault(database: DatabaseRuntime, actor: stri
     const providerKey = book?.manageBetCodesKey;
     if (!providerKey || enabled && (!book.active || !targetSupported(catalog.find(item => item.key === providerKey), country)))
       throw new RangeError("Choose an active bookmaker with search, markets and booking for this country.");
+    if (enabled && countryPricingEnabled()) {
+      const verified = await tx.bookmakerVerification.findFirst({ where: { country, providerKey, active: true, legLimit: { gt: 0 } } });
+      if (!verified) throw new RangeError("Verify regional booking and leg limits before switching.");
+    }
     const updatedAt = new Date();
     if (enabled) await tx.$executeRaw`INSERT INTO BookmakerDefault (country,providerKey,enabled,updatedAt)
       VALUES (${country},${providerKey},TRUE,${updatedAt}) ON DUPLICATE KEY UPDATE

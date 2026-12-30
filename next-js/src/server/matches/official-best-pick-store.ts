@@ -1,5 +1,5 @@
 import "server-only";
-import { assessForecast, auditRisk, readRiskPolicy } from "../risk/risk-service.ts";
+import { assessForecast, auditRisk, readRiskPolicy, riskContexts } from "../risk/risk-service.ts";
 
 import { localFeaturedBookmakerBetIds, type LocalFeaturedBookmakerQuotes } from "../../domain/local-featured-decision.ts";
 import { decideOfficialBestPick, isOfficialBestPickDecision, officialBestPickDecisionVersion,
@@ -34,7 +34,8 @@ export async function estimateOfficialBestPick(tx: Prisma.TransactionClient, occ
   const { policy, revision } = await readRiskPolicy(tx);
   const source = await tx.predictionSet.findUniqueOrThrow({ where: { id: occurrence.revisionId },
     select: { publishedAt: true, fixture: { select: { season: { select: { competitionId: true } } } } } });
-  const risks = assessForecast(rows, source.fixture.season.competitionId, occurrence.kickoffAt, +source.publishedAt, policy, occurrence.decisionAt);
+  const risks = assessForecast(rows, source.fixture.season.competitionId, occurrence.kickoffAt, +source.publishedAt, policy, occurrence.decisionAt,
+    (await riskContexts(tx, [occurrence.revisionId])).get(occurrence.revisionId));
   const safety = new Map([...risks].flatMap(([key, risk]) => risk.eligible ? [[key, risk.conservative] as const] : []));
   const outcomes = officialPickOutcomes(rows, occurrence);
   const quotesPermitted = options.oddsPermitted();

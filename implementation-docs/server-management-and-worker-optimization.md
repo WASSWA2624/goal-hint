@@ -1,5 +1,13 @@
 # Server management and worker optimization
 
+## Optional AI settings
+
+[AI configuration](../next-js/docs/slip-ai.md) controls grouped review and proposal stages, verified model choices, prompt, limits, billing calendar and country overrides. The publisher reloads revisions at dispatch boundaries. This integration uses a separate disabled-by-default key and usage ledger. It adds no new cron schedule and makes no retrieval calls. Provider Batch is incompatible with the active deadline.
+
+## Worker management in local source
+
+[Owner settings](../next-js/src/app/api/admin/workers/route.ts) expose verified targets, counts, caps, overlap, tie tolerance and five odds bands. POST compares the revision under the allocation lock and audits the previous and current values. Preview uses stored data only. The new table and grants are required for the panel. `GOAL_HINT_WORKER_SETTINGS=true` applies saved settings on subsequent planning and rechecks limits before booking and publication. Existing jobs and clocks continue to run. There is no new Run All action, independent schedule editor, country time-zone inheritance or worker notification channel. [Settings and migration](../next-js/docs/goalhint-improvement.md)
+
 The production football worker prepares a private set of candidate legs. The paired publisher verifies bookings and appends slips before 02:30 Kampala. Both staged and standalone publishing share the availability cache, credit checks and booking reservations. The tables below distinguish the last recorded hosted checks from the [source schedule](#pre-match-batch).
 
 ## Hosted service inventory

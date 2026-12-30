@@ -197,14 +197,14 @@ export function automaticSelectionPrice(selection: SlipSelection, asOf: number, 
   const { fixtureId, kickoffAt, bookmaker, offer, forecast, probability } = selection;
   if (!fixtureId || !Number.isSafeInteger(kickoffAt) || kickoffAt < start || kickoffAt >= end
     || kickoffAt - asOf < bestSlipKickoffBufferMs || !forecast || !Number.isSafeInteger(forecast.publishedAt)
-    || forecast.publishedAt > asOf || !bookmaker || !offer || selection.oddsBasis !== "bookmaker"
+    || forecast.publishedAt > asOf || !bookmaker || selection.oddsBasis !== "bookmaker"
     || selection.source !== "local-engine" || !isSlipMarketSelection(selection.family, selection.selection)
     || (selection.bookingQuote ? selection.bookingQuote.targetId !== bookmaker.id || selection.bookingQuote.checkedAt > asOf
-      || selection.bookingQuote.expiresAt <= asOf : bookmaker.id !== offer.bookmakerId || bookmaker.name !== offer.bookmakerName)
-    || !isEditorialSlipOfferFresh(offer, asOf)
+      || selection.bookingQuote.expiresAt <= asOf || (selection.bookingQuote.version < 3 && (!offer || !isEditorialSlipOfferFresh(offer, asOf)))
+      : !offer || bookmaker.id !== offer.bookmakerId || bookmaker.name !== offer.bookmakerName || !isEditorialSlipOfferFresh(offer, asOf))
     || !Number.isFinite(probability) || probability < minimum || probability > 1) return null;
   const price = parseDecimalOdds(selection.odds)?.scaled;
-  return price !== undefined && price === parseDecimalOdds(selection.bookingQuote?.price ?? offer.decimal)?.scaled
+  return price !== undefined && price === parseDecimalOdds(selection.bookingQuote?.price ?? offer?.decimal ?? "")?.scaled
     && price <= BigInt(oddsRules.maximumHundredths) * 100n ? price : null;
 }
 

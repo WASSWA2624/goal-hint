@@ -110,15 +110,15 @@ export async function bindSlipForecasts(tx: Tx, slip: BuiltSlip, at: number): Pr
     const cycle = await storedCycle(tx, fixture.activeCycleId);
     if (!cycle || cycle.fixtureId !== fixture.id || cycle.state !== "open" || cycle.kickoffAt !== selection.kickoffAt ||
       cycle.openedAt > instant || cycle.cutoffAt <= instant || !cycle.currentSetId || fixtureStartedInCycle(fixture, cycle, instant)) return null;
-    if (selection.offer) {
+    if (selection.offer || selection.bookingQuote) {
       const barrier = await storedPublicationBarrier(tx, cycle.id);
       if (barrier && (barrier.fixtureId !== fixture.id || barrier.closedAt <= instant)) return null;
     }
     const revision = await storedRevision(tx, cycle.currentSetId);
     const extension = goalExtensions.get(cycle.currentSetId);
-    if (!slipRevisionMatches(selection, revision, extension, instant, { editorial: selection.offer !== undefined })
+    if (!slipRevisionMatches(selection, revision, extension, instant, { editorial: !!(selection.offer || selection.bookingQuote) })
       || revision.cycleId !== cycle.id || revision.publishedAt > instant
-      || selection.offer && !qualifiedEditorialSlipRevision(selection, revision, extension, instant)) return null;
+      || (selection.offer || selection.bookingQuote) && !qualifiedEditorialSlipRevision(selection, revision, extension, instant)) return null;
     selections.push({ ...selection, forecast: { cycleId: cycle.id, revisionId: revision.id, publishedAt: revision.publishedAt } });
   }
   return { ...slip, selections };

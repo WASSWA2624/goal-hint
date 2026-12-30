@@ -1,4 +1,5 @@
 import "server-only";
+import { countryPricingEnabled } from "../risk/rollout.ts";
 
 import { setTimeout as wait } from "node:timers/promises";
 import { addReportingDays } from "../../domain/calendar.ts";
@@ -103,15 +104,12 @@ export async function inspectPreMatchForecastJobs(database: Pick<DatabaseRuntime
   const [counts] = await database.query(tx => tx.$queryRaw<{ total: bigint; terminal: bigint; ready: bigint }[]>`
     SELECT COUNT(*) AS total, COALESCE(SUM(job.state IN ('succeeded','failed','expired')), 0) AS terminal,
       COALESCE(SUM(job.state = 'succeeded' AND fixture.activeCycleId = entry.cycleId
-        AND prediction.jobId = entry.jobId AND odds.fixtureId IS NOT NULL AND odds.withdrawnAt IS NULL
-        AND EXISTS (SELECT 1 FROM ProviderOddsSnapshot price WHERE price.fixtureId = entry.fixtureId
-          AND price.retrievedAt < fixture.kickoff AND price.retainUntil >= UTC_TIMESTAMP(3))), 0) AS ready
+        AND prediction.jobId = entry.jobId AND fixture.kickoff=entry.kickoffAt), 0) AS ready
     FROM RunFixture entry LEFT JOIN DurableJob job ON job.id = entry.jobId AND job.refreshRunId = entry.runId
       AND job.refreshFixtureId = entry.fixtureId AND job.refreshCycleId = entry.cycleId
     LEFT JOIN FootballFixture fixture ON fixture.id = entry.fixtureId
     LEFT JOIN PredictionCycle cycle ON cycle.id = entry.cycleId AND cycle.fixtureId = entry.fixtureId
     LEFT JOIN PredictionSet prediction ON prediction.id = cycle.currentSetId AND prediction.runId = entry.runId
-    LEFT JOIN FixtureOddsState odds ON odds.fixtureId = entry.fixtureId
     WHERE entry.runId = ${runId}`);
   const total = Number(counts?.total), terminal = Number(counts?.terminal), ready = Number(counts?.ready);
   if (!Number.isSafeInteger(total) || total < 0 || (expectedTotal !== undefined && total !== expectedTotal) ||
@@ -151,7 +149,7 @@ export function createPreMatchBatchWork(options: Readonly<{
       while (through - now() > minute) {
         await collect("odds", options.collectOdds, window, context);
         if (options.collectDiscovery && window.mode === "daily" && through - now() > minute &&
-          window.prepareDeadlineAt - now() <= 30 * minute) {
+          (countryPricingEnabled() || window.prepareDeadlineAt - now() <= 30 * minute)) {
           await collect("discovery", options.collectDiscovery, window, context);
         }
         if (through - now() > minute) await collect("history", options.collectHistory, window, context);

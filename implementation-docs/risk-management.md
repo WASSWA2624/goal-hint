@@ -1,11 +1,21 @@
 # Risk management
 
+## Optional match context and margin
+
+`GOAL_HINT_CONTEXT_RISK` accepts `off` (default), `shadow` and `enforce`. Shadow records contextual assessments while keeping baseline eligibility. Enforce requires valid evidence on the forecast. Older forecasts without this evidence fail with `missing-context` until replaced normally. No policy revision is seeded or reset.
+
+[History aggregation](../next-js/src/server/risk/match-context.ts) uses distinct completed scores available by the forecast cutoff in the same competition, excluding the subject fixture. The Local Engine lookback and decay weight recent games more heavily. Reverse-venue observations get half weight. Direct meetings form a separate group. [Outcome scoring](../next-js/src/domain/match-context.ts) settles each score in the current teams' orientation, so an Over or Under tests the exact threshold against both scoring and conceding histories. The favourite's own attacking record gets more weight for its team-goal line, using the model's home and away win probabilities. Each frequency shrinks toward the calibrated probability by the model's six-match prior.
+
+In enforcement the conservative score becomes the minimum of baseline q, blended form and direct-meeting score. A missing direct sample is neutral. A pick must still clear the strictest probability, vote and failure floor after subtracting one sample standard error, `sqrt(q × (1 − q) / n)`, using adjusted q and the smaller of the validation cell count and effective fixture sample for n. Equality fails the pick margin. Both the ordinary and stressed products must satisfy the whole-slip limit. Additional rejection reasons include `form`, `head-to-head`, `safety-margin` and `slip-safety-margin`. This sensitivity test is a design choice and has no prospective calibration claim. [Shadow evidence](../next-js/docs/goalhint-improvement.md)
+
 The owner controls selection limits in **Admin → Settings → Risk management**.
 The same policy screens new [official Best Picks](prediction-engine.md#official-best-pick-for-complete-profile-revisions),
 [scheduled Goal Hint slips](automatic-slips.md#generation-and-eligibility) and
 [Auto Build](slip-builder.md#build-flow-and-result-handling). The forecast still
 records its original probabilities. An excluded market can still be browsed in
 Match Details or selected manually under the applicable access and pricing rules.
+
+Optional [AI review](../next-js/docs/slip-ai.md) receives only qualifying picks and cannot revise q, alter the safety margin or relax any configured ceiling.
 
 ## Policy and editing
 

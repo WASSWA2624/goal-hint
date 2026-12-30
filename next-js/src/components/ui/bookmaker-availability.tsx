@@ -32,7 +32,7 @@ export function AvailabilitySelect({ locale, enhanced, bookmaker, value, onChang
 }
 
 type Fixture = { fixtureId: string; kickoffAt: number | null };
-type Snapshot = Record<string, { kickoffAt: number; prices: AvailabilityIndex }>;
+type Snapshot = Record<string, { countryPricing?: boolean; kickoffAt: number; prices: AvailabilityIndex }>;
 const empty: Snapshot = {};
 
 export function useAvailability(fixtures: readonly Fixture[], scope?: {
@@ -71,7 +71,7 @@ export function useAvailability(fixtures: readonly Fixture[], scope?: {
     const entry = snapshot[fixture.fixtureId];
     if (entry && entry.kickoffAt === fixture.kickoffAt) return entry.prices[canonicalAvailabilityKey(family, selection)];
   }
-  return { check, pending: !!key && result?.key !== key };
+  return { check, countryPricing: (fixture: Fixture) => snapshot[fixture.fixtureId]?.countryPricing === true, pending: !!key && result?.key !== key };
 }
 
 export function AvailabilityText({ evidence }: { evidence: AvailabilityEvidence | undefined }) {

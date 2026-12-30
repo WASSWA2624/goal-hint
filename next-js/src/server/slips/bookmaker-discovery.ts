@@ -1,4 +1,5 @@
 import "server-only";
+import { countryPricingEnabled } from "../risk/rollout.ts";
 import { z } from "zod";
 import { outcomeByKey, outcomeKey, type Availability } from "../../domain/bookmaker-availability.ts";
 import { displayMarketOddsPrice } from "../../domain/in-play-odds.ts";
@@ -87,6 +88,7 @@ competition("Premiership", {
   "Hibernian": "Hibernian FC"
 });
 competition("Premier League", {
+  "Man U": "Manchester United", "Man Utd": "Manchester United", "Man City": "Manchester City",
   "Welayta Dicha": "Wolaita Dicha SC",
   "Fasil Ketema": "Fasil Kenema SC",
   "Coventry": "Coventry City",
@@ -237,8 +239,15 @@ function teamAliases(fixture: Teams, bookmaker: string) {
 /** The fixture day scopes the search. Only the two ordered teams identify the event. */
 export function sameEvent(fixture: Teams, event: Pick<Event, "home" | "away">, bookmaker: string) {
   const [homeAlias, awayAlias] = teamAliases(fixture, bookmaker);
+  const identity = (name: string) => {
+    const normalized = teamName(name);
+    if (bookmaker !== "betpawa" || normalizeDiscoveryName(fixture.league) !== "premier league") return normalized;
+    if (normalized === "man u" || normalized === "man united") return "manchester united";
+    if (normalized === "man city") return "manchester city";
+    return normalized;
+  };
   const matches = (source: string, alias: string | undefined, received: string) => {
-    const name = teamName(source), actual = teamName(received);
+    const name = identity(source), actual = identity(received);
     return !!name && !!actual && (name === actual || !!alias && teamName(alias) === actual);
   };
   return matches(fixture.home, homeAlias, event.home) && matches(fixture.away, awayAlias, event.away);
@@ -246,7 +255,22 @@ export function sameEvent(fixture: Teams, event: Pick<Event, "home" | "away">, b
 
 export function matchedEvent(fixture: DiscoveryFixture, events: Event[], bookmaker = "") {
   const matches = events.filter(event => sameEvent(fixture, event, bookmaker));
+  if (countryPricingEnabled()) return verifiedOccurrence(fixture, matches);
   return matches.length === 1 && !matches[0]!.live ? matches[0] : undefined;
+}
+
+function verifiedOccurrence(fixture: DiscoveryFixture, events: Event[]) {
+  const candidates = new Map<string, Event>();
+  for (const event of events) {
+    if (!event.kickoff || !/(?:Z|[+-]\d{2}:?\d{2})$/iu.test(event.kickoff) || !event.league) return undefined;
+    if (Date.parse(event.kickoff) !== fixture.kickoffAt ||
+      normalizeDiscoveryName(event.league) !== normalizeDiscoveryName(fixture.league)) continue;
+    const prior = candidates.get(event.event_id);
+    if (prior && JSON.stringify(prior) !== JSON.stringify(event)) return undefined;
+    candidates.set(event.event_id, event);
+  }
+  const [match] = candidates.values();
+  return candidates.size === 1 && !match?.live ? match : undefined;
 }
 
 export function matchMarkets(event: Event | undefined, keys: readonly string[]) {

@@ -1,4 +1,5 @@
 import "server-only";
+import { matchContextSchema } from "../../domain/match-context.ts";
 
 import { dixonColesRhoSchema, localPoissonRatesSchema } from "../../domain/score-distribution-markets.ts";
 import { parseRecommendationDecision } from "../predictions/recommendation-input.ts";
@@ -179,7 +180,7 @@ const resolvedProvenance = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("api-football"), source: providerCandidate.shape.provenance,
     policyVersion: text, policyEvidenceRef: text }).strict(),
   z.strictObject({ kind: z.literal("local-engine"), modelVersion: text, historyHash: identity, evidenceHash: identity,
-    rates: localPoissonRatesSchema, numericalBasis: z.literal("qualified-local-model").optional(),
+    matchContext: matchContextSchema.optional(), rates: localPoissonRatesSchema, numericalBasis: z.literal("qualified-local-model").optional(),
     dixonColes: z.strictObject({ artifactHash: z.string().regex(/^[a-f0-9]{64}$/u), trainingHash: z.string().regex(/^[a-f0-9]{64}$/u),
       trainingMatches: z.number().int().positive().max(1500),
       rho: dixonColesRhoSchema, dependence: z.literal("dixon-coles"),
@@ -254,6 +255,7 @@ export function parseResolvedForecastCandidate(value: unknown): ResolvedForecast
           qualified !== (provenance.numericalBasis === "qualified-joint-score-distribution") || (qualified && provenance.provisional)) throw new Error();
       } else if (provenance.kind === "local-engine") {
         if (parsed.audit.sourceCascade === undefined || parsed.audit.localStatus !== "candidate" ||
+          provenance.matchContext && provenance.matchContext.cutoffAt !== context.context.cutoffAt ||
           qualified !== (provenance.numericalBasis === "qualified-local-model") ||
           provenance.evidenceHash !== context.evidenceHash || item.fallback !== null || item.timestamps.generatedAt !== item.timestamps.retrievedAt ||
           item.timestamps.providerUpdatedAt !== null) throw new Error();

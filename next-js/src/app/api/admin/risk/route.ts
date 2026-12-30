@@ -1,6 +1,7 @@
 import { adminRoute, readJsonBody } from "../../../../server/admin/admin-http.ts";
 import { json } from "../../../../server/http/private-http.ts";
 import { readRiskPolicy } from "../../../../server/risk/risk-service.ts";
+import { contextMode } from "../../../../server/risk/rollout.ts";
 import { riskPolicySchema } from "../../../../domain/risk-policy.ts";
 
 export const runtime = "nodejs";
@@ -10,7 +11,7 @@ const unavailable = () => json({ message: "Risk settings are unavailable." }, 50
 export const GET = adminRoute(async ({ services }) => {
   if (!services.database) return unavailable();
   try {
-    return json(await services.database.query(async tx => ({ ...await readRiskPolicy(tx),
+    return json(await services.database.query(async tx => ({ ...await readRiskPolicy(tx), mode: contextMode(),
       competitions: await tx.footballCompetition.findMany({ where: { name: { not: null } },
         orderBy: [{ country: "asc" }, { name: "asc" }], select: { id: true, name: true, country: true } }) })));
   } catch { return unavailable(); }

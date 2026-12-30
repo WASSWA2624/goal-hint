@@ -35,11 +35,11 @@ export const FilterDialogSurface = styled(CriteriaDialog)`
 type FiltersDialogProps = {
   id: string; open: boolean; onCancel: () => void; closeLabel: string; group?: string; className?: string;
   locale?: string; onReset: () => void; onApply: () => void; applyDisabled?: boolean; applyError?: string | undefined;
-  children: ReactNode; title?: string; initialFocus?: string | undefined;
+  children: ReactNode; compactActions?: boolean; title?: string; initialFocus?: string | undefined;
 };
 
 /** Shared heading and footer actions for screen-specific filter drafts. */
-export function FiltersDialog({ locale, onReset, onApply, applyDisabled = false, applyError, children, title, ...props }: FiltersDialogProps) {
+export function FiltersDialog({ locale, onReset, onApply, applyDisabled = false, applyError, children, title, compactActions, ...props }: FiltersDialogProps) {
   const messages = createMessages(locale);
   const applyErrorId = applyError ? `${props.id}-apply-error` : undefined;
   return <FilterDialogSurface {...props} locale={locale} windowControls onApply={onApply} applyDisabled={applyDisabled}
@@ -47,10 +47,13 @@ export function FiltersDialog({ locale, onReset, onApply, applyDisabled = false,
     footer={<>
       {applyError && <ApplyError id={applyErrorId} role="alert">{applyError}</ApplyError>}
       <ResetButton type="button" variant="secondary" data-dialog-reset onClick={onReset}>
-        <ResetIcon />{messages.text("feed.filters.resetFilters")}
+        {compactActions ? messages.text("feed.filters.reset") : <><ResetIcon />{messages.text("feed.filters.resetFilters")}</>}
       </ResetButton>
+      {compactActions && <CriteriaDialogButton type="button" variant="secondary" onClick={props.onCancel}>
+        {messages.text("feed.filters.cancel")}
+      </CriteriaDialogButton>}
       <CriteriaDialogButton type="button" disabled={applyDisabled} aria-describedby={applyErrorId} onClick={onApply}>
-        <CheckIcon />{messages.text("feed.filters.applyFilters")}
+        {compactActions ? messages.text("filters.apply") : <><CheckIcon />{messages.text("feed.filters.applyFilters")}</>}
       </CriteriaDialogButton>
     </>}>
     {children}

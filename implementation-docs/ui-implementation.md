@@ -1,5 +1,9 @@
 # UI implementation
 
+## Slips and settings changes in source
+
+The shared Slips dialog groups secondary filters in expandable sections with an action footer. The owner settings workspace includes [Worker management](../next-js/src/components/admin/worker-settings-editor.tsx) and a risk mode explanation. The separate AI configuration panel shows country overrides, pricing, revision, usage and an explicit approval before assisted selection. The worker panel uses the shared foreground loading indicator while reading, saving and previewing. [Isolated browser checks](../next-js/scripts/verify-worker-management.mjs) exercise the controls in light and dark at five widths. Full role and translation coverage remains pending. [Delivery notes](../next-js/docs/goalhint-improvement.md)
+
 **Admin → Settings → Risk management** has its own [editor](../next-js/src/components/admin/risk-settings.tsx) and [versioned save](risk-management.md#policy-and-editing). Owners can change limits, expand a market to set a vote floor or exclude picks, and search competitions by country or name. Matching exclusions appear first, followed by up to 50 other matches. **Undo** restores the last saved policy. **Save risk settings** validates the draft and reports the result in the panel. A concurrent edit requires a reload.
 
 The compact slip card uses **Higher risk** from total odds 20 to below 50 and **Speculative** from 50. These labels use the slip's odds. [Individual votes and cumulative risk](risk-management.md#how-a-slip-qualifies) are separate calculations. Both Goal Hint and Tipster slips stay pending until all legs resolve.

@@ -1,5 +1,9 @@
 # Slip Builder
 
+## Optional automatic selection rules
+
+[Auto Build](../next-js/src/server/slips/public-slips.ts) can require the selected country's verified default price with `GOAL_HINT_COUNTRY_PRICING=true`. No API quote can substitute for missing bookmaker evidence. `GOAL_HINT_CONTEXT_RISK=enforce` applies the same [form and margin rules](risk-management.md) as scheduled slips. Neither switch enables itself on deployment. Private Builder output does not consume scheduled limits. Explicit manual overrides remain separate.
+
 The local availability filter is available in Auto Build and Manual Build. It defaults to All and reads stored checks for the viewer's default bookmaker. Auto Build applies the market, probability and quote limits to the same selection before admitting the fixture to its bounded search. Supported-only selections take their odds from the default's quote. The manual picker follows the selected availability state. All leaves otherwise eligible picks available. The manual picker omits warnings and provider prices. [Automatic availability](automatic-slips.md#generation-and-eligibility).
 
 Manual Build places the draft above search on phones and beside the independently

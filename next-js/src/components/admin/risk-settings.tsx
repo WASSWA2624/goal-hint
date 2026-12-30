@@ -20,7 +20,7 @@ const fields = [
   ["maximumRepetition", "Maximum slips per fixture", 1, 25],
   ["maximumAgeHours", "Maximum forecast age (hours)", 1, 48],
 ] as const;
-type View = { revision: number; policy: RiskPolicy; competitions: {id: string; country: string | null; name: string}[] };
+type View = { mode?: "off" | "enforce" | "shadow"; revision: number; policy: RiskPolicy; competitions: {id: string; country: string | null; name: string}[] };
 function toggle<T>(values: T[], item: T) {
   return values.includes(item) ? values.filter(v => v !== item) : [...values,item];
 }
@@ -57,6 +57,11 @@ export function RiskSettings() {
   const competitions = saved.competitions.filter(c => (c.country + " " + c.name).toLowerCase().includes(search.toLowerCase()));
   return <PanelBody aria-busy={busy}>
     <SettingsHint>Applies to new recommendations, Auto Build and scheduled slips. Each slip allows one pick per fixture. Missing evidence, repeated teams and repeated competitions exclude a combination. Limits never relax to fill a band.</SettingsHint>
+    <SettingsHint>Match context is {saved.mode === "enforce" ? "enforced" : saved.mode === "shadow" ? "in shadow mode" : "off"}.
+      {" "}The check compares scoring and defending form, venue and head-to-head results with the forecast.
+      It tests each pick and the combined slip against a safety margin. Shadow mode records results without changing selections.</SettingsHint>
+    <SettingsHint>Slip risk uses the product of conservative probabilities assuming independent results.
+      The average on the card describes individual picks.</SettingsHint>
     <TwoUp>{fields.map(([field,title,min,max]) => <FieldBlock key={field} label={title + " (" + min + "–" + max + ")"}>
       <input type="number" disabled={busy} min={min} max={max} step="any" value={Number.isNaN(draft[field]) ? "" : draft[field]}
         onChange={e => update({ [field]: e.currentTarget.valueAsNumber })} />

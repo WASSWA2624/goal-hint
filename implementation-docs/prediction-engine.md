@@ -1,5 +1,9 @@
 # Goal Hint prediction engine
 
+## Forecast-time context
+
+The [Local Engine](../next-js/src/server/intelligence/live-local-engine.ts) can attach versioned score histograms and its home and away win estimates to new history-backed forecasts. This optional provenance is tied to the evidence cutoff and validated when read. The original model probabilities remain available. The [risk screen](risk-management.md) uses this evidence to rank and reject new picks in enforcement mode. Historical official picks are retained. This feature defaults to off. The independent [slip review](../next-js/docs/slip-ai.md) can rank local candidates but cannot supply a forecast, lift an abstention or replace the configured primary predictor.
+
 ## Purpose and scope
 
 The Next.js worker imports fixtures, makes point-in-time forecasts, publishes eligible revisions and grades them against verified results. The web app serves these records to Matches, Match Details and Performance. The published archive at `/en/slips` uses sealed picks. Builder at `/en/builder` reads qualifying forecasts and quotes when a member submits a build. [Automatic slips](automatic-slips.md), [Slip Builder](slip-builder.md), [Deployment and version control](deployment-and-version-control.md).

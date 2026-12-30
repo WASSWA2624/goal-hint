@@ -1,5 +1,7 @@
 "use client";
 
+import { SlipAiEditor } from "./slip-ai-editor";
+import { WorkerSettingsEditor } from "./worker-settings-editor";
 import { RiskSettings } from "./risk-settings";
 import { media } from "@/styles/theme";
 
@@ -43,7 +45,7 @@ type Draft = Record<ScalarSettingField, string>;
 const retiredSettings = new Set<EditableSettingField>(retiredManualPaymentSettings);
 const currentFields = editableSettingFields.filter((field): field is CurrentSettingField => !retiredSettings.has(field));
 const scalarFields = currentFields.filter((field): field is ScalarSettingField => field !== "paymentRoutes" && field !== "supportContacts" && field !== "messageTemplates" && field !== "communityLinks");
-type Section = "risk" | "payments" | "support" | "community" | "access" | "messages";
+type Section = "ai" | "workers" | "risk" | "payments" | "support" | "community" | "access" | "messages";
 type Status = Readonly<{ tone: "info" | "error" | "warning"; text: string }> | null;
 /** A successful save may omit refreshed availability when that subsequent read fails. */
 type SettingsReadiness = Pick<SettingsPageData, "source" | "checkoutReadiness" | "paymentReadiness">;
@@ -53,6 +55,8 @@ const sections = [
   { key: "payments", label: "Payments", Icon: CardIcon }, { key: "support", label: "Support", Icon: ChatIcon },
   { key: "community", label: "Community", Icon: ChatIcon },
   { key: "risk", label: "Risk management", Icon: ShieldIcon },
+  { key: "ai", label: "AI configuration", Icon: ShieldIcon },
+  { key: "workers", label: "Worker management", Icon: ShieldIcon },
   { key: "access", label: "Access", Icon: ShieldIcon },
   { key: "messages", label: "Messages", Icon: ChatIcon },
 ] as const;
@@ -243,7 +247,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (section === "risk") return;
+    if (section === "risk" || section === "workers" || section === "ai") return;
     if (inFlight.current || busy || changed.length === 0) return;
     mutationVersion.current++;
     inFlight.current = true;
@@ -300,6 +304,8 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
         <RecordDetailHead><h2 id="settings-section-heading">{sectionTitle}</h2></RecordDetailHead>
         <SectionPanel id="settings-section" tabIndex={-1} aria-labelledby="settings-section-heading" data-settings-section={section}>
           {section === "risk" && <RiskSettings />}
+          {section === "ai" && <SlipAiEditor />}
+          {section === "workers" && <WorkerSettingsEditor />}
           {section === "payments" && <PanelBody>
             <SettingsPaymentMethods value={paymentRoutes} onChange={setPaymentRoutes} disabled={busy} error={errors.paymentRoutes} />
             <TextInput {...field("businessReceiptEmail")} label={settingLabels.businessReceiptEmail} type="email" autoComplete="off"
@@ -364,7 +370,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
         </SectionPanel>
         </RecordScroll></RecordCard>
       </RecordDetails>
-      {section !== "risk" && <SettingsFooter aria-label="Save settings" data-settings-footer>
+      {section !== "risk" && section !== "workers" && section !== "ai" && <SettingsFooter aria-label="Save settings" data-settings-footer>
         {showPassword && <>
           <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
           <div data-setting-password><TextInput label="Confirm your password" id="setting-password" name="password" type="password" autoComplete="current-password" value={password} disabled={busy} required

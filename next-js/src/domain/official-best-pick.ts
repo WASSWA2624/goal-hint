@@ -2,6 +2,7 @@ import { z } from "zod";
 import { featuredNetReturnSchema, inspectExactLocalFeaturedQuote, localFeaturedDecisionSchema,
   localFeaturedQuoteSchema, localFeaturedQuoteScopeReason, modeledFeaturedReturn, validLocalFeaturedDecisionTime,
   verifiedLocalFeaturedBinding, type FeaturedDecisionInput, type LocalFeaturedOutcome, type LocalFeaturedQuote } from "./local-featured-decision.ts";
+import { goalLineOrder } from "./goal-market-lines.ts";
 import { parseDecimalOdds } from "./odds.ts";
 import { preMatchReferenceOddsFreshMs } from "./reference-odds.ts";
 
@@ -146,9 +147,13 @@ export function decideOfficialBestPick(input: OfficialInput, requestedPolicy: St
   const safest = input.safety ? Math.max(...candidates.map(({ pick }) => safety(pick))) : 0;
   const eligible = input.safety ? candidates.filter(({ pick }) => safety(pick) === safest) : preferred.length ? preferred : candidates;
   const highest = Math.max(...eligible.map(({ pick }) => pick.settlementProbabilities.win));
+  const lineOrder = (pick: OfficialOutcome) => {
+    const line = /:totals:(?:total|home|away):(\d+\.5):binary$/u.exec(pick.marketKey)?.[1];
+    return line && input.safety ? goalLineOrder({ selection: pick.selection + "-" + line }) : 0;
+  };
   const chosen = eligible.filter(({ pick }) => strict ? pick.settlementProbabilities.win === highest :
     withinProbabilityBand(pick.settlementProbabilities.win, highest, policy.probabilityTieTolerance))
-    .sort((left, right) => right.pick.confidence - left.pick.confidence || comparePrice(left.price.scaled, right.price.scaled) ||
+    .sort((left, right) => right.pick.confidence - left.pick.confidence || lineOrder(left.pick) - lineOrder(right.pick) || comparePrice(left.price.scaled, right.price.scaled) ||
       right.supportingBookmakers - left.supportingBookmakers || right.pick.settlementProbabilities.win - left.pick.settlementProbabilities.win ||
       lexical(left.pick.marketKey, right.pick.marketKey) || lexical(left.pick.selection, right.pick.selection))[0]!;
   const { marketKey, selection, settlementProbabilities, confidence, modelVersion, calibrationVersion } = chosen.pick;

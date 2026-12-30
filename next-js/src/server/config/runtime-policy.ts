@@ -186,6 +186,7 @@ const environmentSchema = z.object({
   GOAL_HINT_DATABASE_TLS_CA_FILE: text.describe("Supply the approved CA PEM file path when system trust is insufficient; never disable certificate verification (003)."),
   GOAL_HINT_DATABASE_ACCESS_REF: text.describe("Reference verified target ownership, connection/TLS policy, application/migration grants and test isolation for remote/production access (003)."),
   API_FOOTBALL_KEY: token.describe("Supply a server-only credential without whitespace (007)."),
+  GOAL_HINT_SLIP_AI_KEY: token.describe("Dedicated optional server credential for owner-approved slip review."),
   AI_API_KEY: token.describe("Supply a server-only credential without whitespace (012)."),
   RESEARCH_API_KEY: token.describe("Supply a server-only credential without whitespace (011)."),
   API_FOOTBALL_PAYABLE_MONTHLY_USD_CENTS: optional(integer.pipe(z.int().nonnegative().max(operatingRules.football.monthlyPayableCeilingUsdCents)))
@@ -227,6 +228,9 @@ const environmentSchema = z.object({
     .pipe(z.array(z.array(z.int().positive().max(4_294_967_295)).min(3).max(8)).max(20))
     .refine(groups => new Set(groups.flat()).size === groups.flat().length))
     .describe("Optional reviewed API-Football competition IDs grouped by comparable scoring context."),
+  GOAL_HINT_CONTEXT_RISK: z.enum(["off", "shadow", "enforce"]).default("off").describe("Compare or enforce forecast-time match context."),
+  GOAL_HINT_COUNTRY_PRICING: enabled.describe("Use regional verified bookmaker prices for automatic selections."),
+  GOAL_HINT_WORKER_SETTINGS: enabled.describe("Apply saved automatic slip settings."),
   GOAL_HINT_PRE_MATCH_BATCH_ENABLED: enabled.describe("Opt in to the dated pre-match batch on matching production football and Best Slips worker profiles."),
   GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE: optional(z.iso.date().refine(value => !value.startsWith("0000")))
     .describe("Optional Kampala date in YYYY-MM-DD format for the one-off 04:00 batch and 07:00 release."),
@@ -417,6 +421,7 @@ function assemble(settings: z.output<typeof environmentSchema>) {
       migrationDatabaseUrl: secret(settings.MIGRATION_DATABASE_URL),
       footballKey: secret(settings.API_FOOTBALL_KEY),
       aiKey: secret(settings.AI_API_KEY),
+      slipAiKey: secret(settings.GOAL_HINT_SLIP_AI_KEY),
       researchKey: secret(settings.RESEARCH_API_KEY),
       manageBetCodesApiKey: secret(settings.GOAL_HINT_MANAGE_BET_CODES_API_KEY),
       analyticsSecret: secret(settings.GOAL_HINT_ANALYTICS_SECRET),
@@ -527,7 +532,7 @@ function databaseApprovalRequired(policy: RuntimePolicy, migration = false): boo
 }
 
 // Allow existing environment files to retain retired settings during rollout.
-const retiredSetting = /^GOAL_HINT_(?:ADMIN_PASSWORD_HASH|OFFICIAL_MIN_ODDS|OFFICIAL_PROBABILITY_TIE_BP|(?:SMS|WHATSAPP)_[A-Z_]+|(?:MTN_MOMO|AIRTEL_MONEY)_(?:NUMBER|NAME|MENU_SHORTCUT))$/u;
+const retiredSetting = /^GOAL_HINT_(?:ADMIN_PASSWORD_HASH|SLIP_ODDS_REFRESH_ENABLED|OFFICIAL_MIN_ODDS|OFFICIAL_PROBABILITY_TIE_BP|(?:SMS|WHATSAPP)_[A-Z_]+|(?:MTN_MOMO|AIRTEL_MONEY)_(?:NUMBER|NAME|MENU_SHORTCUT))$/u;
 
 /** Pure parsing for isolated contracts/tests; never mutates env or performs I/O. */
 export function parseRuntimePolicy(env: Environment): RuntimePolicy {

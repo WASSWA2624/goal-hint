@@ -1,5 +1,9 @@
 # Tipster Slips
 
+## Shared filter dialog
+
+[Slips filters](../next-js/src/components/slips/tipster-feed-filters.tsx) stage changes until Apply. Cancel discards them and Reset changes the draft. Kickoff inputs use the first kickoff and the Kampala day through its last included minute. Joined dates start at 1 November 2026 and end at the current time by default. The optional upper joined bound is checked server-side. When worker settings are active the enabled ranges from `GET /api/slips/bands` drive the odds choices. All odds includes gaps. Tipster activity does not consume automatic capacity. [Testing notes](../next-js/docs/goalhint-improvement.md)
+
 The local Manual Build filter and picker share stored availability with Matches and Auto Build. Tipster code management and member-initiated generation continue through the existing dialog. Automatic Goal Hint codes are bound at publication; in current source an administrator can subsequently manage those codes without changing the published selections.
 
 ## Source implementation

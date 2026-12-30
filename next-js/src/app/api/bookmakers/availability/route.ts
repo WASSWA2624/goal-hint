@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { countryPricingEnabled } from "@/server/risk/rollout";
 import { getDatabase } from "@/server/database/client";
 import { viewerContentAccessFromRequest } from "@/server/members/viewer-access";
 import { publicOddsEnabled } from "@/server/odds/public-odds-policy";
@@ -29,7 +30,7 @@ export async function GET(request: Request) {
       const occurrences = fixtures.flatMap(f => f.kickoff ? [{ fixtureId: f.id, kickoffAt: +f.kickoff }] : []);
       const byFixture = scope ? await selectedAvailability(tx, occurrences, scope.data.country, scope.data.bookmakers, at)
         : (await readAvailability(tx, occurrences, viewer.country, at)).byFixture;
-      return Object.fromEntries(occurrences.map(f => [f.fixtureId, { kickoffAt: f.kickoffAt, prices: byFixture.get(f.fixtureId) ?? {} }]));
+      return Object.fromEntries(occurrences.map(f => [f.fixtureId, { kickoffAt: f.kickoffAt, countryPricing: !scope && countryPricingEnabled(), prices: byFixture.get(f.fixtureId) ?? {} }]));
     });
     const checked = await viewerContentAccessFromRequest(request);
     return checked.tier === "full" && checked.country === viewer.country ? reply(result) : reply({}, 403);

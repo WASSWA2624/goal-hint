@@ -1,5 +1,9 @@
 # Fixtures, match details and live data
 
+## Preparation progress
+
+[Batch progress](../next-js/src/server/live/pre-match-batch-runtime.ts) counts forecast readiness independently of API price coverage. An absent price alone no longer makes that readiness count incomplete. With country pricing enabled the worker can warm bookmaker coverage earlier for unpriced fixtures. Existing fixture scope, evidence prerequisites, Kampala day, polling, reconciliation and deadlines remain in force. This is a source change. [Rollout notes](../next-js/docs/goalhint-improvement.md)
+
 The private football worker collects schedules, results and match observations from API-Football and persists verified data in MySQL or MariaDB. Matches, Match Details and their APIs read stored projections. Browser polling goes through Goal Hint. [Worker entry point](../next-js/src/workers/live.ts), [Worker runtime](../next-js/src/server/live/live-runtime.ts), [Matches reader](../next-js/src/server/matches/public-feed.ts), [Match Details reader](../next-js/src/server/matches/public-detail.ts).
 
 ## Fixture discovery and results

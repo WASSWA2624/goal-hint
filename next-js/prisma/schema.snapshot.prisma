@@ -3385,3 +3385,75 @@ model AutomaticPlanChunk {
 
   @@unique([runId, ordinal])
 }
+
+// Owner-controlled review settings. No API credentials or member data.
+model SlipAiRevision {
+  revision  Int      @id @default(autoincrement()) @db.UnsignedInt
+  actor     String   @db.VarChar(64)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  settings  Json
+}
+
+// Stable snapshot digest and anonymous numeric proposals only.
+model SlipAiRequest {
+  id         String    @id @db.Char(64)
+  snapshot   String    @db.Char(64)
+  revision   Int       @db.UnsignedInt
+  country    String    @db.Char(2)
+  model      String    @db.VarChar(48)
+  stage      String    @db.VarChar(20)
+  state      String    @db.VarChar(20)
+  createdAt  DateTime  @default(now()) @db.DateTime(3)
+  finishedAt DateTime? @db.DateTime(3)
+  reserved   BigInt    @db.UnsignedBigInt
+  charged    BigInt?   @db.UnsignedBigInt
+  tokenUsage Json?
+  resultJson Json?
+
+  @@index([createdAt, country], map: "SlipAiRequest_spend_idx")
+  @@index([state, createdAt], map: "SlipAiRequest_state_idx")
+}
+
+model WorkerSettingsLock {
+  id Int @id @db.UnsignedTinyInt
+}
+
+model BookmakerObservation {
+  id          BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  targetId    Int      @db.UnsignedInt
+  country     String   @db.VarChar(2)
+  providerKey String   @db.VarChar(64)
+  version     Int      @db.UnsignedSmallInt
+  fixtureId   String   @db.Char(36)
+  kickoff     DateTime @db.DateTime(3)
+  checkedAt   DateTime @db.DateTime(3)
+  runId       String   @db.VarChar(64)
+  outcomes    Json
+
+  @@index([targetId, fixtureId, kickoff, checkedAt], map: "BookmakerObservation_occurrence_idx")
+}
+
+model WorkerSettingsRevision {
+  revision  Int      @id @default(autoincrement()) @db.UnsignedInt
+  actor     String   @db.VarChar(64)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  settings  Json
+}
+
+model RiskPolicyRevision {
+  revision  Int      @id @default(autoincrement()) @db.UnsignedInt
+  actor     String   @db.VarChar(64)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  policy    Json
+}
+
+model SelectionRiskAudit {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  kind           String   @db.VarChar(20)
+  referenceId    String   @db.VarChar(64)
+  policyRevision Int      @db.UnsignedInt
+  assessedAt     DateTime @db.DateTime(3)
+  details        Json
+
+  @@index([referenceId, kind], map: "SelectionRiskAudit_reference_idx")
+}

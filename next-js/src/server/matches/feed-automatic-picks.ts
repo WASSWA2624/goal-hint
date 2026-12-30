@@ -1,5 +1,5 @@
 import "server-only";
-import { assessForecast, readRiskPolicy } from "../risk/risk-service.ts";
+import { assessForecast, readRiskPolicy, riskContexts } from "../risk/risk-service.ts";
 
 import { getPublicationDeadline, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
 import { feedAutomaticMarketGroups, feedMarketPickIdentity, feedPicksForMarketGroup } from "../../domain/feed-market-picks.ts";
@@ -100,6 +100,7 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
     ]);
     const revisions = await tx.predictionSet.findMany({ where: { id: { in: currentPriced } },
       select: { id: true, publishedAt: true, fixture: { select: { season: { select: { competitionId: true } } } } } });
+    const contexts = await riskContexts(tx, currentPriced);
     const sources = new Map(revisions.map(rev => [rev.id, rev]));
     const predictions = await readFixturePickPredictions(tx, [...currentPriced,
       ...archived.flatMap(({ id, revisionId }) => archiveQuotes.has(id) ? [revisionId] : [])], marketKeys);
@@ -131,7 +132,7 @@ export async function readFeedAutomaticPicks(tx: Prisma.TransactionClient, query
       const source = sources.get(revisionId);
       if (isCurrent && !source) continue;
       const risks = source && assessForecast(predictions.get(revisionId) ?? [], source.fixture.season.competitionId,
-        scope.kickoffAt, +source.publishedAt, riskPolicy, asOf);
+        scope.kickoffAt, +source.publishedAt, riskPolicy, asOf, contexts.get(revisionId));
       const safety = risks && new Map([...risks].flatMap(([key, r]) => r.eligible ? [[key, r.conservative] as const] : []));
       const decision = decideOfficialBestPick({ ...scope, decisionAt: archivedDecision?.selectedAt ?? asOf, outcomes, quotes,
         quotesPermitted: true, acceptQuote, ...(safety && { safety }) }, policy, safety ? undefined : saved?.version);

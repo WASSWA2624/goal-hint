@@ -1,5 +1,9 @@
 # Deployment and version control
 
+## Pending worker settings migration
+
+The local source adds `20261230160000_worker_settings` with no seed or update to existing risk policies. The separate `20261230163000_slip_ai` migration adds empty revision and usage tables. Apply both and review the [read/write grants](../next-js/docs/deployment/worker-settings-grants.sql) before exposing the owner panel. Deploy compatible web, worker and publisher readers before enabling any new selection modes. Keep the readers and existing seals during rollback. [Feature switches and rollback procedure](../next-js/docs/goalhint-improvement.md). This entry records source requirements only.
+
 ## 30 December Builder and Slips release
 
 Staging and production verified web commit `67c16b55d409cfaaa5de83ff150041ce9e122ff7` and Next build `G2k8dWpKz--YoDpwUFFCn` from the same ZIP with SHA-256 `78c771a7f468754eeda5ae0b7be01a3b8f9f007dd5cabfc015c7ac745d03ad96`. Both hosts verified all 118 migrations. Staging retained its `noindex` header. The Chrome release checks recorded zero page errors on either host. Staging returned empty fixture and slip lists. Production reported 99 matches in the summary and displayed three slips in the qualifying view. This release was web only. Hosted Builder, Matches and Slips filter interactions passed at 390 and 1280 px in light and dark themes on both hosts. Production also verified that Share and Expand operate independently and have matching 28 px frames with 1 px outlines.

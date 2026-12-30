@@ -1,3 +1,5 @@
+import { compareGoalLines, slipLineOrder } from "./goal-market-lines.ts";
+import { sharedFixtures, type WorkerBand } from "./worker-settings.ts";
 import { conflictsWithSelection, riskSearchSeeds } from "./slip-risk-search.ts";
 import { scheduledBestSlipRange, type BestSlipOddsBand } from "./best-slip-odds-bands.ts";
 import { slipCombinationIdentity, slipSelectionIdentity, type BuiltSlip, type SlipRiskRanking, type SlipSelection } from "./slip-builder.ts";
@@ -14,7 +16,7 @@ export function compareAutomaticPickPriority(left: SlipSelection, right: SlipSel
 }
 
 type Rank = ReturnType<typeof slipKickoffProximity> & {
-  probability: number; weakest: number; confidence: number; successive: boolean; slip: BuiltSlip;
+  adviceRank: number; lineOrder: number; preferred: number; probability: number; weakest: number; confidence: number; successive: boolean; slip: BuiltSlip;
 };
 
 function compare(a: Rank, b: Rank) {
@@ -23,43 +25,85 @@ function compare(a: Rank, b: Rank) {
     || a.largestGap - b.largestGap || a.span - b.span || a.first - b.first || a.slip.id.localeCompare(b.slip.id);
 }
 
+export type AutomaticSearchOptions = {
+  advice?: { rank: ReadonlyMap<string,number>; proposals: readonly string[][] } | undefined;
+  band?: WorkerBand;
+  tolerance?: number;
+  overlap?: number | null;
+  prior?: readonly string[][];
+};
+
+function comparePeers(a: Rank, b: Rank) {
+  return b.confidence - a.confidence || a.slip.selections.length - b.slip.selections.length ||
+    b.preferred - a.preferred || a.lineOrder - b.lineOrder || Number(b.successive) - Number(a.successive) ||
+    a.span - b.span || a.largestGap - b.largestGap || a.first - b.first ||
+    b.probability - a.probability || a.adviceRank - b.adviceRank || a.slip.id.localeCompare(b.slip.id);
+}
+
 /** Rank by the product of stored win probabilities as an independence proxy.
  * It is not a calibrated joint prediction. Prices only constrain feasibility. */
 export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: readonly SlipSelection[], legLimit: number,
   excluded: ReadonlySet<string>, shouldContinue: () => boolean, previousEnd = -Infinity,
-  nodeLimit = maximumNodesPerSlip, risk?: SlipRiskRanking): { slip?: BuiltSlip; limited: boolean } {
-  const range = scheduledBestSlipRange(band);
+  nodeLimit = maximumNodesPerSlip, risk?: SlipRiskRanking, options: AutomaticSearchOptions = {}): { slip?: BuiltSlip; limited: boolean } {
+  const rule = options.band;
+  if (rule && !rule.enabled) return { limited: false };
+  const range = rule ? { minimum: rule.lower, maximum: rule.upper ?? undefined,
+    exclusiveMaximum: !rule.includeUpper } : scheduledBestSlipRange(band);
+  const tolerance = (options.tolerance ?? 0) / 100;
+  const peers: Rank[] = [];
+  let highest = 0;
   const lower = BigInt(range.minimum), upper = range.maximum === undefined ? null : BigInt(range.maximum);
+  const tooHigh = (price: bigint, denominator: bigint) => upper !== null &&
+    (range.exclusiveMaximum ? price >= upper * denominator : price > upper * denominator);
   const chanceOf = (pick: SlipSelection) => risk ? risk.assess(pick).conservative : pick.probability;
   const candidates = priorityOrdered.flatMap(pick => {
     if (!Number.isFinite(pick.probability) || pick.probability < automaticSlipMinimumProbability || pick.probability > 1) return [];
     if (risk && !risk.assess(pick).eligible) return [];
     const price = parseDecimalOdds(pick.odds)?.scaled;
-    return price === undefined || upper !== null && price * 100n >= upper * scale ? [] : [{ pick, price }];
+    return price === undefined || tooHigh(price * 100n, scale) ? [] : [{ pick, price }];
   });
-  if (risk) candidates.sort((a,b) => chanceOf(b.pick) - chanceOf(a.pick) || compareAutomaticPickPriority(a.pick,b.pick));
+  if (risk) candidates.sort((a,b) => chanceOf(b.pick) - chanceOf(a.pick) ||
+    (b.pick.confidence ?? 0) - (a.pick.confidence ?? 0) || compareGoalLines(a.pick,b.pick) || compareAutomaticPickPriority(a.pick,b.pick));
   const maximumLegs = Math.min(50, legLimit, risk?.policy.maximumLegs ?? Infinity);
   if (!candidates.length || maximumLegs < 1) return { limited: false };
   const selected: SlipSelection[] = [], fixtures = new Set<string>();
   const events = new Set<string>();
   let best: Rank | undefined, nodes = 0, limited = false;
   function consider(product: bigint, denominator: bigint, probability: number) {
-    if (product < lower * denominator) return false;
-    if (best && probability < best.probability - 1e-14) return true;
+    if (product < lower * denominator || rule && !rule.includeLower && product === lower * denominator) return false;
+    if (tooHigh(product, denominator)) return true;
+    if (best && probability < highest - tolerance - 1e-14) return true;
     // Multiply in one order even when the seed came from the price or time scan.
     probability = [...selected].sort(compareAutomaticPickPriority).reduce((value, pick) => value * chanceOf(pick), 1);
     const id = slipCombinationIdentity(selected);
     if (excluded.has(id)) return false;
+    if (options.overlap != null && options.prior?.some(ids =>
+      sharedFixtures(ids, selected.map(p => p.fixtureId)) > options.overlap!)) return true;
     const selections = [...selected].sort((a, b) => a.kickoffAt - b.kickoffAt || a.fixtureId.localeCompare(b.fixtureId));
     const clocks = slipKickoffProximity(selections);
     const cents = (product * 2n + denominator) / (2n * denominator);
     const slip: BuiltSlip = { id, selections, totalOdds: String(cents / 100n) + "." + String(cents % 100n).padStart(2, "0"),
       oddsBasis: "bookmaker", averageProbability: selections.reduce((sum, pick) => sum + pick.probability, 0) / selections.length };
     if (risk && !risk.evaluate(slip).eligible) return true;
-    const rank = { ...clocks, slip, probability, successive: clocks.first > previousEnd,
+    const rank = { ...clocks, slip, probability, successive: options.band ? clocks.first >= previousEnd : clocks.first > previousEnd,
+      adviceRank: options.advice ? selections.reduce((sum,p) => sum + (options.advice!.rank.get(slipSelectionIdentity(p)) ?? 4096),0) : 0,
+      lineOrder: slipLineOrder(selections), preferred: risk?.evaluate(slip).preferred ?? 0,
       weakest: Math.min(...selections.map(pick => pick.probability)),
       confidence: selections.reduce((sum, pick) => sum + (pick.confidence ?? 0), 0) / selections.length };
-    if (!best || (risk ? risk.compare(rank.slip, best.slip) || compare(rank, best) : compare(rank, best)) < 0) best = rank;
+    if (probability > highest) highest = probability;
+    if (tolerance > 0) {
+      // Anchor every tie to the best remaining product. Pairwise tolerances
+      // can otherwise chain a sequence of increasingly unsafe choices.
+      if (probability >= highest - tolerance) {
+        peers.push(rank);
+        if (!best || best.probability < highest - tolerance) {
+          best = rank;
+          for (const peer of peers) {
+            if (peer.probability >= highest - tolerance && comparePeers(peer, best) < 0) best = peer;
+          }
+        } else if (comparePeers(rank, best) < 0) best = rank;
+      }
+    } else if (!best || (risk ? risk.compare(rank.slip, best.slip) || compare(rank, best) : compare(rank, best)) < 0) best = rank;
     return true;
   }
 
@@ -82,7 +126,7 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
       if (i % 64 === 0 && !shouldContinue()) return false;
       const { pick, price } = ordered[i]!;
       const event = pick.bookingQuote?.eventKey;
-      if (fixtures.has(pick.fixtureId) || event && events.has(event) || upper !== null && product * price >= upper * denominator * scale) continue;
+      if (fixtures.has(pick.fixtureId) || event && events.has(event) || tooHigh(product * price, denominator * scale)) continue;
       if (risk && selected.some(other => conflictsWithSelection(other, pick))) continue;
       selected.push(pick); fixtures.add(pick.fixtureId);
       if (event) events.add(event);
@@ -96,7 +140,7 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
   const floor = risk ? 1 - risk.policy.maximumSlipRisk / 100 : 0;
   if (risk) {
     const pool = candidates.map(({ pick, price }) => ({ selection: pick, scaledOdds: price }));
-    for (const path of riskSearchSeeds(pool, risk, range.minimum, range.maximum, true, 1, depth, shouldContinue)) {
+    for (const path of riskSearchSeeds(pool, risk, range.minimum, range.maximum, range.exclusiveMaximum, 1, depth, shouldContinue)) {
       if (!shouldContinue()) return interrupted();
       selected.push(...path.picks.map(item => item.selection));
       consider(path.product * 100n, scale ** BigInt(selected.length), path.probability);
@@ -128,9 +172,9 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
       const event = pick.bookingQuote?.eventKey;
       const chance = probability * chanceOf(pick);
       if (risk && chance + 1e-14 < floor) break;
-      if (best && chance * chanceOf(pick) ** (needed - 1) < best.probability - 1e-14) break;
+      if (best && chance * chanceOf(pick) ** (needed - 1) < highest - tolerance - 1e-14) break;
       const next = product * price, divisor = denominator * scale;
-      if (fixtures.has(pick.fixtureId) || event && events.has(event) || upper !== null && next >= upper * divisor) continue;
+      if (fixtures.has(pick.fixtureId) || event && events.has(event) || tooHigh(next, divisor)) continue;
       if (risk && selected.some(other => conflictsWithSelection(other, pick))) continue;
       selected.push(pick); fixtures.add(pick.fixtureId);
       if (event) events.add(event);
@@ -141,5 +185,24 @@ export function selectAutomaticSlip(band: BestSlipOddsBand, priorityOrdered: rea
     }
   }
   visit(0, 100n, 1n, 1);
+  // Extra candidates never replace ordinary search. Rebuild from the remaining
+  // verified pool and pass them through exactly the same checks.
+  if (risk && options.advice && shouldContinue()) {
+    const index = new Map(candidates.map(c => [slipSelectionIdentity(c.pick), c]));
+    for (const group of options.advice.proposals) {
+      if (!shouldContinue()) return interrupted();
+      if (!group.length || group.length > depth) continue;
+      let product = 100n, probability = 1;
+      for (const key of group) {
+        const entry = index.get(key);
+        if (!entry || selected.some(p => conflictsWithSelection(p,entry.pick))) break;
+        selected.push(entry.pick);
+        product *= entry.price;
+        probability *= chanceOf(entry.pick);
+      }
+      if (selected.length === group.length) consider(product, scale ** BigInt(group.length), probability);
+      selected.length = 0;
+    }
+  }
   return best ? { slip: best.slip, limited } : { limited };
 }

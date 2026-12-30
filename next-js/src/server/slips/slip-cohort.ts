@@ -8,7 +8,9 @@ import { feedQueryRules, getFeedToday, maximumCompetitionScope, resolveFeedDates
 import { storedMatchFeedRecordSchema, type StoredMatchFeedRecord } from "../../domain/match-feed.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
 import { slipCohortRules, slipCohortSchema, type SlipCohort } from "../../domain/slip-cohort.ts";
-import { canonicalAvailabilityKey, type Availability } from "../../domain/bookmaker-availability.ts";
+import { countryPrice } from "../../domain/country-prices.ts";
+import { outcomeByKey, canonicalAvailabilityKey, type Availability } from "../../domain/bookmaker-availability.ts";
+import { countryPricingEnabled } from "../risk/rollout.ts";
 import { readAvailability } from "./availability-store.ts";
 import { qualifyingSlipFixtures, type SlipCriteria, type SlipSelectionPrice, type BuiltSlip, type SlipSelection } from "../../domain/slip-builder.ts";
 import type { SlipGoalExtensionKey } from "../../domain/slip-markets.ts";
@@ -144,7 +146,8 @@ export function createStoredSlipCohort(options: Readonly<{
       const eligibility = preMatchSlipEligibility(asOf, context.minimumKickoffLeadMs);
       const quoteFloor = new Date(asOf - preMatchOddsFreshMs);
       // Keep forecast-only fixtures from using the Builder read budget. Exact outcomes still require a sealed quote.
-      const currentOdds = allBookmakerPrices ? Prisma.sql`AND EXISTS (
+      const independent = countryPricingEnabled() && context.criteria?.availability === "supported";
+      const currentOdds = allBookmakerPrices && !independent ? Prisma.sql`AND EXISTS (
         SELECT 1 FROM FixtureOddsState odds WHERE odds.fixtureId=f.id AND odds.withdrawnAt IS NULL
           AND odds.lastRetrievedAt BETWEEN ${quoteFloor} AND ${new Date(asOf)}
           AND (odds.lastProviderUpdatedAt IS NULL OR odds.lastProviderUpdatedAt BETWEEN ${quoteFloor} AND odds.lastRetrievedAt))`
@@ -216,13 +219,30 @@ export function createStoredSlipCohort(options: Readonly<{
             continue;
           }
           const goals = extensionKeys.length ? await storedSlipGoalForecasts(tx, batch, asOf, !!total15, additionalGoals?.keys ?? []) : {};
-          const storedPrices = await storedSlipPricePools(tx, batch, asOf, primaryOnly ? { enabled, primaryBookmakerOnly: true }
+          const storedPrices = independent ? {} : await storedSlipPricePools(tx, batch, asOf, primaryOnly ? { enabled, primaryBookmakerOnly: true }
             : { enabled, families, ...goals, ...(additionalGoals ? { additionalGoalKeys: additionalGoals.keys } : {}) });
           const prices: Record<string, readonly SlipSelectionPrice[]> = { ...storedPrices };
           if (criteria?.availability) {
             const { byFixture, target } = await readAvailability(tx, batch, options.viewerCountry, asOf);
             for (const { fixtureId } of batch) {
               const cached = byFixture.get(fixtureId), seen = new Set<string>();
+              if (independent) {
+                const record = batch.find(item => item.fixtureId === fixtureId)!;
+                const core = new Set(record.forecast?.markets.map(item => item.market.family));
+                const extensions = new Set<string>(goals.additionalGoalForecasts?.[fixtureId]?.markets.map(item => item.key));
+                prices[fixtureId] = Object.entries(cached ?? {}).flatMap<SlipSelectionPrice>(([key, evidence]) => {
+                  const pick = outcomeByKey.get(key);
+                  const price = countryPrice(null, evidence).automatic;
+                  if (!target || !pick || !price || !evidence.checkedAt) return [];
+                  const available = pick.legacy ? core.has(pick.legacy.family) && families.includes(pick.legacy.family) :
+                    pick.marketFamily === "total-goals" && pick.line === 1.5 ? goals.total15Forecasts?.[fixtureId] :
+                      extensions.has(pick.marketKey);
+                  return available ? [{ family: pick.marketFamily, selection: pick.outcome, basis: "bookmaker",
+                    price, retrievedAt: utcInstantFromEpochMilliseconds(evidence.checkedAt),
+                    providerUpdatedAt: null, bookmaker: { id: target.id, name: target.name } }] : [];
+                });
+                continue;
+              }
               prices[fixtureId] = prices[fixtureId]!.flatMap(price => {
                 const key = canonicalAvailabilityKey(price.family, price.selection);
                 const evidence = cached?.[key];

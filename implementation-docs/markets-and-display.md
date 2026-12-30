@@ -1,5 +1,9 @@
 # Markets and display
 
+## Regional quote display
+
+With country pricing enabled, [Match Details](../next-js/src/components/match/details/markets-card.tsx) uses the exact outcome's stored default quote first and labels the API fallback as a reference. Only a supported, priced outcome can qualify for automation. An event match alone is insufficient. The switch defaults to off. Matches still has its own feed projection and filter paths. Full source-label parity across those paths is pending. [Price handling](odds-and-market-updates.md)
+
 [V11 Best Picks](prediction-engine.md#official-best-pick-for-complete-profile-revisions) rank eligible priced outcomes by conservative probability. The card shows the original model probability. An explicit abstention displays **No Reliable Prediction** in the automatic view. Manual market browsing can still expose eligible underlying forecasts. [Risk management](risk-management.md) · [Fallback guard](../next-js/src/server/matches/priced-forecast-fallback.ts)
 
 The local Bookmaker availability filter reads the visible default bookmaker's stored check for the same canonical outcome as the odds, probability and confidence filters. Match Details displays the status, checked time and available price alongside the forecast. The working cache uses the verified target, original kickoff and mapping version. Price and forecast projections stay separate.

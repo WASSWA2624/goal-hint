@@ -389,7 +389,8 @@ test("the dated forecast exception continues to wait for all jobs", async () => 
     assert.match(sql, /job\.id = entry\.jobId AND job\.refreshRunId = entry\.runId\s+AND job\.refreshFixtureId = entry\.fixtureId AND job\.refreshCycleId = entry\.cycleId/u);
     assert.equal(runId, scopedRun.runId);
     calls.push("inspect");
-    assert.match(sql, /prediction\.jobId = entry\.jobId[\s\S]*ProviderOddsSnapshot/u);
+    assert.match(sql, /prediction\.jobId = entry\.jobId AND fixture\.kickoff=entry\.kickoffAt/u);
+    assert.doesNotMatch(sql, /ProviderOddsSnapshot|FixtureOddsState/u);
     const elapsed = now - window.prepareDeadlineAt;
     return [{ total: 3n, terminal: elapsed < 10_000 ? 2n : 3n, ready: 2n }];
   } }) };

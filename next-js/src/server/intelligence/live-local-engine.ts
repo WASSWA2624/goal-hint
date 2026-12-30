@@ -1,4 +1,6 @@
 import "server-only";
+import { summarizeMatch } from "../risk/match-context.ts";
+import { contextMode } from "../risk/rollout.ts";
 
 import type { UtcInstant } from "../../domain/calendar.ts";
 import { marketRules, validateMarketGroup, validateMarketSnapshot, type SourceGroup } from "../../domain/markets.ts";
@@ -178,6 +180,10 @@ export function createLiveLocalEngine(database: DatabaseRuntime, options: Readon
       homeEffectiveMatches: fittedCandidate.evidence.homeEffectiveMatches, awayEffectiveMatches: fittedCandidate.evidence.awayEffectiveMatches }
       : forecast!.diagnostics);
     const provenance = { kind: "local-engine" as const,
+      ...(evidence && !prior && contextMode() !== "off" && {
+        matchContext: summarizeMatch(evidence.fixture, evidence.history, probabilities["match-result"]["home-win"],
+          probabilities["match-result"]["away-win"]),
+      }),
       modelVersion: prior ? SPARSE_LOCAL_GOAL_PRIOR_VERSION : fittedCandidate ? fittedGoalModelVersion() : forecast!.modelVersion,
       historyHash: prior?.historyHash ?? dixonTrainingHash ?? forecast!.historyHash, evidenceHash: expected.evidenceHash,
       rates: { ...expectedGoals, ...(firstHalfShare === undefined ? {} : { firstHalfShare }) },

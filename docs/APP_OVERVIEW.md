@@ -1,5 +1,7 @@
 # Goal Hint — App Overview
 
+**Local source update, pending rollout.** New forecasts can store venue-adjusted scoring histories for all 62 picks. Optional context checks reduce an estimate when team form, defending or direct meetings disagree and require a margin at both pick and slip level. Existing risk limits and saved policies remain intact. Owners can preview and save automatic slip caps, overlap and odds ranges in Worker management. A separate country pricing switch permits verified default-only quotes without an API reference. All three switches default to off. [AI configuration](../next-js/docs/slip-ai.md) offers optional GPT-6 Luna or Sol review of qualified scheduled picks. It defaults to disabled. Local eligibility, booking and publication remain authoritative. The Slips dialog groups advanced filters and supports joined-date bounds. Scheduling still uses Kampala and the existing worker jobs. [Settings, verification and limitations](../next-js/docs/goalhint-improvement.md)
+
 Goal Hint serves a global audience with an English interface for football information and prediction. Visitors browse fixtures and results, compare forecasts and eligible odds, and review published slips. Members can build slips when their access permits it. Administrators manage users, access, payments and reporting. Goal Hint provides estimates and analysis. Betting and stake handling are outside its scope. [Product policy](../next-js/src/domain/public-policy.ts), [app specification](app-write-up.md).
 
 ## Hosted release

@@ -31,6 +31,10 @@ export const tipsterFiltersSchema = z.strictObject({
     if (value.length === 10) parseReportingDate(value); else slipKickoffIntervalRange({ from: value, to: value });
     return true;
   } catch { return false; } }).optional(),
+  joinedUntil: z.string().refine(value => { try {
+    slipKickoffIntervalRange({ from: value, to: value });
+    return true;
+  } catch { return false; } }).optional(),
   settledMin: z.number().int().min(0).max(100_000).optional(),
   pricing: z.enum(["free", "paid"]).optional(), priceMin: price, priceMax: price, oddsMin: odds, oddsMax: odds,
   matchesMin: matches, matchesMax: matches, probabilityMin: percent, probabilityMax: percent,
@@ -40,6 +44,8 @@ export const tipsterFiltersSchema = z.strictObject({
   oddsBands: z.array(z.enum(bestSlipsBrowseBands.map(band => band.id))).max(bestSlipsBrowseBands.length).optional(),
   access: z.enum(["unlocked", "purchased", "not-purchased"]).optional(), codes: z.enum(["available", "unavailable"]).optional(),
 }).superRefine((filters, context) => {
+  if (filters.joinedUntil && filters.joinedSince && filters.joinedSince > filters.joinedUntil)
+    context.addIssue({ code: "custom", message: "The joined end must follow the start." });
   if (JSON.stringify(filters).length > tipsterFiltersMaximumLength)
     context.addIssue({ code: "custom", message: "Select fewer countries or leagues to apply these filters." });
   for (const [min, max] of tipsterFilterRanges) {

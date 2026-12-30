@@ -1,5 +1,6 @@
 "use client";
 
+import { countryPrice } from "@/domain/country-prices";
 import { AvailabilityText, useAvailability } from "@/components/ui/bookmaker-availability";
 import { feedMarketPickIdentity } from "@/domain/feed-market-picks";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
@@ -195,15 +196,19 @@ export const MarketsCard = memo(function MarketsCard({ market, marketSearch }: P
                 {total !== null && <tr><th scope="rowgroup" colSpan={4}>{messages.text("touchline.markets.goalLine", { line: messages.number(total) })}</th></tr>}
                 {outcomes.map(outcome => {
                   const pick = feedMarketPickIdentity(outcome.id);
-                  const oddsType = outcome.oddsKind ? messages.text(detailPriceLabels[outcome.oddsKind]) : undefined;
+                  const evidence = current && pick ? availability.check(data.fixture, pick.marketKey, pick.selection) : undefined;
+                  const resolved = current && pick && availability.countryPricing(data.fixture)
+                    ? countryPrice(outcome.odds, evidence) : null;
+                  const odds = resolved ? resolved.display : outcome.odds;
+                  const oddsType = resolved ? resolved.source : outcome.oddsKind ? messages.text(detailPriceLabels[outcome.oddsKind]) : undefined;
                   return <tr key={outcome.id} data-forecast-outcome={outcome.id}>
                     <th scope="row">{outcome.name}{current && pick && !availability.pending && <><br />
-                      <AvailabilityText evidence={availability.check(data.fixture, pick.marketKey, pick.selection)} /></>}</th>
+                      <AvailabilityText evidence={evidence} /></>}</th>
                     <td><Probability>{percent(messages, outcome.probability)}</Probability>
                       <Meter aria-hidden="true"><span style={{ inlineSize: `${outcome.probability * 100}%` }} /></Meter></td>
                     <td><Score>{outcome.confidence === null ? <MissingValue label={unavailable} /> : `${messages.number(outcome.confidence)}/100`}</Score></td>
-                    <td>{outcome.odds === null ? <MissingValue label={messages.text("details.oddsUnavailable")} /> :
-                      <Price title={oddsType}>{outcome.odds}{oddsType && <VisuallyHidden>{` · ${oddsType}`}</VisuallyHidden>}</Price>}</td>
+                    <td>{odds === null ? <MissingValue label={messages.text("details.oddsUnavailable")} /> :
+                      <Price title={oddsType}>{odds}{resolved ? <><br /><small>{resolved.source}</small></> : oddsType && <VisuallyHidden>{` · ${oddsType}`}</VisuallyHidden>}</Price>}</td>
                   </tr>;
                 })}
               </tbody>)}

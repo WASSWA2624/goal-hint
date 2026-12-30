@@ -32,7 +32,7 @@ function providerInstant(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value * 1000) || value < 0) return invalid();
   return utcInstantFromEpochMilliseconds(value * 1000);
 }
-async function readJson(response: Response, limit: number, signal: AbortSignal): Promise<unknown> {
+export async function readJson(response: Response, limit: number, signal: AbortSignal): Promise<unknown> {
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   const length = response.headers.get("content-length");
   if (type !== "application/json" || length !== null && (!/^\d+$/u.test(length) || Number(length) > limit) || !response.body) {

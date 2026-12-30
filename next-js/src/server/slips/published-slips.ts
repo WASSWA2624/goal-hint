@@ -1,5 +1,8 @@
 import "server-only";
-import { readRiskPolicy, slipRiskContext, auditRisk } from "../risk/risk-service.ts";
+import { inWorkerBand, type WorkerBand } from "../../domain/worker-settings.ts";
+import { activeWorkerSettings, allocationAllowed, lockAllocation } from "./worker-settings.ts";
+import { workerSettingsEnabled } from "../risk/rollout.ts";
+import { readRiskPolicy, scheduledRisk, auditRisk } from "../risk/risk-service.ts";
 import { visibleBookingScope } from "../../domain/bookmaker-availability.ts";
 import { attachBooking, bookingProof, bookingRequest, type BookingProof } from "./automatic-booking.ts";
 
@@ -160,11 +163,11 @@ async function readDayPublicationParents(tx: Prisma.TransactionClient, day: Repo
   if (rows.length > bestSlipOddsBands.length || [...parents.values()].some(parent => parent.publishedAt > asOf)) fail("unavailable");
   return { parents, asOf };
 }
-function exactSlipOdds(slip: BuiltSlip, { minimum, maximum, exclusiveMaximum }: ReturnType<typeof scheduledBestSlipRange>) {
+function exactSlipOdds(slip: BuiltSlip, { minimum, maximum, exclusiveMaximum }: ReturnType<typeof scheduledBestSlipRange>, rule?: WorkerBand) {
   const { product, denominator } = bestSlipExactTotal(slip.selections), scaled = product * 100n;
   const upper = maximum === undefined ? undefined : BigInt(maximum) * denominator;
   const rounded = (scaled * 2n + denominator) / (2n * denominator);
-  return scaled >= BigInt(minimum) * denominator && (upper === undefined || (exclusiveMaximum ? scaled < upper : scaled <= upper))
+  return (rule ? inWorkerBand(rule, product, denominator) : scaled >= BigInt(minimum) * denominator && (upper === undefined || (exclusiveMaximum ? scaled < upper : scaled <= upper)))
     && rounded === BigInt(slip.totalOdds.replace(".", ""));
 }
 
@@ -174,7 +177,7 @@ function verifyPublishedOdds(parent: Publication, slip: BuiltSlip, publishedAt: 
   const openEnded = appendBatch?.version === 2 && parent.oddsBand === "50-100" && parent.bounds?.totalMax === undefined
     && parent.bounds?.totalMin === scheduledBestSlipRange(parent.oddsBand).minimum;
   if (appendBatch?.version === 3 || appendBatch?.stagedPlan || openEnded) {
-    if (!parent.oddsBand || !exactSlipOdds(slip, scheduledBestSlipRange(parent.oddsBand))
+    if (!parent.oddsBand || !exactSlipOdds(slip, scheduledBestSlipRange(parent.oddsBand), appendBatch.booking?.settings?.rule)
       || !reviewedSlipOffers(slip, publishedAt, Boolean(appendBatch.scheduledVersion || appendBatch.stagedPlan))
       || !accurateAverage(slip)) return fail("unavailable");
     return parent.oddsBand;
@@ -192,7 +195,9 @@ function verifyPublishedOdds(parent: Publication, slip: BuiltSlip, publishedAt: 
 
 function reviewedSlipOffers(slip: BuiltSlip, at: number, perLegBookmaker = false) {
   return slip.oddsBasis === "bookmaker" && slip.selections.every((selection) => selection.oddsBasis === "bookmaker" &&
-    selection.source === "local-engine" && selection.offer !== undefined && selection.offer.checkedAt <= at &&
+    selection.source === "local-engine" && (selection.bookingQuote?.version === 3 ?
+      selection.bookingQuote.checkedAt <= at && at < selection.bookingQuote.expiresAt :
+      selection.offer !== undefined && selection.offer.checkedAt <= at) &&
     (perLegBookmaker || selection.bookmaker?.id === slip.selections[0]!.bookmaker?.id) && selection.forecast !== undefined);
 }
 
@@ -209,21 +214,21 @@ function belongsToBrowseBand(parent: Publication, slip: BuiltSlip, band: BestSli
 }
 
 /** The snapshot parser binds each quoted decimal and bookmaker to its own offer before this check. */
-export function validRollingStagedSlip(slip: BuiltSlip, day: ReportingDate, band: BestSlipOddsBand, at: number) {
+export function validRollingStagedSlip(slip: BuiltSlip, day: ReportingDate, band: BestSlipOddsBand, at: number, rule?: WorkerBand) {
   const { teamsMin, teamsMax } = scheduledBestSlipCriteria(day, band);
   return slip.selections.length >= teamsMin && (teamsMax === undefined || slip.selections.length <= teamsMax)
     && reviewedSlipOffers(slip, at, true) && slip.selections.every(({ forecast }) => forecast!.publishedAt <= at)
-    && exactSlipOdds(slip, scheduledBestSlipRange(band)) && accurateAverage(slip);
+    && exactSlipOdds(slip, scheduledBestSlipRange(band), rule) && accurateAverage(slip);
 }
 
 function offerStillEligible(selection: BuiltSlip["selections"][number], at: number) {
   const { offer, kickoffAt } = selection;
   return (!selection.bookingQuote || selection.bookingQuote.checkedAt <= at && at < selection.bookingQuote.expiresAt)
-    && offer && isEditorialSlipOfferFresh(offer, at) && kickoffAt - at >= bestSlipKickoffBufferMs;
+    && (selection.bookingQuote?.version === 3 || offer && isEditorialSlipOfferFresh(offer, at)) && kickoffAt - at >= bestSlipKickoffBufferMs;
 }
 
 function publicEditorialSlip(slip: BuiltSlip): BuiltSlip {
-  if (!slip.selections.some(({ offer }) => offer)) return slip;
+  if (!slip.selections.some(({ offer, bookingQuote }) => offer || bookingQuote)) return slip;
   const selections = slip.selections.map((selection) => {
     const view = { ...selection };
     delete view.offer;
@@ -385,7 +390,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       const proposed = snapshotSchema.parse({ slip: input.slip }).slip;
       const fixtureIds = [...new Set(proposed.selections.map(pick => pick.fixtureId))];
       if (fixtureIds.length !== proposed.selections.length || !automaticSlipSelectionsEligible(proposed)
-        || !validRollingStagedSlip(proposed, day, oddsBand, Number.MAX_SAFE_INTEGER)
+        || !validRollingStagedSlip(proposed, day, oddsBand, booking.verifiedAt, booking.settings?.rule)
         || rollingStagedSlipKickoffAnchor(proposed.selections, window.startInclusive, window.endExclusive) === null
         || bookingRequest({ ...booking, day, band: oddsBand }, proposed).id !== booking.requestId) return fail("invalid-input");
       const authorized = (at: number) => {
@@ -399,6 +404,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       try {
         const write = () => database.transaction(async tx => {
           // Allocate ranks under a transaction lock without UPDATE rights on the immutable archive.
+          if (workerSettingsEnabled()) await lockAllocation(tx);
           const rankLock = "ranks";
           await tx.$executeRaw`INSERT IGNORE INTO AutomaticBudget (month) VALUES (${rankLock})`;
           await tx.$queryRaw`SELECT month FROM AutomaticBudget WHERE month=${rankLock} FOR UPDATE`;
@@ -408,9 +414,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           const state = await bookedAppendState(tx, publicationId, oddsBand, batchId, input.hourAt);
           const parent = state.parents.get(publicationId), count = state.counts.get(oddsBand) ?? 0;
           if (state.publishedHours.get(oddsBand)?.has(input.hourAt)) return emptyAppend("already-published");
-          if (state.closed.has(oddsBand) || await automaticBandPublishedCount(tx, day, oddsBand) >= automaticBestSlipBandLimit) return emptyAppend("full");
+          if (state.closed.has(oddsBand) || (!workerSettingsEnabled() && await automaticBandPublishedCount(tx, day, oddsBand) >= automaticBestSlipBandLimit) ||
+            !await allocationAllowed(tx, date, oddsBand, booking.target.country, booking.runId, booking.requestId, proposed, booking.settings?.revision)) return emptyAppend("full");
           const { policy, revision } = await readRiskPolicy(tx);
-          const risk = slipRiskContext(policy, now);
+          const risk = await scheduledRisk(tx, policy, now, proposed.selections);
           const decision = risk.evaluate(proposed);
           await auditRisk(tx, "publication", booking.requestId, revision, now, risk.report([proposed]));
           if (!decision.eligible) return emptyAppend("stale");
@@ -593,8 +600,9 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           ? orderedCursor.phase === "rest" && orderedCursor.day === today ? Prisma.empty
             : Prisma.sql`AND eatDate<${publicationDate(orderedCursor.day)}`
           : cursor ? Prisma.sql`AND eatDate<=${publicationDate(cursor.anchor ?? cursor.day)}` : Prisma.empty;
-        const requestedBands = query.oddsBands?.length ? query.oddsBands : [query.oddsBand ?? defaultBestSlipsBrowseFilterBand];
-        const sourceBands = [...new Set((previousDay ? ["all" as const] : requestedBands).flatMap(band => bestSlipBrowsePublicationBands(band)))];
+        const active = await activeWorkerSettings(tx);
+        const requestedBands: readonly BestSlipsBrowseFilterBand[] = query.oddsBands?.length ? query.oddsBands : [query.oddsBand ?? defaultBestSlipsBrowseFilterBand];
+        const sourceBands = [...new Set((previousDay || active ? ["all" as const] : requestedBands).flatMap(band => bestSlipBrowsePublicationBands(band)))];
         const earlier = rolling ? await earlierSlipCandidates(tx, sourceBands, rolling.startInclusive) : null;
         const scope = allDates ? archiveDay : earlier ? earlier.scope
           : Prisma.sql`AND eatDate>=${publicationDate(previousDay ?? (fixtureWindow ? addReportingDays(dates.from!, -1) : dates.from!))} AND eatDate<=${publicationDate(dates.to!)}`;
@@ -623,7 +631,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
           selected = selected.filter(row => row.eatDate.getTime() !== incompleteDay);
         }
         const parents = new Map(selected.map((row) => [row.id, publication(row)]));
-        const requestedBand = query.oddsBands?.length ? "all" : query.oddsBand ?? defaultBestSlipsBrowseFilterBand;
+        const requestedBand = active || query.oddsBands?.length ? "all" : query.oddsBand ?? defaultBestSlipsBrowseFilterBand;
         const batches = await timedRequestPhase("archive-append-batches", () => readAppendBatches(tx, parents, asOf));
         let fallback = false;
         if (previousDay) {
@@ -673,7 +681,10 @@ export function createPublishedSlips(database: DatabaseRuntime, {
             if ((query.countries?.length || query.leagues?.length) && !snapshot.slip.selections.some(selection =>
               (!query.countries?.length || !!selection.competition.country && query.countries.includes(selection.competition.country))
               && (!query.leagues?.length || !!selection.competition.id && query.leagues.includes(selection.competition.id)))) return false;
-            if (query.oddsBands?.length && !query.oddsBands.some(band => belongsToBrowseBand(parent, snapshot.slip, band, publishedAt, appendBatch))) return false;
+            if (active && !requestedBands.includes("all")) {
+              const { product, denominator } = bestSlipExactTotal(snapshot.slip.selections);
+              if (!active.settings.bands.some(rule => requestedBands.includes(rule.id) && inWorkerBand(rule, product, denominator))) return false;
+            } else if (!active && query.oddsBands?.length && !query.oddsBands.some(band => belongsToBrowseBand(parent, snapshot.slip, band, publishedAt, appendBatch))) return false;
             if (earlier && publishedAt < earlier.start && !earlier.ids.has(row.id)) return false;
             if (seen.has(row.id)) return false;
             seen.add(row.id);
@@ -896,6 +907,10 @@ async function* readOrderedBandPages(tx: Prisma.TransactionClient, parents: Read
 async function* readOrderedBrowseBandPages(tx: Prisma.TransactionClient, parents: ReadonlyMap<string, Publication>,
   batches: ReadonlyMap<string, readonly AppendBatch[]>, band: BestSlipsBrowseFilterBand, sortByProbability: boolean): AsyncGenerator<PublishedSlipEntry[], void, unknown> {
   if (band === "all") {
+    if (workerSettingsEnabled()) {
+      for await (const page of readAuditedPublicationPages(tx, parents, batches)) yield [...page];
+      return;
+    }
     for (const browseBand of bestSlipsBrowseBands) yield* readOrderedBrowseBandPages(tx, parents, batches, browseBand.id, sortByProbability);
     return;
   }
@@ -1033,7 +1048,7 @@ async function readAuditedPublicationSnapshots(tx: Prisma.TransactionClient, par
           membership.appendBatch.scheduledVersion === 2 ? 0.75 : membership.appendBatch.scheduledVersion === 3 ? 0.85 : automaticSlipMinimumProbability)
           || !snapshot.slip.selections.every(selection => offerStillEligible(selection, membership.publishedAt)))) fail("unavailable");
         if (!membership.parent.oddsBand || rollingStagedSlipKickoffAnchor(snapshot.slip.selections, startInclusive, endExclusive) === null
-          || !validRollingStagedSlip(snapshot.slip, parseReportingDate(day), membership.parent.oddsBand, membership.publishedAt)) fail("unavailable");
+          || !validRollingStagedSlip(snapshot.slip, parseReportingDate(day), membership.parent.oddsBand, membership.publishedAt, proof?.settings?.rule)) fail("unavailable");
       } else if (snapshot.slip.selections.some(({ kickoffAt }) => kickoffAt < startInclusive || kickoffAt >= endExclusive)
         || membership.appendBatch.version === 3 && (snapshot.slip.selections.length > 8
           || !snapshot.slip.selections.every(selection => offerStillEligible(selection, membership.publishedAt)))) fail("unavailable");

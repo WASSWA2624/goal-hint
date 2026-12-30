@@ -34,7 +34,7 @@ export const slipSelectionSnapshotSchema = z.strictObject({
   offer: editorialSlipOfferSchema.optional(),
   bookingQuote: bookingQuoteSchema.optional(),
 }).refine((value) => isSlipMarketSelection(value.family, value.selection) && (!value.bookmaker || value.oddsBasis === "bookmaker")
-  && (value.bookingQuote ? !!value.forecast && !!value.offer && value.bookmaker?.id === value.bookingQuote.targetId
+  && (value.bookingQuote ? !!value.forecast && (!!value.offer || value.bookingQuote.version >= 3 && value.source === "local-engine") && value.bookmaker?.id === value.bookingQuote.targetId
     && value.odds === value.bookingQuote.price && value.bookingQuote.checkedAt < value.bookingQuote.expiresAt : !value.offer || !!value.forecast && !!value.source && value.bookmaker?.id === value.offer.bookmakerId &&
     value.bookmaker.name === value.offer.bookmakerName && parseDecimalOdds(value.odds)?.text === value.offer.decimal)
   && (!isSlipGoalExtensionSelection(value.selection) || !!value.forecast && !!value.bookmaker), "Invalid slip selection.");

@@ -1,7 +1,10 @@
 import "server-only";
-import { readRiskPolicy, slipRiskContext } from "../risk/risk-service.ts";
+import { inWorkerBand, workerBandSchema, type WorkerBand } from "../../domain/worker-settings.ts";
+import { allocationAllowed, lockAllocation } from "./worker-settings.ts";
+import { activeMappingVersion, workerSettingsEnabled } from "../risk/rollout.ts";
+import { readRiskPolicy, scheduledRisk } from "../risk/risk-service.ts";
 import { z } from "zod";
-import { availabilityVersion, targetSchema, type BookingTarget } from "../../domain/bookmaker-availability.ts";
+import { targetSchema, type BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { bookmakerBookingCode } from "../../domain/bookmaker-codes.ts";
 import { bestSlipPublicationOpen } from "../../domain/best-slip-publication-hour.ts";
 import { automaticBestSlipBandLimit, bestSlipBrowseBandForExactTotal, scheduledBestSlipBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
@@ -21,10 +24,11 @@ import { verifyFeaturedSlipOffers } from "./best-slip-recommendations.ts";
 import { bindSlipForecasts } from "./slip-forecast.ts";
 import { automaticBandPublishedCount, automaticStorageBands } from "./automatic-band-capacity.ts";
 
-export const bookingProof = z.strictObject({ target: targetSchema, requestId: z.string().regex(/^[a-f0-9]{64}$/u),
+const bandSnapshot = z.strictObject({ revision: z.int().nonnegative(), rule: workerBandSchema });
+export const bookingProof = z.strictObject({ settings: bandSnapshot.optional(), target: targetSchema, requestId: z.string().regex(/^[a-f0-9]{64}$/u),
   verifiedAt: z.number().int().positive(), runId: z.string().max(64), staged: z.boolean() });
 export type BookingProof = z.infer<typeof bookingProof>;
-export type BookingScope = { day: ReportingDate; target: BookingTarget; band: BestSlipOddsBand; runId: string; staged: boolean };
+export type BookingScope = { settings?: { revision: number; rule: WorkerBand } | undefined; day: ReportingDate; target: BookingTarget; band: BestSlipOddsBand; runId: string; staged: boolean };
 export const claimIdentity = (pick: SlipSelection) => evidenceFingerprint([selectionKey(pick), pick.kickoffAt]);
 const oddsValue = z.union([z.string(), z.number()]);
 const requestPick = z.object({ event_id: z.string().min(1), key: z.string().min(1), odds: oddsValue });
@@ -49,19 +53,21 @@ type CountedBookingEnvelope = z.infer<typeof envelope> & {
   original_count?: number | null | undefined; selections_count?: number | null | undefined;
 };
 
-export function bookingRequest({ day, target, band }: BookingScope, slip: BuiltSlip, historical = false) {
+export function bookingRequest({ day, target, band, settings }: BookingScope, slip: BuiltSlip, historical = false) {
   const { product, denominator } = bestSlipExactTotal(slip.selections);
   if (!historical && !automaticSlipSelectionsEligible(slip) || !slip.selections.length || slip.selections.length > Math.min(50, target.legLimit) ||
     new Set(slip.selections.map(p => p.fixtureId)).size !== slip.selections.length ||
-    bestSlipBrowseBandForExactTotal(product, denominator) !== scheduledBestSlipBands.find(b => b.storageId === band)?.id)
+    (settings ? settings.rule.id !== scheduledBestSlipBands.find(b => b.storageId === band)?.id ||
+      !inWorkerBand(settings.rule, product, denominator) :
+      bestSlipBrowseBandForExactTotal(product, denominator) !== scheduledBestSlipBands.find(b => b.storageId === band)?.id))
     throw new RangeError("Invalid booking scope.");
   const picks = slip.selections.map(({ bookingQuote: quote, odds, bookmaker }) => {
-    if (!quote || quote.targetId !== target.id || !historical && quote.version !== availabilityVersion || quote.price !== odds ||
+    if (!quote || quote.targetId !== target.id || !historical && quote.version !== activeMappingVersion() || quote.price !== odds ||
       bookmaker?.id !== target.id || bookmaker.name !== target.name) throw new RangeError("Unbound booking quote.");
     return { event_id: quote.eventKey, key: quote.outcomeKey, odds };
   }).sort((a, b) => a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0);
   if (new Set(picks.map(p => p.event_id)).size !== picks.length) throw new RangeError("Duplicate booking event.");
-  const body = { bookmaker: target.providerKey, picks, strict: true, accept_odds_change: true };
+  const body = { bookmaker: target.providerKey, picks, strict: true, accept_odds_change: !settings && !slip.selections.every(pick => pick.bookingQuote?.version === 3) };
   return { body, id: evidenceFingerprint({ day, country: target.country, body }) };
 }
 
@@ -91,12 +97,19 @@ function exactPicks(picks: unknown[], request: BookingRequest, slip: BuiltSlip) 
     const match = id && expected.get(id), selection = id && selections.get(id);
     if (!id || !match || !selection) return false;
     if (native ? native.key !== match.key : !resolved || !matchesResolvedMarket(resolved, selection, request.body.bookmaker)) return false;
+    if (!request.body.accept_odds_change) {
+      const quoted = native?.odds ?? resolved?.outcome.odds;
+      if (parseDecimalOdds(String(quoted))?.scaled !== parseDecimalOdds(match.odds)?.scaled) return false;
+      if (resolved?.event.kickoff && Date.parse(resolved.event.kickoff) !== selection.kickoffAt) return false;
+    }
     expected.delete(id);
   }
   return expected.size === 0;
 }
 
-function bookingMatches(result: CountedBookingEnvelope, request: BookingRequest) {
+function bookingMatches(result: CountedBookingEnvelope, request: BookingRequest, slip: BuiltSlip) {
+  if (!request.body.accept_odds_change &&
+    parseDecimalOdds(String(result.total_odds))?.scaled !== parseDecimalOdds(slip.totalOdds)?.scaled) return false;
   const total = request.body.picks.length;
   return matchesBookmaker(result, request.body.bookmaker) && parseDecimalOdds(String(result.total_odds)) !== null
     && (result.original_count ?? total) === total && (result.selections_count ?? total) === total;
@@ -104,7 +117,7 @@ function bookingMatches(result: CountedBookingEnvelope, request: BookingRequest)
 
 export function verifiedCode(raw: unknown, request: BookingRequest, slip: BuiltSlip) {
   const result = booked.safeParse(raw).data;
-  return result && bookingMatches(result, request) && result.picks && exactPicks(result.picks, request, slip) ? result.code : null;
+  return result && bookingMatches(result, request, slip) && result.picks && exactPicks(result.picks, request, slip) ? result.code : null;
 }
 
 export async function proveContents(raw: unknown, request: BookingRequest, slip: BuiltSlip, call: ProviderCall) {
@@ -115,12 +128,12 @@ export async function proveContents(raw: unknown, request: BookingRequest, slip:
     if (!acknowledgement || acknowledgement.success) throw new ProviderStop("inconclusive");
     return null;
   }
-  if (!bookingMatches(result, request)) throw new ProviderStop("inconclusive");
+  if (!bookingMatches(result, request, slip)) throw new ProviderStop("inconclusive");
   if (result.picks) {
     if (result.picks.length !== request.body.picks.length || result.picks.every(pick =>
       requestPick.safeParse(pick).success || resolvedPick.safeParse(pick).success)) {
       if (!exactPicks(result.picks, request, slip)) throw new ProviderStop("inconclusive");
-      return result.code;
+      if (request.body.accept_odds_change) return result.code;
     }
   }
   const code = await verifyReadback(result.code, request, slip, call);
@@ -134,8 +147,8 @@ async function verifyReadback(code: string, request: BookingRequest, slip: Built
     partial: z.literal(false).optional(), original_count: z.literal(request.body.picks.length).nullish(),
     dropped: z.union([z.literal(0), z.array(z.unknown()).length(0)]).nullish() })
     .safeParse(await call("readback", "/view?" + params, 0)).data;
-  // Reload prices move independently of the original verified publication quote.
-  return read?.code === code && bookingMatches(read, request)
+  // A changed strict quote requires reconciliation before append.
+  return read?.code === code && bookingMatches(read, request, slip)
     && exactPicks(read.selections, request, slip) ? code : null;
 }
 
@@ -176,12 +189,11 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
   return database.transaction(async tx => {
     const ids = slip.selections.map(p => p.fixtureId).sort(), country = target.country;
     // A short allocation mutex also serializes global/country and adjacent-day checks.
-    const claimLock = "claims";
-    await tx.$executeRaw`INSERT IGNORE INTO AutomaticBudget (month) VALUES (${claimLock})`;
-    await tx.$queryRaw`SELECT month FROM AutomaticBudget WHERE month=${claimLock} FOR UPDATE`;
+    await lockAllocation(tx);
     await tx.$queryRaw(Prisma.sql`SELECT id FROM FootballFixture WHERE id IN (${Prisma.join(ids)}) ORDER BY id LOCK IN SHARE MODE`);
     const [clock] = await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`;
     if (!clock || !bestSlipPublicationOpen(day, +clock.at) || +clock.at >= deadline) return "closed";
+    if (!await allocationAllowed(tx, new Date(day), band, country, runId, id, slip, scope.settings?.revision)) return "full";
     const existing = await tx.automaticBooking.findUnique({ where: { id } });
     const proposal = evidenceSerialize({ scope, slip }), seal = evidenceFingerprint({ id, proposal });
     const recovering = existing?.state === "failed" && recoveredCode && existing.country === country &&
@@ -196,13 +208,13 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
     // Count in-flight reservations before publications so a concurrent append
     // cannot make a transition invisible to this capacity check.
     const { policy } = await readRiskPolicy(tx);
-    if (!slipRiskContext(policy, +clock.at).evaluate(slip).eligible) return "stale";
+    if (!(await scheduledRisk(tx, policy, +clock.at, slip.selections)).evaluate(slip).eligible) return "stale";
     const uses = await tx.automaticPickClaim.groupBy({ by: ["fixtureId"], where: { footballDay: new Date(day),
       fixtureId: { in: ids }, bookingId: { not: id } }, _count: { _all: true } });
     if (uses.some(row => row._count._all >= policy.maximumRepetition)) return "conflict";
     const heldCount = await tx.automaticBooking.count({ where: { footballDay: new Date(day), oddsBand: { in: automaticStorageBands(band) },
       state: { in: ["reserved", "pending", "verified"] }, id: { not: id } } });
-    if (heldCount + await automaticBandPublishedCount(tx, day, band) >= automaticBestSlipBandLimit) return "full";
+    if (!workerSettingsEnabled() && heldCount + await automaticBandPublishedCount(tx, day, band) >= automaticBestSlipBandLimit) return "full";
     if (!await confirmAvailability(tx, target, slip.selections, +clock.at) ||
       !await bindSlipForecasts(tx, slip, +clock.at) ||
       !await verifyFeaturedSlipOffers(tx, slip.selections, +clock.at, undefined, undefined, staged, staged ? runId : undefined)) return "stale";
@@ -288,7 +300,7 @@ export async function bookCandidate(database: DatabaseRuntime, scope: BookingSco
   return { status: code ? "verified" : "failed", id } as const;
 }
 
-export const proposalSchema = z.object({ scope: z.object({ target: targetSchema, runId: z.string(), staged: z.boolean(),
+export const proposalSchema = z.object({ scope: z.object({ settings: bandSnapshot.optional(), target: targetSchema, runId: z.string(), staged: z.boolean(),
   day: z.iso.date(), band: z.enum(scheduledBestSlipBands.map(b => b.storageId)) }), slip: slipSnapshotSchema });
 
 export async function attachBooking(tx: Prisma.TransactionClient, proof: BookingProof, slip: BuiltSlip, slipId: string,
@@ -299,7 +311,7 @@ export async function attachBooking(tx: Prisma.TransactionClient, proof: Booking
   if (request.id !== id || !row?.code || row.state !== "verified" || row.targetId !== target.id || row.country !== target.country ||
     row.oddsBand !== band || !row.verifiedAt || +row.verifiedAt !== proof.verifiedAt || +row.verifiedAt > at ||
     row.runId !== proof.runId || row.seal !== evidenceFingerprint({ id, proposal: row.proposal }) ||
-    row.proposal !== evidenceSerialize({ scope: { target, day, band, runId: proof.runId, staged: proof.staged }, slip }) ||
+    row.proposal !== evidenceSerialize({ scope: { target, day, band, runId: proof.runId, staged: proof.staged, ...(proof.settings && { settings: proof.settings }) }, slip }) ||
     !await confirmAvailability(tx, target, slip.selections, at)) return false;
   const claims = await tx.automaticPickClaim.count({ where: { bookingId: id, country: target.country, oddsBand: band,
     footballDay: new Date(day), identity: { in: slip.selections.map(claimIdentity) } } });

@@ -90,6 +90,7 @@ export type ForecastProvenance = Readonly<{
   kind: "api-football"; source: ProviderFallbackProvenance; policyVersion: string; policyEvidenceRef: string;
 }> | Readonly<{
   kind: "local-engine"; modelVersion: string; historyHash: string; evidenceHash: string;
+  matchContext?: import("../../domain/match-context.ts").MatchContext;
   rates: LocalPoissonRates;
   sample: Readonly<{ matches: number; homeEffectiveMatches: number; awayEffectiveMatches: number }>;
   dixonColes?: Readonly<{ artifactHash: string; trainingHash: string; trainingMatches: number; rho: number; dependence: "dixon-coles";
