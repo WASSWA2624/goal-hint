@@ -129,15 +129,17 @@ export async function verifySlipAudiences(browser, origin, route = "/tipster-fee
             assert.equal(await toggleSlip.getAttribute("aria-expanded"), initial, label);
             await page.keyboard.press("Escape");
             await page.locator("dialog:modal").waitFor({ state: "hidden" });
+            await page.waitForFunction(element => document.activeElement === element, await share.elementHandle());
             await toggleSlip.press("Enter");
             assert.notEqual(await toggleSlip.getAttribute("aria-expanded"), initial, label);
             assert.equal(await page.locator("dialog:modal").count(), 0, label);
             assert.deepEqual(await frame(toggleSlip), shareFrame, label);
+            await card.locator("[data-slip-selection]").first().waitFor();
             await toggleSlip.press("Space");
-            assert.equal(await toggleSlip.getAttribute("aria-expanded"), initial, label);
+            await card.locator(`button[aria-expanded="${initial}"]:not([data-share-slip])`).waitFor();
           } else assert.equal(await toggleSlip.count(), 0, label);
           if (scenario.tipster) {
-            await page.locator('[data-slip-key="OWN123"]').getByRole("button", { name: "Copy Slip", exact: true }).click();
+            await page.locator('[data-slip-key="OWN123"]').getByRole("button", { name: /^(?:Copy Slip|Slip copied)$/u }).click();
             const ownerPicker = page.getByRole("dialog", { name: "Copy slip for AI Editor" });
             await ownerPicker.getByRole("button", { name: "Copy Slip", exact: true }).click();
             await ownerPicker.waitFor({ state: "hidden" });

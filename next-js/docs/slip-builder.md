@@ -31,7 +31,8 @@ navigation. Controls use shared themed components.
 
 ## Responsive criteria layout
 
-The compact settings panel pairs each label with its applied value. The layout
+Each outlined setting shows its applied value and opens the shared Filters
+draft at the corresponding control. Opening a setting never starts a build. The layout
 adapts to desktop and narrow phones and keeps **Filters** and **Build slips**
 within reach of the summary. The requested slip count is an upper bound. Odds,
 match count and pick probability show their applied bounds, including exact
@@ -40,9 +41,11 @@ zone. Combined probability appears when enabled or when the applied criteria
 include its bounds. Long market values wrap in place, and editing a draft or
 staging Markets changes leaves the applied summary untouched.
 
-Filters uses one editable form across screen sizes. It groups
-slip targets, individual odds and probability limits, the kickoff window,
-match reuse and Markets. Related fields share a row where there is space.
+Filters uses one editable form across screen sizes. Total slips and Individual
+odds share the first row. Total odds, Matches per slip, probability and the
+kickoff window follow. The searchable availability selector uses the country
+default and stages All, Supported, Unsupported or Unverified. Reset, Cancel and
+Apply inside the selector affect only that field. Reuse and Markets come last.
 Controls use the shared height and theme. Numeric bounds use floating labels,
 and desktop mouse steppers fit inside the shared field.
 
@@ -55,9 +58,9 @@ one row in the management dialog. [Saved filters](saved-slip-configurations.md).
 pinned search. An enabled group in **Automatic** mode lets Builder consider
 every eligible outcome in that group. Checking specific outcomes restricts
 eligibility to those selections. Match goal lines pair Under and Over, and each
-team goal group has its own Automatic control. The two combination groups in
-**More markets** are visible with disabled controls pending verified Builder
-price and settlement bindings.
+team goal group has its own Automatic control. **More markets** is a static
+heading. Matching combination picks render immediately, with unavailable
+combinations disabled under the existing eligibility rules.
 **Reset** enables every supported market in Automatic mode. **Apply** stages
 the changes for **Apply Filters**, which updates the summary and the next build.
 

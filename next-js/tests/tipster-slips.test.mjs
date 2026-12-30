@@ -122,13 +122,16 @@ test('Manual Build selected rows use the shared numbered slip templates', async 
   const start = builder.indexOf('<ManualSlip data-manual-current-slip');
   const end = builder.indexOf('</SlipCardSummary>', start);
   const currentSlip = builder.slice(start, end);
-  assert.ok(currentSlip.includes('<ManualSlipSelection'), 'desktop selected rows use the shared desktop slip row adapter');
-  assert.match(currentSlip, /<TipsterSlipSelectionRow[^>]*\bcompact\b/u, 'the narrow side panel uses the original compact responsive row template');
-  assert.match(currentSlip, /showProbability=\{fullAccess\}/u, 'the editable desktop slip retains access-aware forecast probabilities');
+  const row = builder.slice(builder.indexOf('function draftRow('), builder.indexOf('return <div aria-busy', builder.indexOf('function draftRow(')));
+  assert.match(row, /<TipsterSlipSelectionRow[^>]*\bcompact\b/u);
+  assert.match(row, /showForecastProbability=\{fullAccess\}/u);
+  assert.match(row, /position=\{index \+ 1\}/u);
+  assert.match(row, /<ManualPickActions[\s\S]*onChange=[\s\S]*onRemove=/u);
+  assert.match(row, /selectionAction=\{action\}/u);
+  assert.match(currentSlip, /groupedPicks\.map\(pick => draftRow\(/u);
+  assert.match(currentSlip, /picks\.map\(draftRow\)/u);
   assert.ok(currentSlip.includes('data-slip-selections'), 'the rows remain inside the shared numbered selection list');
   assert.doesNotMatch(currentSlip, /<MatchCard\b/u, 'Matches cards stay in the fixture browser rather than replacing slip rows');
-  assert.match(currentSlip, /Change/u);
-  assert.match(currentSlip, /Remove/u);
   assert.match(currentSlip, /showProbability=\{false\}/u);
   assert.ok(currentSlip.indexOf('data-slip-selections') < currentSlip.indexOf('{actions}'),
     'Save draft and Publish remain after the expanded selection rows');
