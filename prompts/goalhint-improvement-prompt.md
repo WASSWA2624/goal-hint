@@ -59,26 +59,13 @@ Test all four cases for full-time Over 2.5 in Uganda. BetPawa quotes come throug
 
 Extend Admin → Settings → Risk management. Keep the existing calibrated probability, historical validation cells, conservative Wilson estimate q, exclusions and evidence checks. Preserve the owner guard, revision conflict handling and audit history. Apply common pick rules to new official picks and automated builds. Keep individual and whole-slip checks distinct.
 
-Use these proposed conservative defaults for testing. Make them editable and validate them against historical results before activating in production. Preserve explicit saved policies and offer an audited preset with a preview of changes.
+Preserve all current application risk defaults and existing saved administrator settings exactly as implemented. Inspect the code, database defaults and active configuration to establish the baseline. Do not introduce a stricter preset, change numerical thresholds, reset saved policies or alter default leg and fixture reuse limits. Keep existing settings editable through the admin dashboard. Tighten selection through consistent enforcement and ranking of eligible lower-risk picks, not by changing defaults. Any future threshold changes must be explicitly configured by the administrator. Add regression tests proving defaults and saved settings remain unchanged.
 
-| Setting | Documented default | Proposed preset |
-|---|---:|---:|
-| Minimum calibrated probability | 80% | 90% |
-| Minimum conservative vote | 8 | 9 |
-| Preferred vote | 9 | 9.5 if supported, otherwise 10 |
-| Maximum individual failure | 20% | 10% |
-| Minimum confidence | 50 | 70 |
-| Minimum effective matches | 6 | 12 |
-| Maximum forecast age | 36 hours | 24 hours |
-| Maximum slip risk | 50% | 10% |
-| Maximum legs | 10 | 3 |
-| Daily appearances per fixture | 3 | 1 |
-
-- Keep the existing minimum validation cell size of 30 or stricter. Reject stale, missing, excluded or unvalidated evidence. Apply the stricter of global and market vote floors. Use unrounded values for decisions. Show precise rejection reasons.
+- Keep the existing configured minimum validation cell size unchanged. Reject stale, missing, excluded or unvalidated evidence. Apply the stricter of global and market vote floors. Use unrounded values for decisions. Show precise rejection reasons.
 - For match, home and away goals, prefer lower Over lines and higher Under lines when evidence is otherwise equal. Over 0.5 is the least restrictive Over and Under 0.5 the most restrictive Under. Follow the catalogue through 6.5 where supported. Rank other markets by validated conservative estimates. Never treat a line as universally safe. Exclude high-risk picks under the configured policy.
-- Require every leg to qualify and use the existing product of q values as a conservative ranking estimate under independence. Slip risk equals one minus that product. Two 95% legs give 90.25% and pass a 10% ceiling. Two 90% legs give 81% and fail. Never display average leg probability as the chance of winning the slip. The product is an approximation, not a guarantee or validated joint confidence bound.
+- Require every leg to qualify and use the existing product of q values as a conservative ranking estimate under independence. Slip risk equals one minus that product. Two 95% legs give 90.25%; two 90% legs give 81%. Compare each result against the existing configured slip-risk ceiling without changing that ceiling. Never display average leg probability as the chance of winning the slip. The product is an approximation, not a guarantee or validated joint confidence bound.
 - Enforce fixture, team, competition, event, overlap and prior-claim protections. There is no daily minimum or quota to fill per band. Prioritize odds near 2, then 5, ahead of 10 or higher among comparably safe options. Use current ranges as editable defaults and let admins configure priorities. Apply the saved ranges before ranking. Maximize qualifying output within the admin limits in section 6. Never stretch a slip with extra legs to hit an odds or volume target. Allow empty bands and zero publication. Show why.
-- Treat 90% as an aspiration to test. Decimal odds 2 and 5 imply simple break-even rates of 50% and 20%. A predicted 90% at either price warrants checks for mapping errors, stale prices, leakage or miscalibration. Report how often such candidates actually win and how many qualify. Never promise daily wins.
+- Evaluate high estimated probabilities without imposing a new probability target or default. Decimal odds 2 and 5 imply simple break-even rates of 50% and 20%. A predicted 90% at either price warrants checks for mapping errors, stale prices, leakage or miscalibration. Report how often such candidates actually win and how many qualify. Never promise daily wins.
 
 ## 5. Group kickoffs chronologically
 
@@ -170,5 +157,5 @@ Preserve the shared Goal Hint and Tipster card, feed behavior, access rules and 
 - Add unit, integration and browser tests covering every example above. Include partial pagination, missing odds, all 62 mappings, two countries sharing one fixture, changed default, rescheduling, expired support, ambiguous teams, exact cutoff boundaries, credit exhaustion, concurrent triggers, recovery, duplicate claims, manual override and unauthorized access.
 - Prove end to end that a fixture with no API odds can be forecast, matched, risk-screened, booked and published with a verified default quote. Prove an API-only pick cannot enter an automated slip. Prove frozen API prices survive normal reruns without new per-fixture requests.
 - Compare baseline and proposed policies on chronological held-out dates using only information and verified odds available at decision time. Report sample sizes, calibration, observed slip win rate with uncertainty, losing streaks, return per unit staked, odds bands, no-slip days, kickoff spans, coverage and provider costs. If historical bookmaker snapshots are insufficient, identify the gap and run shadow evaluation. Do not invent prices or claim improvement from sparse results.
-- Use additive migrations, versioned plans and compatible worker/publisher readers. Test rollback and replay of existing sealed plans. Feature-flag country pricing, risk preset and scheduling changes. Run shadow comparisons before activation. Keep production credentials, paid calls, deployment and real bookings out of automated tests.
+- Use additive migrations, versioned plans and compatible worker/publisher readers. Test rollback and replay of existing sealed plans. Feature-flag country pricing, risk selection improvements and scheduling changes. Run shadow comparisons before activation. Keep production credentials, paid calls, deployment and real bookings out of automated tests.
 - Run the repository's lint, type, build and test commands. Deliver a concise change summary, file list, migration and rollback steps, settings guide, screenshots, test results, measured tradeoffs and unresolved gaps. Distinguish implemented changes from live verification. Update the implementation docs to match the final behavior.
