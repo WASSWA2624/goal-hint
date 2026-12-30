@@ -84,8 +84,8 @@ Only the inner chevron rotates: right when collapsed, down when expanded.
 Share and disclosure use matching embedded frames derived from the shared control
 height, leaving a themed vertical inset inside the header in both states. On
 mobile, their `control` corners, aligned tops and themed gap sit above a clear
-metrics row. Desktop retains its circular disclosure frame and reserves enough
-end gutter to contain it. A mobile match card's covering
+metrics row. Desktop uses the same control radius and thin, icon-tinted outlines
+for both frames. A mobile match card's covering
 analysis link uses the outer radius minus the frame width, so its pressed tint
 and focus outline cannot square off the visible corners.
 Headers and edge rows with their own fills must follow the parent's exposed

@@ -168,8 +168,7 @@ function TipsterCleanLedgerSelection({ selection, locale, position, selectionAct
       <MobileMatchPrediction id={`${rowId}-pick`} title={description} description={description} market={market} pick={pick}
         odds={<span data-ledger-field="odds" data-leg-odds><span data-number-label>Odds: </span><strong>{odds}</strong></span>} />
       <span data-result data-stack-result data-mobile-result><MatchStatus liveClock={selection.liveClock ?? null} status={status} outcome={selection.selectionResult as "correct" | "incorrect" | "pending" | "void"}
-        messages={m} compactMatch={status === "live"} /></span>
+        messages={m} compactMatch={status === "live"} />{selectionAction}</span>
     </CleanLedgerRow>
-    {selectionAction && <div data-selection-copy>{selectionAction}</div>}
   </li>;
 }

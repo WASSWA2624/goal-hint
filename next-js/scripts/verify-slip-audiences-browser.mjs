@@ -30,6 +30,8 @@ export async function verifySlipAudiences(browser, origin, route = "/tipster-fee
     const context = await browser.newContext({ viewport: { width: 390, height: 900 }, serviceWorkers: "block" });
     try {
       const page = await context.newPage();
+      // Exercise the browser fallback without opening a system share sheet.
+      await page.addInitScript(() => Object.defineProperty(navigator, "share", { value: undefined }));
       await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
         value: { writeText: async value => { window.__copiedBookingCode = value; } } }));
       await page.route("**/api/account/session", route => route.fulfill({ json: {
@@ -48,7 +50,7 @@ export async function verifySlipAudiences(browser, origin, route = "/tipster-fee
         own: true, canManageCodes: true,
         selections: [{ fixtureId: "fixture-1", homeTeam: "Home", awayTeam: "Away", competition: "League", competitionCountry: "UG",
           marketFamily: "match-result", outcome: "home-win", oddsDecimal: "1.50", kickoffAt: "2026-10-13T12:00:00.000Z", probability: 0.88 }] };
-      await page.route("**/api/tipster-slips/TS123", route => route.fulfill({ json: otherTipster }));
+      await page.route("**/api/tipster-slips/TS123", route => route.fulfill({ json: { ...otherTipster, selections: ownTipster.selections } }));
       await page.route("**/api/tipster-slips/OWN123", route => route.fulfill({ json: ownTipster }));
       await page.route("**/api/account/tipster", route => {
         savedCodes = route.request().postDataJSON();
@@ -110,6 +112,30 @@ export async function verifySlipAudiences(browser, origin, route = "/tipster-fee
           assert.equal(state.filterLabel === "none", width < 1024, label);
           assert.equal(state.copySlip > 0, !!(scenario.admin || scenario.tipster), label);
           assert.equal(await page.locator('[data-slip-key="TS123"] [data-slip-kickoff-at]').getAttribute("datetime"), "2026-10-13T12:00:00.000Z", label);
+          const card = page.locator('[data-slip-key="TS123"]');
+          const share = card.locator("[data-share-slip]");
+          const toggleSlip = card.locator("button[aria-expanded]:not([data-share-slip])");
+          const frame = button => button.evaluate(element => {
+            const style = getComputedStyle(element);
+            return [style.width, style.height, style.borderTopWidth, style.borderTopStyle, style.borderRadius];
+          });
+          const shareFrame = await frame(share);
+          assert.deepEqual(shareFrame.slice(2, 4), ["1px", "solid"], label);
+          if (viewerCanAccess) {
+            assert.deepEqual(await frame(toggleSlip), shareFrame, label);
+            const initial = await toggleSlip.getAttribute("aria-expanded");
+            await share.click();
+            await page.locator("dialog:modal").waitFor();
+            assert.equal(await toggleSlip.getAttribute("aria-expanded"), initial, label);
+            await page.keyboard.press("Escape");
+            await page.locator("dialog:modal").waitFor({ state: "hidden" });
+            await toggleSlip.press("Enter");
+            assert.notEqual(await toggleSlip.getAttribute("aria-expanded"), initial, label);
+            assert.equal(await page.locator("dialog:modal").count(), 0, label);
+            assert.deepEqual(await frame(toggleSlip), shareFrame, label);
+            await toggleSlip.press("Space");
+            assert.equal(await toggleSlip.getAttribute("aria-expanded"), initial, label);
+          } else assert.equal(await toggleSlip.count(), 0, label);
           if (scenario.tipster) {
             await page.locator('[data-slip-key="OWN123"]').getByRole("button", { name: "Copy Slip", exact: true }).click();
             const ownerPicker = page.getByRole("dialog", { name: "Copy slip for AI Editor" });

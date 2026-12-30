@@ -103,8 +103,8 @@ export function SlipBuilderLoading({ locale, criteria, jointEstimates }: { local
   </SlipStack>;
 }
 const groupFields = {
-  targets: ["slips", "totalMin", "totalMax", "teamsMin", "teamsMax"],
-  limits: ["oddsMin", "oddsMax", "probMin", "probMax", "totalProbMin", "totalProbMax"],
+  targets: ["slips", "oddsMin", "oddsMax", "totalMin", "totalMax", "teamsMin", "teamsMax"],
+  limits: ["probMin", "probMax", "totalProbMin", "totalProbMax"],
   kickoff: ["dateFrom", "dateTo", "timeFrom", "timeTo"],
 } as const;
 const subscribeNever = () => () => {};
@@ -148,6 +148,7 @@ type Props = Readonly<{
   initialReuse?: boolean; showAccount?: boolean; premiumOnly?: boolean; signedIn?: boolean;
   entryState?: "ready" | "access-unavailable"; hideChrome?: boolean;
   jointEstimates?: boolean;
+  defaultBookmaker?: { name: string; logoUrl: string | null } | null;
   providerOdds?: boolean;
   configurationId?: string | null;
 }>;
@@ -155,7 +156,7 @@ type Props = Readonly<{
 /** The native GET form and enhanced navigation use the same strict criteria parser. */
 export function SlipBuilder({ locale, today, criteria, result: receivedResult, error: initialError = null, initialInputs = {}, initialTimeZone, initialMarkets,
   initialOutcomes, initialAutomaticTeamGoals, routeDraftKey, initialReuse, showAccount = false, premiumOnly = false, signedIn = false, jointEstimates = false, configurationId = null,
-  providerOdds = publicPolicy.features.providerOdds, entryState = "ready", hideChrome = false }: Props) {
+  defaultBookmaker = null, providerOdds = publicPolicy.features.providerOdds, entryState = "ready", hideChrome = false }: Props) {
   const messages = createMessages(locale), router = useRouter(), prefix = useId();
   const [clearedResult, setClearedResult] = useState<SlipBuildPageResult | null>(null);
   const result = clearedResult === receivedResult ? null : receivedResult;
@@ -237,6 +238,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     const group = issueGroup(initialError);
     return group === "markets" ? "markets" : group ? "advanced" : null;
   });
+  const [initialFocus, setInitialFocus] = useState<string>();
   const marketsOpen = activeDialog === "markets";
   const snapshot = useRef<{ draft: SlipInputs; marketDraft: SlipMarketFilterDraft; reuse: boolean; kickoffZone: typeof kickoffZone } | null>(
     activeDialog ? { draft, marketDraft, reuse, kickoffZone } : null);
@@ -319,8 +321,9 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const advancedCount = Number(!!draft.availability) + Number(changed(["oddsMin", "oddsMax"])) + Number(changed(["probMin", "probMax"]))
     + Number(changed(["totalProbMin", "totalProbMax"])) + Number(changed(groupFields.kickoff)) + Number(reuse) + Number(!allAutomatic)
     + Number(changed(["slips"])) + Number(changed(["totalMin", "totalMax"])) + Number(changed(["teamsMin", "teamsMax"]));
-  function openDialog(group: BuilderDialog) {
+  function openDialog(group: BuilderDialog, target?: string) {
     if (activeDialog === null) {
+      setInitialFocus(target);
       setFeedbackKey((current) => current + 1);
       snapshot.current = { draft, marketDraft, reuse, kickoffZone };
       setDraftConfiguration(selectedConfiguration);
@@ -447,7 +450,6 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
   const shownSlips = useMemo(() => slips?.slice(0, page * slipPageSize) ?? [], [slips, page]);
   const shareCriteria = generated ? serializeSlipCriteria(criteria).toString() : "";
   const emptyState = result?.state === "generated" ? "data-unavailable" : result?.state;
-  const kickoffNoteId = `${prefix}-kickoff-window`;
   const accessRequired = <UnlockPanel locale={locale} signedIn={signedIn} returnTo={action} target="builder" />;
   const { targets, limits: limitsFields, kickoff: kickoffFields, reuse: reuseField } = renderSlipCriteriaFields({
     locale, prefix, draft, resetDraft, error, errorId, feedbackKey, enhanced, showJoint, reuse,
@@ -460,19 +462,13 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
     onReuseChange: setReuse,
     resetKickoffOnFeedback: true,
   });
-  const kickoffContents = <>{kickoffFields}
-    <Note id={kickoffNoteId} data-builder-kickoff-window-note>{messages.text("slips.kickoffWindowHint")}</Note>
-    {enhanced && <Note>
-      {messages.text("slipConfigs.timeZone", { zone: (kickoffZone ?? publicPolicy.reportingTimeZone).replaceAll("_", " ") })}
-    </Note>}{errorMessage("kickoff")}</>;
-
   return <SlipStack data-slip-builder-page aria-busy={pending}>
     {!hideChrome && <SlipBuilderChrome locale={locale} showAccount={showAccount} />}
     <BuilderPanel data-slip-builder-toolbar aria-label={messages.text("slips.summary.label")}>
       <CriteriaForm id={formId} data-enhanced={enhanced} action={action} method="get" ref={formRef} onSubmit={submit} noValidate>
         <input type="hidden" name="build" value="1" />
         {selectedConfiguration && <input type="hidden" name="configuration" value={selectedConfiguration.id} />}
-        <FiltersDialog id={advancedId} locale={locale} group="advanced" open={activeDialog !== null} closeLabel={messages.text("filters.close")}
+        <FiltersDialog id={advancedId} initialFocus={initialFocus} locale={locale} group="advanced" open={activeDialog !== null} closeLabel={messages.text("filters.close")}
           onReset={() => resetDialog("advanced")} onCancel={() => cancelDialog("advanced")} onApply={() => applyDialog("advanced")}>
           <FilterDialogContent>
             {signedIn && <FilterDialogSection hidden={!enhanced}>
@@ -485,10 +481,10 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
               <VisuallyHidden as="legend">{messages.text("slips.dialog.limits")}</VisuallyHidden>
               {limitsFields}{errorMessage("limits")}
             </FieldGroup></FilterDialogSection>
-            <FilterDialogSection><FilterSection data-criteria-field="kickoff" aria-describedby={kickoffNoteId}>
-              {kickoffContents}
+            <FilterDialogSection><FilterSection data-criteria-field="kickoff">
+              {kickoffFields}{errorMessage("kickoff")}
             </FilterSection></FilterDialogSection>
-            <FilterDialogSection><AvailabilitySelect value={draft.availability}
+            <FilterDialogSection data-availability><AvailabilitySelect locale={locale} enhanced={enhanced} bookmaker={defaultBookmaker} value={draft.availability}
               onChange={value => setDraft(current => ({ ...current, availability: value ?? "" }))} /></FilterDialogSection>
             <FilterDialogSection>{reuseField}</FilterDialogSection>
             <FilterDialogSection hidden={!enhanced}>
@@ -512,6 +508,7 @@ export function SlipBuilder({ locale, today, criteria, result: receivedResult, e
         {errorMessage(null)}
         <SettingsLayout>
           <SlipCriteriaSummary locale={locale} criteria={appliedCriteria}
+            edit={{ dialogId: advancedId, disabled: pending || !enhanced, onEdit: target => openDialog("advanced", target) }}
             showJoint={jointEstimates || appliedCriteria.totalProbMin !== undefined || appliedCriteria.totalProbMax !== undefined} />
           <BuilderOptions data-slip-builder-options>
             <div data-slip-criteria-options hidden={!enhanced}>

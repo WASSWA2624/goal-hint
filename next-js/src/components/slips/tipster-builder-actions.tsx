@@ -8,6 +8,8 @@ import { getReportingDate, getReportingDayBounds, utcInstantFromEpochMillisecond
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { Button, ButtonLink, TextInput } from "@/components/ui/controls";
 import { CriteriaDialog, CriteriaDialogTitle } from "@/components/ui/criteria-dialog";
+import { LockIcon } from "@/components/ui/icons";
+import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { Inline } from "@/components/ui/layout";
 import { controlRow } from "@/components/ui/control-layout";
 import { media } from "@/styles/theme";
@@ -57,6 +59,10 @@ const AccountSummary = styled.div`
     > * { white-space: nowrap; }
     > strong { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
   }
+`;
+const PrivateSummary = styled.div`
+  display: flex; align-items: center; gap: var(--gh-spacing-1_5);
+  svg { color: ${({ theme }) => theme.color.link}; }
 `;
 const FooterControls = styled.div`
   ${controlRow}
@@ -372,7 +378,8 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
   </>;
   const privateActions = <>
     <DraftFooter data-private-slip-footer>
-      <AccountSummary data-private-slip-summary><strong>Private slip</strong><span>Only you can view this slip</span></AccountSummary>
+      <PrivateSummary data-private-slip-summary><LockIcon aria-hidden="true" /><strong>Private slip</strong>
+        <VisuallyHidden>Only you can view this slip</VisuallyHidden></PrivateSummary>
       <FooterControls data-private-slip-controls role="region" aria-label="Private slip controls" tabIndex={0}>
         <Button type="button" variant="secondary" disabled={busy} onClick={() => setCodesOpen(true)}>Booking codes</Button>
         {copySlip}

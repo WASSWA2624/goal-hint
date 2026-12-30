@@ -9,13 +9,26 @@ import { createMessages } from "@/i18n/messages";
 import { CriteriaSummary } from "./slip-builder-settings-styles";
 import { slipMarketFilterSummary } from "./slip-market-filter-fields";
 
-function Setting({ field, label, value }: { field: string; label: string; value: ReactNode }) {
-  return <div data-settings-field={field}><dt>{label}</dt><dd>{value}</dd></div>;
-}
+const settingTargets = {
+  slips: '[name="slips"]', "total-odds": '[name="totalMin"]', matches: '[name="teamsMin"]',
+  "individual-odds": '[name="oddsMin"]', probability: '[name="probMin"]', joint: '[name="totalProbMin"]',
+  availability: '[data-availability] [data-select-trigger]', reuse: '[type="checkbox"][name="reuse"]',
+  kickoff: '[data-criteria-field="kickoff"] [data-date-part]', markets: '[data-market-trigger]',
+} as const;
 
-export const SlipCriteriaSummary = memo(function SlipCriteriaSummary({ criteria, locale, showJoint }: {
-  criteria: SlipCriteria; locale: string; showJoint: boolean;
+type EditSettings = { dialogId: string; disabled: boolean; onEdit: (target: string) => void };
+
+export const SlipCriteriaSummary = memo(function SlipCriteriaSummary({ criteria, locale, showJoint, edit }: {
+  criteria: SlipCriteria; locale: string; showJoint: boolean; edit?: EditSettings;
 }) {
+  function setting(field: keyof typeof settingTargets, label: string, value: ReactNode) {
+    const description = edit && `${edit.dialogId}-summary-${field}`;
+    return <div data-settings-field={field}>
+      <dt>{edit ? <button type="button" disabled={edit.disabled} aria-haspopup="dialog" aria-controls={edit.dialogId}
+        aria-describedby={description} onClick={() => edit.onEdit(settingTargets[field])}>{label}</button> : label}</dt>
+      <dd id={description}>{value}</dd>
+    </div>;
+  }
   const m = createMessages(locale), any = m.text("slips.any");
   const number = (value: number) => m.number(value);
   const percent = (value: number) => `${number(value)}%`;
@@ -37,17 +50,15 @@ export const SlipCriteriaSummary = memo(function SlipCriteriaSummary({ criteria,
   const markets = slipMarketFilterSummary(m, criteria.markets, criteria.outcomes ?? {}, criteria.automaticTeamGoals);
 
   return <CriteriaSummary data-slip-criteria-summary>
-    <Setting field="slips" label={m.text("slips.totalSlips")} value={number(criteria.slips)} />
-    <Setting field="total-odds" label={m.text("slips.summary.totalOdds")} value={totalOdds} />
-    <Setting field="matches" label={m.text("slips.selectionsRange")} value={range(criteria.teamsMin, criteria.teamsMax)} />
-    <Setting field="individual-odds" label={m.text("slips.individualOdds")} value={range(criteria.oddsMin, criteria.oddsMax, formatOddsHundredths)} />
-    <Setting field="probability" label={m.text("slips.summary.pickProbability")} value={range(criteria.probMin, criteria.probMax, percent)} />
-    {criteria.availability && <Setting field="availability" label="Bookmaker availability" value={availabilityLabels[criteria.availability]} />}
-    <Setting field="reuse" label={m.text("slips.summary.reuseLabel")}
-      value={m.text(criteria.reuse ? "slips.summary.reuseEnabled" : "slips.summary.reuseDisabled")} />
-    <Setting field="kickoff" label={m.text("slips.summary.kickoffLabel")} value={kickoff} />
-    <Setting field="markets" label={m.text("slips.summary.marketsLabel")} value={markets} />
-    {showJoint && <Setting field="joint" label={m.text("slips.combinedProbabilityPercent")}
-      value={range(criteria.totalProbMin, criteria.totalProbMax, percent)} />}
+    {setting("slips", m.text("slips.totalSlips"), number(criteria.slips))}
+    {setting("total-odds", m.text("slips.summary.totalOdds"), totalOdds)}
+    {setting("matches", m.text("slips.selectionsRange"), range(criteria.teamsMin, criteria.teamsMax))}
+    {setting("individual-odds", m.text("slips.individualOdds"), range(criteria.oddsMin, criteria.oddsMax, formatOddsHundredths))}
+    {setting("probability", m.text("slips.summary.pickProbability"), range(criteria.probMin, criteria.probMax, percent))}
+    {criteria.availability && setting("availability", "Bookmaker availability", availabilityLabels[criteria.availability])}
+    {setting("reuse", m.text("slips.summary.reuseLabel"), m.text(criteria.reuse ? "slips.summary.reuseEnabled" : "slips.summary.reuseDisabled"))}
+    {setting("kickoff", m.text("slips.summary.kickoffLabel"), kickoff)}
+    {setting("markets", m.text("slips.summary.marketsLabel"), markets)}
+    {showJoint && setting("joint", m.text("slips.combinedProbabilityPercent"), range(criteria.totalProbMin, criteria.totalProbMax, percent))}
   </CriteriaSummary>;
 });

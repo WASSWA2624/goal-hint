@@ -190,6 +190,7 @@ export type CriteriaDialogProps = Readonly<{
   windowControls?: boolean;
   embedded?: boolean;
   onOpened?: () => void;
+  initialFocus?: string | undefined;
   mayOpen?: () => boolean;
   onDeferred?: () => void;
   dataAttributes?: Readonly<Record<`data-${string}`, string>>;
@@ -203,7 +204,7 @@ export type CriteriaDialogProps = Readonly<{
 /** Native modality and focus handling, retaining inline GET-form fields without JavaScript. */
 export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onReset, applyLabel, cancelLabel, closeLabel, closeButtonRef, resetLabel,
   beforeBody, children, className, locale, windowControls = false, dataAttributes, busy = false, dismissOnEscape = true, hideClose = false, hideFooter = false,
-  applyDisabled = false, footer, embedded = false, onOpened, mayOpen, onDeferred }: CriteriaDialogProps) {
+  applyDisabled = false, footer, embedded = false, initialFocus, onOpened, mayOpen, onDeferred }: CriteriaDialogProps) {
   const root = useRef<HTMLDialogElement>(null);
   const enhanced = useSyncExternalStore(subscribe, supportsModalDialog, serverSnapshot);
   const [maximized, setMaximized] = useState(false);
@@ -218,7 +219,10 @@ export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onRe
     onDeferred?.();
     return false;
   });
-  const opened = useEffectEvent(() => onOpened?.());
+  const opened = useEffectEvent((element: HTMLDialogElement) => {
+    onOpened?.();
+    return initialFocus ? element.querySelector<HTMLElement>(initialFocus) : null;
+  });
 
   useEffect(() => {
     const element = root.current;
@@ -227,8 +231,7 @@ export function CriteriaDialog({ id, group, title, open, onCancel, onApply, onRe
     if (open && !element.open) {
       if (!beforeOpen()) return;
       element.showModal();
-      opened();
-      element.querySelector<HTMLElement>('input:not([type="hidden"]):not(:disabled), select:not(:disabled):not([aria-hidden="true"]), textarea:not(:disabled), button[data-select-trigger]:not(:disabled)')?.focus();
+      (opened(element) ?? element.querySelector<HTMLElement>('input:not([type="hidden"]):not(:disabled), select:not(:disabled):not([aria-hidden="true"]), textarea:not(:disabled), button[data-select-trigger]:not(:disabled)'))?.focus();
     } else if (!open && element.open) element.close();
     return () => {
       if (element.open) element.close();

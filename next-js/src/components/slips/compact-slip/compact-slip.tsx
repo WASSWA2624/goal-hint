@@ -33,11 +33,10 @@ import { CalendarIcon } from "@/components/ui/icons";
 import { BrowseHeader } from "../desktop-slip/desktop-slip-styles";
 import { Button } from "@/components/ui/controls";
 import { ChevronDownIcon } from "@/components/ui/icons";
+import { slipHeaderIconButton } from "../slip-disclosure-styles";
 
 const ExpandButton = styled(Button)`
-  &&& { border: var(--gh-stroke-thin) solid currentColor; }
-  @media (hover: hover) { &&&:not(:disabled):hover { background: ${({ theme }) => theme.color.fieldHover}; } }
-  &&&:not(:disabled):active { background: ${({ theme }) => theme.color.border}; }
+  &&&& { ${slipHeaderIconButton} }
 `;
 
 function SelectionRow({ selection, position, locale, result, matchStates, analysisLinks, showLogos }: {
@@ -94,13 +93,13 @@ function SelectionRow({ selection, position, locale, result, matchStates, analys
 /** Aggregate-only previews and complete slips share exactly the same compact header and disclosure. */
 export function CompactSlipDisclosure({ totalOdds, averageProbability, averageProbabilityText, estimatedProbability, selectionCount, index, locale, variant = "clean-ledger", statusLabel,
   initiallyOpen = false, collapsible = true, showRank = true, slipId, headingId, outcome = "pending", status = outcome, publicationDay, publishedAt, updatedAt, kickoffAt,
-  fullProbabilityLabel = false, showProbability = true, showNumber = true, hasHeaderAction = false, action, children,
+  fullProbabilityLabel = false, showProbability = true, showNumber = true, hasHeaderAction = false, action, desktopHeaderAction, children,
   leadingContent, afterMetadata, metadataContent, expanded, onExpandedChange, ordinaryTipster = false, browseHeader = false, tipsterHeader = false, guestHeader = false, subscriberHeader = false, selectionCountLabel }: {
   totalOdds: string; averageProbability: number | null; averageProbabilityText?: string; estimatedProbability?: number | undefined; selectionCount: number; index: number; locale: string;
   selectionCountLabel?: string;
   statusLabel?: string;
   variant?: CompactSlipVariant; initiallyOpen?: boolean; collapsible?: boolean; showRank?: boolean; slipId?: string; headingId?: string; showProbability?: boolean;
-  outcome?: SlipResultView["outcome"]; status?: SlipStatus; fullProbabilityLabel?: boolean; hasHeaderAction?: boolean; action?: ReactNode; children: ReactNode;
+  outcome?: SlipResultView["outcome"]; status?: SlipStatus; fullProbabilityLabel?: boolean; hasHeaderAction?: boolean; action?: ReactNode; desktopHeaderAction?: ReactNode; children: ReactNode;
   showNumber?: boolean; leadingContent?: ReactNode; afterMetadata?: ReactNode; metadataContent?: ReactNode; expanded?: boolean; onExpandedChange?: (open: boolean) => void;
   ordinaryTipster?: boolean; browseHeader?: boolean; tipsterHeader?: boolean; guestHeader?: boolean; subscriberHeader?: boolean;
 } & SlipHeaderPublication) {
@@ -141,8 +140,9 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
       <div data-tipster-profile>{leadingContent}{guestDesktopHeader && metadataContent}</div>
       <div data-tipster-controls>
         <SlipStatusBadge outcome={outcome} status={status} locale={locale} {...(statusLabel ? { label: statusLabel } : {})} />
-        {guestDesktopHeader && afterMetadata}
         {controlledAction}
+        {desktopHeaderAction}
+        {guestDesktopHeader && afterMetadata}
       </div>
     </div>
     <div data-tipster-metadata>
@@ -164,7 +164,8 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
       </span>}
     </div>
     <div data-browse-facts>
-      <SlipStatusBadge outcome={outcome} status={status} locale={locale} {...(statusLabel ? { label: statusLabel } : {})} />
+      <div data-browse-status><SlipStatusBadge outcome={outcome} status={status} locale={locale} {...(statusLabel ? { label: statusLabel } : {})} />
+        {controlledAction}</div>
       <div data-browse-metrics>
         <span>{messages.text("slips.totalOdds")} <strong>{totalOdds}</strong></span>
         <span>{messages.plural("slips.header.matchCount", selectionCount)}</span>
@@ -174,7 +175,7 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
         </span>}
       </div>
     </div>
-    <div data-browse-actions>{afterMetadata}{controlledAction}</div>
+    <div data-browse-actions>{afterMetadata}{desktopHeaderAction}</div>
   </BrowseHeader> : variant === "clean-ledger"
     ? <MobileSlipHeader totalOdds={totalOdds} averageProbability={averageProbability} {...(averageProbabilityText !== undefined ? { averageProbabilityText } : {})}
       selectionCount={selectionCount} {...(statusLabel ? { statusLabel } : {})}

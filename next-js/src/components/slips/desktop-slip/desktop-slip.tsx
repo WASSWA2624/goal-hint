@@ -31,11 +31,13 @@ export type DesktopSlipDisclosureProps = {
 /** Public aggregate previews and full desktop slips use the same selected native disclosure. */
 export function DesktopSlipDisclosure({ children, headerAction, desktopHeaderAction, collapsible = true, ...props }: DesktopSlipDisclosureProps) {
   const separateAction = collapsible && !props.onExpandedChange;
-  const combinedHeaderAction = <>{headerAction}{desktopHeaderAction}</>;
+  const groupedActions = props.tipsterHeader || props.browseHeader;
+  const combinedHeaderAction = headerAction || desktopHeaderAction ? <>{headerAction}{desktopHeaderAction}</> : null;
   const hasHeaderAction = !!headerAction || !!desktopHeaderAction;
   return <DesktopSlipLayout data-desktop-design="aligned-ledger" data-production-desktop-slip data-shareable={separateAction && headerAction ? "true" : undefined}>
     <CompactSlipDisclosure {...props} variant="inline-ledger" fullProbabilityLabel collapsible={collapsible}
-      hasHeaderAction={separateAction && hasHeaderAction} action={separateAction ? undefined : combinedHeaderAction}>{children}</CompactSlipDisclosure>
+      hasHeaderAction={separateAction && hasHeaderAction} action={separateAction ? undefined : groupedActions ? headerAction : combinedHeaderAction}
+      desktopHeaderAction={!separateAction && groupedActions ? desktopHeaderAction : null}>{children}</CompactSlipDisclosure>
     {separateAction && hasHeaderAction && <div data-slip-header-action>{combinedHeaderAction}</div>}
   </DesktopSlipLayout>;
 }
@@ -55,7 +57,7 @@ export function DesktopSlip({ slip, index, locale, estimatedProbability, results
     totalOdds={slip.totalOdds} averageProbability={slip.averageProbability} estimatedProbability={estimatedProbability}
     selectionCount={slip.selections.length} slipId={slip.id} outcome={outcome} status={status}
     kickoffAt={earliestSlipKickoff(slip.selections.map(selection => selection.kickoffAt))}
-    headerAction={shareSource || sharedSlip ? <SlipShareAction key={sharedSlip?.id ?? slip.id} localSlip={slip} {...(shareSource ? { source: shareSource } : {})}
+    headerAction={shareSource || sharedSlip ? <SlipShareAction iconOnly key={sharedSlip?.id ?? slip.id} localSlip={slip} {...(shareSource ? { source: shareSource } : {})}
       {...(sharedSlip ? { sharedSlip } : {})} locale={locale} status={status} outcome={outcome} {...(preMatchExpired ? { preMatchExpired } : {})}
       {...(publishedAt !== undefined ? { publishedAt } : {})} {...(currentStates ? { matchStates: currentStates } : {})} {...(results ? { results } : {})}
       {...(publicShareHref ? { publicHref: publicShareHref } : {})} /> : undefined}>

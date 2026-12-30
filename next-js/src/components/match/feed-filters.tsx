@@ -229,7 +229,7 @@ export function FeedFilters({ query, today, dateQuery, dateToday, scope, perform
     <SearchBar name="q" maxLength={feedQueryRules.maximumSearchLength} value={searchText} autoComplete="off"
       label={messages.text("feed.filters.search")} submitLabel={messages.text("feed.search.submit")}
       filters={{ label: messages.text(manualUpcomingOnly ? "filters.title" : "feed.filters.advanced"), dialogId: `${prefix}-filters`, open, onOpen: openFilters, count, showLabel: true,
-        mobileIconOnly: !manualUpcomingOnly, ...(count && !manualUpcomingOnly ? { description: messages.plural("feed.filters.activeCount", count) } : {}) }}
+        mobileIconOnly: true, ...(count && !manualUpcomingOnly ? { description: messages.plural("feed.filters.activeCount", count) } : {}) }}
       onCompositionStart={() => { composing.current = true; }}
       onCompositionEnd={event => { composing.current = false; onSearchChange(event.currentTarget.value, false); }}
       onChange={event => onSearchChange(event.currentTarget.value, composing.current)} />

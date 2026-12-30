@@ -10,7 +10,7 @@ import { appDownloadsRoot } from "../downloads/catalog.ts";
 import type { Bookmaker, Prisma } from "../generated/prisma/client.ts";
 import { imageInputFormat } from "../images/image-format.ts";
 import { resizeBadge } from "../images/provider-badge.ts";
-import { manageBetCodesBookmakers, manageBetCodesLogoUrl, type ManageBetCodesBookmaker } from "./manage-bet-codes.ts";
+import { bookmakerLogoUrl, manageBetCodesBookmakers, type ManageBetCodesBookmaker } from "./manage-bet-codes.ts";
 
 import { bookingTargets, targetSupported } from "./bookmaker-targets.ts";
 import { countries } from "../../domain/payment-markets.ts";
@@ -88,7 +88,7 @@ async function syncManageBetCodesCatalog(database: DatabaseRuntime, catalog: rea
 
 export function bookmakerOption(bookmaker: Pick<Bookmaker, "id" | "name" | "shortName" | "logoKey" | "manageBetCodesKey">): BookmakerOption {
   const { id, name, shortName, logoKey, manageBetCodesKey } = bookmaker;
-  return { id, name, shortName, logoUrl: logoKey ? `/api/bookmakers/logo/${id}?v=${logoKey}` : manageBetCodesKey ? manageBetCodesLogoUrl(manageBetCodesKey) : null,
+  return { id, name, shortName, logoUrl: bookmakerLogoUrl(id, logoKey, manageBetCodesKey),
     ...(manageBetCodesKey ? { manageBetCodesKey } : {}) };
 }
 

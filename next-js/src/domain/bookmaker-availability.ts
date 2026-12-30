@@ -8,7 +8,7 @@ export type Availability = typeof availabilityStates[number];
 export const availabilityFilter = z.enum(availabilityStates);
 export const availabilityLabels = { supported: "Supported", unsupported: "Unsupported", unverified: "Unverified" };
 export const availabilityEvidence = z.object({
-  status: availabilityFilter, bookmaker: z.string(), checkedAt: z.number().nullable(), price: z.string().nullable(),
+  status: availabilityFilter, bookmaker: z.string(), logoUrl: z.string().optional(), checkedAt: z.number().nullable(), price: z.string().nullable(),
 });
 export type AvailabilityEvidence = z.infer<typeof availabilityEvidence>;
 export type AvailabilityIndex = Record<string, AvailabilityEvidence>;

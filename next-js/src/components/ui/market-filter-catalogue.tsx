@@ -30,20 +30,38 @@ const Definitions = styled.div`
   }
 `;
 
+const MoreHeading = styled(PeriodHeading)`
+  margin-block-start: var(--gh-spacing-3);
+  padding: var(--gh-spacing-2);
+  border-inline-start: var(--gh-stroke-focus) solid ${({ theme }) => theme.color.brand};
+  background: ${({ theme }) => theme.color.brandSoft};
+`;
+
 const pageSize = 24;
 
 /** A market disclosure with optional period and family headings. */
-export function MarketFilterCatalogue({ messages, rows, query, selectedOnly = false, showSectionHeadings = true, note, children }: Readonly<{
-  messages: Messages; rows: readonly PredictionMarketRow[]; query: string; selectedOnly?: boolean; showSectionHeadings?: boolean; note?: ReactNode;
+export function MarketFilterCatalogue({ messages, rows, query, selectedOnly = false, showSectionHeadings = true, inline = false, note, children }: Readonly<{
+  messages: Messages; rows: readonly PredictionMarketRow[]; query: string; selectedOnly?: boolean; showSectionHeadings?: boolean; inline?: boolean; note?: ReactNode;
   children(row: PredictionMarketRow): ReactNode;
 }>) {
+  if (!rows.length) return null;
+  const title = messages.text("feed.filters.moreMarkets");
+  if (inline) return <section>
+    <MoreHeading>{title}</MoreHeading>
+    {note}
+    <Definitions>{orderPredictionMarketRows(rows).map(children)}</Definitions>
+  </section>;
+  return <MarketDisclosure {...{ messages, rows, query, selectedOnly, showSectionHeadings, note, children }} />;
+}
+
+function MarketDisclosure({ messages, rows, query, selectedOnly = false, showSectionHeadings, note, children }:
+  Parameters<typeof MarketFilterCatalogue>[0]) {
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState({ query: "", selectedOnly: false, limit: pageSize });
   const search = query.trim();
   const forceOpen = Boolean(search) || selectedOnly;
   const open = expanded || forceOpen;
   const limit = page.query === search && page.selectedOnly === selectedOnly ? page.limit : pageSize;
-  if (!rows.length) return null;
 
   const ordered = open ? orderPredictionMarketRows(rows) : [];
   const displayed = ordered.slice(0, limit);

@@ -5,7 +5,7 @@ import { isCountry } from "../../domain/payment-markets.ts";
 import { writeOwnerAudit } from "../admin/audit.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { Prisma } from "../generated/prisma/client.ts";
-import { manageBetCodesBookmakers, type ManageBetCodesBookmaker } from "./manage-bet-codes.ts";
+import { bookmakerLogoUrl, manageBetCodesBookmakers, type ManageBetCodesBookmaker } from "./manage-bet-codes.ts";
 
 export const activeTargetSql = Prisma.sql`FROM BookmakerDefault d
   JOIN Bookmaker b ON b.manageBetCodesKey=d.providerKey AND b.active=TRUE
@@ -13,13 +13,19 @@ export const activeTargetSql = Prisma.sql`FROM BookmakerDefault d
   WHERE d.enabled=TRUE AND v.legLimit>0`;
 
 export async function bookingTargets(tx: Prisma.TransactionClient, country?: string | null, lock = false) {
-  const rows = await tx.$queryRaw<BookingTarget[]>(Prisma.sql`SELECT v.id,d.country,d.providerKey,b.id bookmakerId,
+  return (await bookingTargetOptions(tx, country, lock)).map(({ target }) => target);
+}
+
+export async function bookingTargetOptions(tx: Prisma.TransactionClient, country?: string | null, lock = false) {
+  const rows = await tx.$queryRaw<(BookingTarget & { logoKey: string | null })[]>(Prisma.sql`SELECT v.id,d.country,d.providerKey,b.id bookmakerId,b.logoKey,
     b.name,v.legLimit,v.evidence ${activeTargetSql}
     ${country === undefined ? Prisma.empty : Prisma.sql`AND d.country IN (${country ?? ""},'*')`}
     ORDER BY ${country === undefined ? Prisma.sql`d.country` : Prisma.sql`(d.country=${country ?? ""}) DESC`} ${lock ? Prisma.sql`LOCK IN SHARE MODE` : Prisma.empty}`);
-  return rows.flatMap(row => {
+  return rows.flatMap(({ logoKey, ...row }) => {
     const target = targetSchema.safeParse({ ...row, id: Number(row.id), legLimit: Math.min(50, Number(row.legLimit)) });
-    return target.success && (isCountry(row.country) || row.country === "*") ? [target.data] : [];
+    return target.success && (isCountry(row.country) || row.country === "*") ? [{
+      target: target.data, logoUrl: bookmakerLogoUrl(row.bookmakerId, logoKey, row.providerKey),
+    }] : [];
   });
 }
 

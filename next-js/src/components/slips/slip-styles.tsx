@@ -142,14 +142,14 @@ export const Fields = styled(FilterFieldRow)`
 export const BuilderCriteriaGrid = styled.div`
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start; gap: var(--gh-spacing-2) var(--gh-spacing-2_5); min-inline-size: 0;
-  > [data-slip-count] { grid-column: 1 / -1; inline-size: min(100%, var(--gh-size-24)); }
-  > [data-joint-limit] { grid-column: 1 / -1; }
-  @media (max-width: ${({ theme }) => theme.viewport[25]}) {
-    &[data-slip-limits] { grid-template-columns: minmax(0, 1fr); }
+  &[data-slip-builder-essentials] { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  &[data-slip-totals] {
+    margin-block-start: var(--gh-spacing-2_5); padding-block-start: var(--gh-spacing-2);
+    border-block-start: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
   }
-  @media (min-width: ${({ theme }) => theme.viewport[32]}) {
-    &[data-slip-builder-essentials] { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 2fr)); }
-    > [data-slip-count] { grid-column: auto; inline-size: auto; }
+  &[data-slip-limits] { grid-template-columns: minmax(0, 1fr); }
+  @media (max-width: ${({ theme }) => theme.viewport[18]}) {
+    && { grid-template-columns: minmax(0, 1fr); }
   }
 `;
 export const ReuseRow = styled.div`

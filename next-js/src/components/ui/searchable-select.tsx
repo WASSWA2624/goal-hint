@@ -16,7 +16,7 @@ import { useOutsideDismiss } from "./use-outside-dismiss";
 
 export type SearchableSelectOption = Readonly<{ value: string; label: string; detail?: string | null; icon?: ReactNode; content?: ReactNode }>;
 type SelectionConfirmation = Readonly<{
-  scope: string; applyLabel: string; cancelLabel: string; selectionLabel: (count: number) => string;
+  scope: string; applyLabel: string; cancelLabel: string; selectionLabel?: (count: number) => string;
   resetLabel?: string; resetValues?: readonly string[];
   validate?: (values: string[]) => string | undefined;
 }>;
@@ -71,14 +71,14 @@ const SearchableOption = memo(function SearchableOption({ option, id, selected, 
     onClick={() => onChoose(option.value)}>{option.content ?? <Detail>{option.icon}<span>{option.label}{option.detail && <small>{option.detail}</small>}</span></Detail>}<CheckIcon /></li>;
 });
 
-/** Single choices commit immediately. Multi-selection can require confirmation. */
+/** Single and multiple choices can be staged until the local Apply action. */
 export function SearchableSelect({ label, values: appliedValues, options, onValuesChange, single = false, triggerProps, allLabel = "", searchLabel, emptyLabel, noOptionsLabel, name, confirmation,
   maximum = Infinity, minimum = 0, allValues = emptyValues, searchable = true, disabled = false, fitOptions = false }: {
   label: string; values: readonly string[]; options: readonly SearchableSelectOption[]; onValuesChange: (values: string[]) => void;
   triggerProps?: Pick<ComponentProps<"button">, "id" | "aria-invalid" | "aria-describedby">;
   searchLabel: string; emptyLabel: string; noOptionsLabel?: string; name?: string; maximum?: number; minimum?: number;
   allValues?: readonly string[]; searchable?: boolean; disabled?: boolean; fitOptions?: boolean;
-} & ({ single: true; allLabel?: never; confirmation?: never } | { single?: false; allLabel: string; confirmation?: SelectionConfirmation })) {
+} & ({ single: true; allLabel?: never; confirmation?: SelectionConfirmation } | { single?: false; allLabel: string; confirmation?: SelectionConfirmation })) {
   const id = useId(), [open, setOpen] = useState(false), [search, setSearch] = useState(""), [active, setActive] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ scope: string; values: string[] } | null>(null);
   if (open && confirmation && (disabled || draft?.scope !== confirmation.scope)) {
@@ -121,7 +121,7 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
   const selected = single && appliedValues[0] ? availableByValue.get(appliedValues[0])?.option : undefined;
   const activeValue = active !== null && enabledValues.has(active) ? active
     : single ? (!search && selected ? selected.value : enabled[0] ?? "") : search ? enabled[1] ?? "" : "";
-  const display = isAll(appliedValues) ? allLabel : confirmation ? confirmation.selectionLabel(appliedValues.length)
+  const display = selected ? selected.label : isAll(appliedValues) ? allLabel : confirmation?.selectionLabel ? confirmation.selectionLabel(appliedValues.length)
     : appliedValues.map(value => availableByValue.get(value)?.option.label ?? value).join(", ");
   const validate = confirmation?.validate;
   const error = useMemo(() => open && draft ? validate?.(draft.values) : undefined, [draft, open, validate]);
@@ -135,6 +135,7 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
     if (disabled || blocked(value)) return;
     if (single) {
       if (!value) return;
+      if (scope !== undefined) { setDraft({ scope, values: [value] }); return; }
       close();
       trigger.current?.focus({ preventScroll: true });
       if (!selectedValues.has(value)) onValuesChange([value]);
@@ -194,10 +195,10 @@ export function SearchableSelect({ label, values: appliedValues, options, onValu
           : shown.length === 0 && <li role="presentation"><Empty role="status">{emptyLabel}</Empty></li>}
       </List>
       {confirmation && draft && <Footer>
-        {confirmation.resetLabel ? <Button variant="secondary" onClick={() => setDraft({ scope: confirmation.scope, values: [...(confirmation.resetValues ?? allValues)] })}>
-          {confirmation.resetLabel}</Button> : <span role="status">{confirmation.selectionLabel(draft.values.length)}</span>}
-        <Button variant="secondary" onClick={finish}>{confirmation.cancelLabel}</Button>
-        <Button disabled={disabled || !!error} onClick={() => { finish(); onValuesChange(draft.values); }}>{confirmation.applyLabel}</Button>
+        {confirmation.resetLabel ? <Button type="button" variant="secondary" onClick={() => setDraft({ scope: confirmation.scope, values: [...(confirmation.resetValues ?? allValues)] })}>
+          {confirmation.resetLabel}</Button> : <span role="status">{confirmation.selectionLabel?.(draft.values.length)}</span>}
+        <Button type="button" variant="secondary" onClick={finish}>{confirmation.cancelLabel}</Button>
+        <Button type="button" disabled={disabled || !!error} onClick={() => { finish(); onValuesChange(draft.values); }}>{confirmation.applyLabel}</Button>
         {error && <SelectionError role="alert">{error}</SelectionError>}
       </Footer>}
     </Popup>}

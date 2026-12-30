@@ -160,7 +160,7 @@ export function SlipMarketPickerDialog({ id, locale, messages, open, enhanced, d
   const selectedIds = [...slipPickerChoices].filter(([, { family, selection }]) => activeOutcomes[family]?.includes(selection))
     .map(([id]) => id);
   const invalid = invalidField === "markets" || invalidField === "outcomes";
-  return <CatalogueMarketPicker id={id} locale={locale} open={enhanced && open} selectedIds={selectedIds} status={error}
+  return <CatalogueMarketPicker inlineMarkets id={id} locale={locale} open={enhanced && open} selectedIds={selectedIds} status={error}
     invalid={invalid || undefined} describedBy={invalid ? errorId : undefined}
     onReset={onReset} onApply={onApply} onCancel={onCancel} pickDisabled={id => !slipPickerChoices.has(id)}
     onPick={(id, checked) => {

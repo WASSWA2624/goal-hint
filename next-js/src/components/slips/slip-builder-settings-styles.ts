@@ -25,8 +25,12 @@ export const CriteriaSummary = styled.dl`
   margin: 0;
 
   > div {
+    position: relative;
+    min-block-size: var(--form-control-height);
+    border: var(--gh-stroke-thin) solid ${({ theme }) => `color-mix(in srgb, ${theme.color.controlBorder} 40%, ${theme.color.border})`};
+    border-radius: ${({ theme }) => theme.radius.control};
     display: grid;
-    align-content: start;
+    align-content: center;
     gap: var(--gh-spacing-0_25);
     min-inline-size: 0;
     padding: var(--gh-spacing-1) var(--gh-spacing-2);
@@ -37,6 +41,16 @@ export const CriteriaSummary = styled.dl`
     font-size: var(--gh-font-secondary);
     line-height: var(--gh-leading-caption);
   }
+  dt button {
+    min-block-size: 0; background: transparent; padding: 0; border: 0; font: inherit; color: inherit; text-align: start;
+    cursor: pointer;
+    &::after { content: ""; position: absolute; inset: 0; border-radius: ${({ theme }) => theme.radius.control}; }
+    &:focus-visible { outline: 0; }
+    &:focus-visible::after { outline: var(--gh-stroke-focus) solid ${({ theme }) => theme.color.focus}; }
+    &:disabled { cursor: default; }
+  }
+  ${media.hover} { > div:has(button:enabled:hover) { background: ${({ theme }) => theme.color.fieldHover}; } }
+  > div:has(button:enabled:active) { background: ${({ theme }) => theme.color.rowHover}; }
   dd {
     margin: 0;
     color: ${({ theme }) => theme.color.text};

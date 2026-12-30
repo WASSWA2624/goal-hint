@@ -292,7 +292,7 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
       status={status} outcome={outcome} showRank={false} showNumber={false}
       collapsible={!card.locked || systemGenerated && !!card.preview?.length} expanded={expanded}
       ordinaryTipster={ordinary && !compactHeader}
-      onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly={!desktop} /> : null}
+      onExpandedChange={toggle} headerAction={card.shareable ? <SlipShareAction publicHref={shareHref} locale={locale} iconOnly /> : null}
       desktopHeaderAction={desktop ? <>{copyAction}{codeAction}{bookingAction}</> : undefined}
       metadataContent={desktop && !systemGenerated ? performanceMetrics : null}
       leadingContent={<Header>{systemGenerated ? <SystemIdentity data-slip-source-identity><BrandMark alt="" /><strong>Goal Hint</strong><BookingFlag scope={card.bookingCountry} /></SystemIdentity>

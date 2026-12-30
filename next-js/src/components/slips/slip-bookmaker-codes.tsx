@@ -68,9 +68,15 @@ const Logo = styled.span`
   background: ${({ theme }) => theme.color.field}; color: ${({ theme }) => theme.color.text};
 `;
 
-export function BookmakerLogo({ bookmaker }: { bookmaker: BookmakerOption }) {
-  return bookmaker.logoUrl ? <Image src={bookmaker.logoUrl} alt="" width={28} height={28} unoptimized style={{ objectFit: "contain" }} />
-    : <Logo aria-hidden="true">{(bookmaker.shortName || bookmaker.name).slice(0, 2)}</Logo>;
+export function BookmakerLogo({ bookmaker, inline = false }: {
+  bookmaker: Pick<BookmakerOption, "name" | "logoUrl"> & Partial<Pick<BookmakerOption, "shortName">>; inline?: boolean;
+}) {
+  const [failed, setFailed] = useState<string>();
+  const { logoUrl, name } = bookmaker;
+  if (!logoUrl || failed === logoUrl) return inline ? null
+    : <Logo aria-hidden="true">{(bookmaker.shortName || name).slice(0, 2)}</Logo>;
+  return <>{inline && "\u00a0"}<Image src={logoUrl} alt={inline ? name : ""} title={inline ? name : undefined}
+    width={28} height={28} unoptimized style={{ objectFit: "contain" }} onError={() => setFailed(logoUrl)} /></>;
 }
 
 export function useBookmakerOptions(search: string, active: boolean) {

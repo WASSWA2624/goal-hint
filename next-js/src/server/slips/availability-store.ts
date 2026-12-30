@@ -6,7 +6,8 @@ import type { SlipSelection } from "../../domain/slip-builder.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma, type BookmakerAvailability } from "../generated/prisma/client.ts";
-import { activeTargetSql, bookingTargets, currentTarget } from "./bookmaker-targets.ts";
+import { activeTargetSql, bookingTargetOptions, currentTarget } from "./bookmaker-targets.ts";
+import { bookmakerLogoUrl } from "./manage-bet-codes.ts";
 import { discoverBatch, discoveryKey, unknownFinding, type DiscoveryFixture } from "./bookmaker-discovery.ts";
 import { ProviderStop, type ProviderCall } from "./automatic-provider.ts";
 
@@ -61,7 +62,8 @@ export async function selectedAvailability(tx: Prisma.TransactionClient, occurre
   if (!occurrences.length || !bookmakers.length) return byFixture;
   const times = new Map(occurrences.map(f => [f.fixtureId, f.kickoffAt]));
   const rows = await tx.$queryRaw<(Pick<BookmakerAvailability, "fixtureId" | "kickoff" | "marketKey" | "pickKey" | "price" | "checkedAt">
-    & { bookmaker: string })[]>(Prisma.sql`SELECT av.fixtureId,av.kickoff,av.marketKey,av.pickKey,av.price,av.checkedAt,b.name bookmaker
+    & { bookmaker: string; bookmakerId: string; logoKey: string | null; providerKey: string })[]>(Prisma.sql`
+    SELECT av.fixtureId,av.kickoff,av.marketKey,av.pickKey,av.price,av.checkedAt,b.name bookmaker,b.id bookmakerId,b.logoKey,v.providerKey
     FROM BookmakerAvailability av JOIN BookmakerVerification v ON v.id=av.targetId
     JOIN Bookmaker b ON b.manageBetCodesKey=v.providerKey AND b.active=TRUE
     WHERE av.targetId ${targetPredicate(country, bookmakers)} AND av.status='supported'
@@ -71,18 +73,20 @@ export async function selectedAvailability(tx: Prisma.TransactionClient, occurre
   for (const row of rows) {
     if (+row.kickoff !== times.get(row.fixtureId)) continue;
     const index = byFixture.get(row.fixtureId) ?? {};
-    index[discoveryKey(row)] ??= { bookmaker: row.bookmaker, status: "supported", price: row.price, checkedAt: +row.checkedAt };
+    const logoUrl = bookmakerLogoUrl(row.bookmakerId, row.logoKey, row.providerKey);
+    index[discoveryKey(row)] ??= { bookmaker: row.bookmaker, ...(logoUrl && { logoUrl }), status: "supported", price: row.price, checkedAt: +row.checkedAt };
     byFixture.set(row.fixtureId, index);
   }
   return byFixture;
 }
 
 export async function readAvailability(tx: Prisma.TransactionClient, occurrences: readonly Occurrence[], country: string | null | undefined, at: number) {
-  const [target] = await bookingTargets(tx, country ?? null);
+  const [option] = await bookingTargetOptions(tx, country ?? null);
+  const target = option?.target;
   const byFixture = new Map<string, AvailabilityIndex>();
   if (target) for (const row of await availabilityRows(tx, occurrences, target.id, at)) {
     const index = byFixture.get(row.fixtureId) ?? {};
-    index[discoveryKey(row)] = { bookmaker: target.name, status: availabilityFilter.parse(row.status),
+    index[discoveryKey(row)] = { bookmaker: target.name, ...(row.status === "supported" && option?.logoUrl && { logoUrl: option.logoUrl }), status: availabilityFilter.parse(row.status),
       price: row.price, checkedAt: +row.checkedAt };
     byFixture.set(row.fixtureId, index);
   }

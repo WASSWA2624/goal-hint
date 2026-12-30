@@ -25,7 +25,7 @@ const PriceList = styled.div`
   }
   [data-price-head], > fieldset > label {
     display: grid;
-    grid-template-columns: minmax(max-content, 1fr) minmax(calc(6 * var(--gh-measure-1)), auto) calc(5 * var(--gh-measure-1)) calc(7 * var(--gh-measure-1));
+    grid-template-columns: minmax(0, 1fr) minmax(calc(6 * var(--gh-measure-1)), auto) calc(5 * var(--gh-measure-1)) calc(7 * var(--gh-measure-1));
     column-gap: var(--gh-spacing-1);
     align-items: center;
     white-space: nowrap;
@@ -38,8 +38,13 @@ const PriceList = styled.div`
     font-weight: ${({ theme }) => theme.typography.weight.bold};
   }
   [data-price-head] > :first-child { text-align: start; }
-  [data-price-name] { display: flex; align-items: center; gap: var(--gh-spacing-1); }
-  [data-price-name] > input { margin: 0; accent-color: ${({ theme }) => theme.color.brand}; inline-size: var(--gh-size-4); block-size: var(--gh-size-4); }
+  [data-price-name] {
+    display: flex; align-items: center; gap: var(--gh-spacing-1);
+    min-inline-size: 0; text-align: start; white-space: normal; overflow-wrap: anywhere;
+    > span { min-inline-size: 0; }
+    img { display: inline-block; inline-size: var(--gh-size-6); block-size: var(--gh-size-4); vertical-align: middle; }
+  }
+  [data-price-name] > input { flex: none; margin: 0; accent-color: ${({ theme }) => theme.color.brand}; inline-size: var(--gh-size-4); block-size: var(--gh-size-4); }
   [data-short-pick] { display: none; }
   @container (max-width: ${({ theme }) => theme.viewport[27]}) {
     [data-short-pick] { display: inline; }
@@ -70,13 +75,14 @@ type CategoryToggle = ComponentProps<typeof MarketFilterCategory>["enabled"];
 /** Matches and Builder share one exact catalogue, layout and browsing state. Each caller owns its criteria. */
 export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatalogue = true, locked = false, resultsBusy = false,
   status, additionalResults, unavailableNote, fallback, invalid, describedBy, onPick, pickDisabled, groupModes, categoryEnabled, onReset, onApply, onCancel,
-  applyDisabled, singleSelection = false, allowedIds, pickFacts }: Readonly<{
+  applyDisabled, singleSelection = false, inlineMarkets = false, allowedIds, pickFacts, pickIndicator }: Readonly<{
   id: string; locale: string; open: boolean; selectedIds: readonly FeedMarketPick[];
   showCatalogue?: boolean; locked?: boolean; resultsBusy?: boolean;
   status?: ReactNode; additionalResults?: (query: string) => ReactNode; unavailableNote?: ReactNode; fallback: ReactNode;
   invalid?: boolean | undefined; describedBy?: string | undefined;
   onPick: (id: FeedMarketPick, checked: boolean) => void;
   pickDisabled?: (id: FeedMarketPick) => boolean;
+  inlineMarkets?: boolean; pickIndicator?: (id: FeedMarketPick) => ReactNode;
   singleSelection?: boolean; allowedIds?: ReadonlySet<FeedMarketPick>; pickFacts?: (id: FeedMarketPick) => ReactNode;
   groupModes: (group: FeedMarketGroupId) => MarketPickerModes | undefined;
   categoryEnabled?: (family: MarketPickerCategory) => CategoryToggle;
@@ -108,7 +114,7 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
               <span data-price-name>
                 <input type="radio" name={radioName} checked={selected.has(id)} aria-label={accessibleLabel}
                   disabled={locked || pickDisabled?.(id)} onChange={() => onPick(id, true)} />
-                {category === null ? <><span data-long-pick>{label}</span><span data-short-pick>{short}</span></> : label}
+                <span>{category === null ? <><span data-long-pick>{label}</span><span data-short-pick>{short}</span></> : label}{pickIndicator?.(id)}</span>
               </span>
               {pickFacts?.(id)}
             </MarketFilterChoice>)}
@@ -163,7 +169,7 @@ export function CatalogueMarketPicker({ id, locale, open, selectedIds, showCatal
             : <MarketFilterChoices>{choices.map(renderOption)}</MarketFilterChoices>}
         </MarketFilterCategory>;
       })}
-      <MarketFilterCatalogue messages={messages} rows={advanced} query={query} selectedOnly={selectedOnly} showSectionHeadings={false} note={unavailableNote}>
+      <MarketFilterCatalogue inline={inlineMarkets} messages={messages} rows={advanced} query={query} selectedOnly={selectedOnly} showSectionHeadings={false} note={unavailableNote}>
         {row => {
           const option = row[0]!;
           const { marketKey, definition, marketLabel } = option;

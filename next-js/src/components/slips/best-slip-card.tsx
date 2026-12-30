@@ -58,7 +58,7 @@ export function BestSlipCard({ view, day, locale, signedIn = false, codeCount = 
     totalOdds={view.totalOdds} averageProbability={view.averageProbability} estimatedProbability={view.estimatedProbability} selectionCount={view.matchCount}
     afterMetadata={<>{!desktop && <><BookingFlag scope={view.bookingCountry} />{codeAction}</>}<UnlockButton locale={locale} signedIn={signedIn} returnTo={returnTo} target="slip" compact /></>}
     desktopHeaderAction={<><BookingFlag scope={view.bookingCountry} />{desktop && codeAction}</>}
-    headerAction={<SlipShareAction publicHref={returnTo} locale={locale} iconOnly={!desktop} />}>
+    headerAction={<SlipShareAction publicHref={returnTo} locale={locale} iconOnly />}>
     <MatchCardLayoutContext value={desktop}>
       {open && view.preview?.map(({ fixture, pick }, index) => <MatchCard key={fixture.fixtureId} fixture={fixture} locale={locale}
         interactive={!desktop} signedIn={signedIn} accessReturnTo={returnTo} {...(desktop ? { desktopDatePrefix: <SlipMatchNumber position={index + 1} locale={locale} /> } : { position: index + 1 })}

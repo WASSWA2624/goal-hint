@@ -1,28 +1,19 @@
 # Slip Builder
 
-The local availability filter is available in Auto Build and Manual Build. It defaults to All and reads stored checks for the viewer's default bookmaker. Auto Build applies the market, probability and quote limits to the same selection before admitting the fixture to its bounded search. Supported-only selections take their odds from the default's quote. The manual picker follows the selected availability state. In All mode builders can use otherwise eligible picks and show warnings for unsupported or unverified selections. [Automatic availability](automatic-slips.md#generation-and-eligibility).
+The local availability filter is available in Auto Build and Manual Build. It defaults to All and reads stored checks for the viewer's default bookmaker. Auto Build applies the market, probability and quote limits to the same selection before admitting the fixture to its bounded search. Supported-only selections take their odds from the default's quote. The manual picker follows the selected availability state. All leaves otherwise eligible picks available. The manual picker omits warnings and provider prices. [Automatic availability](automatic-slips.md#generation-and-eligibility).
 
-On desktop, Manual Build places the fixture browser beside the current slip, with
-independent scrolling for each match list. A theme-aware divider, inline spacing
-and a muted slip-panel surface make the two work areas distinct. Search and
-Filters stay fixed above the left match list; date, country and league choices
-are in the shared filter dialog. Country selections narrow the available leagues
-and clear incompatible selections. The redundant Upcoming heading is omitted;
-only scheduled fixtures whose kickoff is still ahead are shown, grouped in
-chronological order. Fixture rows align competition, teams and actions. Add,
-edit and remove buttons use the same compact dimensions. Selected match cards
-place compact Edit and Remove actions horizontally at the top-right alongside
-competition details, with reduced spacing around team names and prediction
-details. The right slip header
-shows total odds to two decimal places, match count and the **Unsaved** or
-**Saved** status, without a slip number or update date. Selected fixtures are
-grouped under shared chronological date-and-time headings. Their competition,
-stacked teams, edit/remove actions and one-line market, pick, odds and available
-probability use compact rows. The publishing footer stays fixed below the
-independently scrollable selections and arranges Tipster ID/count, Price/Booking
-codes, then Save/Publish in three rows. Edit, remove and add actions retain
-accessible names. These changes apply to the desktop Manual Build only; mobile
-and Auto Build retain their existing layouts.
+Manual Build places the draft above search on phones and beside the independently
+scrollable fixture list on desktop. Search fills the space beside an accessible
+Filters icon on phones. A plus on the competition line opens the picker. On a
+selected fixture the same space holds Change pick and Remove. The tinted card
+and the draft use the same selection keyed by fixture. Cancel keeps the prior pick.
+
+Collapsing the draft hides its contents and footer while keeping match count,
+total odds and saved status. Expanding restores the numbered selections, with
+Change pick and Remove below Upcoming. Desktop groups multiple picks by kickoff.
+The privacy label and lock follow the private role. Screen readers retain the
+full explanation. The desktop publishing footer keeps Tipster ID and count,
+price and booking codes, then Save and Publish in three rows.
 
 Manual Build and each eligible Auto Build result share a slip footer showing the
 Tipster ID and daily publication count on one row, followed by price,
@@ -54,13 +45,13 @@ A dated pre-match batch becomes eligible for public Builder queries after its re
 
 ## Inputs and validation
 
-The settings summary shows the applied slip count, total and individual odds, matches per slip, pick probability, match reuse, kickoff window and markets. Desktop places **Filters** and Build or Unlock beside it. Narrow screens place the actions below. The summary stays mounted during enhanced updates and long market values can wrap. [Criteria summary](../next-js/src/components/slips/slip-criteria-summary.tsx), [Settings layout](../next-js/src/components/slips/slip-builder-settings-styles.ts), [Form and list gutters](../next-js/src/components/slips/slip-styles.tsx).
+The settings summary shows the applied slip count, total and individual odds, matches per slip, pick probability, match reuse, kickoff window and markets. Desktop places **Filters** and Build or Unlock beside it. Narrow screens place the actions below. Each outlined setting opens the same filter draft and focuses its corresponding control without building. The summary stays mounted during enhanced updates and long market values can wrap. [Criteria summary](../next-js/src/components/slips/slip-criteria-summary.tsx), [Settings layout](../next-js/src/components/slips/slip-builder-settings-styles.ts), [Form and list gutters](../next-js/src/components/slips/slip-styles.tsx).
 
-**Filters** opens a draft with slip targets, individual odds and probability limits, the kickoff window, reuse and Markets. **Apply Filters** validates the draft and updates the criteria summary for the next build. Ordinary edits can leave the previous generated slips visible. Reset stages the standard defaults and clears the selected preset. Applying that reset or a changed preset also clears the previous display. Cancel or Escape restores the values from before the dialog opened. Backdrop clicks leave the dialog open. [Builder controls](../next-js/src/components/slips/slip-builder.tsx), [shared dialog](../next-js/src/components/ui/criteria-dialog.tsx).
+**Filters** groups Total slips with the two Individual odds bounds, followed by Total odds, Matches per slip, probability, the kickoff window, bookmaker availability, reuse and Markets. The searchable Slips selector stages one availability status for the country default. It uses the stored default name and logo when available. Local Reset selects All, Cancel discards changes and Apply returns the status to the outer draft. The form and presets retain their previous availability values. **Apply Filters** validates the draft and updates the criteria summary for the next build. Ordinary edits can leave the previous generated slips visible. Reset stages the standard defaults and clears the selected preset. Applying that reset or a changed preset also clears the previous display. Cancel or Escape restores the values from before the dialog opened. Backdrop clicks leave the dialog open. [Builder controls](../next-js/src/components/slips/slip-builder.tsx), [shared dialog](../next-js/src/components/ui/criteria-dialog.tsx).
 
 Filters and Markets fill the viewport on phones. Larger screens place Maximize or Restore beside Close for each open dialog. Resizing keeps the draft intact. [Shared dialog behavior](ui-implementation.md).
 
-**Markets** uses the shared Matches catalogue, pinned search and goal-line layout. Each supported group defaults to **Automatic**. **All** selects every available outcome in a group. Selecting an individual outcome switches that group to manual. Automatic preserves the manual choices in the mounted draft. Home and away team goals can use separate modes. Search preserves choices outside its results. **Reset** stages Automatic for every supported group, **Cancel** discards the child draft, and **Apply** stages it for the parent **Apply Filters** action. [Market picker](../next-js/src/components/slips/slip-market-filter-fields.tsx), [Draft adapter](../next-js/src/domain/slip-market-filter-draft.ts), [Market dialog](../next-js/src/components/ui/market-filter-dialog.tsx).
+**Markets** uses the shared Matches catalogue, pinned search and goal-line layout. **More markets** is a static heading in Auto Build. Matching groups and disabled choices appear immediately. Each supported group defaults to **Automatic**. **All** selects every available outcome in a group. Selecting an individual outcome switches that group to manual. Automatic preserves the manual choices in the mounted draft. Home and away team goals can use separate modes. Search preserves choices outside its results. **Reset** stages Automatic for every supported group, **Cancel** discards the child draft, and **Apply** stages it for the parent **Apply Filters** action. [Market picker](../next-js/src/components/slips/slip-market-filter-fields.tsx), [Draft adapter](../next-js/src/domain/slip-market-filter-draft.ts), [Market dialog](../next-js/src/components/ui/market-filter-dialog.tsx).
 
 Existing `picks.*` and `auto.team-goals` parameters retain their meaning in URLs and saved presets. A mixed Team goals preset restores each side's own Automatic or manual state and choices. Builds and named presets use the active criteria. Individual goal sides and exact lines remain distinct in saved configurations and generated selections. [Criteria parser](../next-js/src/domain/slip-builder.ts), [Configuration service](../next-js/src/server/slips/slip-configurations.ts), [Market identities](../next-js/src/domain/slip-markets.ts).
 
@@ -143,7 +134,7 @@ is configured for one choice across the settlement-supported
 [Tipster catalogue](../next-js/src/domain/tipster-market-catalogue.ts). **Add to Slip** lists
 62 outcomes in eight searchable groups before filters. The picker enforces the accepted market, pick, probability, confidence, odds and bookmaker filters for each outcome. The availability endpoint accepts the same optional list of up to 50 active bookmaker IDs and country as the feed. Named bookmakers filter support while preserving the source odds. Only the default-bookmaker mode substitutes the verified price. Each row shows the outcome name,
 the exact decimal price, probability and confidence out of 100 where available.
-A dash marks a missing value. The selection remains editable when a price is
+A supported exact outcome for the fixture, kickoff and active bookmaker scope can show a logo next to the name. The existing availability response supplies the optional logo URL. Loading, unverified or unsupported outcomes and missing assets leave the name alone. A dash marks a missing value. The selection remains editable when a price is
 missing. Apply
 updates the selected fixture, while Cancel leaves the slip unchanged. Unselected
 cards omit odds and suggested picks. The editable shared slip rows show the
@@ -168,6 +159,8 @@ query in the same browser session. Session storage does not provide recovery
 after the browser session ends.
 
 ### Manual Build verification
+
+[Builder control checks](../next-js/scripts/verify-builder-controls-browser.mjs) use the isolated fixture and mocked account writes to exercise both modes, including preset reload, nested confirmation, draft editing, copying and private saving in both themes.
 
 The isolated [Manual Build checks](../next-js/scripts/verify-tipster-manual-browser.mjs) cover all 62 rows, price precision, forecast values and controls at 320–1440px. [Shared filter checks](../next-js/scripts/verify-shared-filters-browser.mjs) exercise the five views in light and dark themes with synthetic data. These checks use local fixtures and mocked account responses.
 

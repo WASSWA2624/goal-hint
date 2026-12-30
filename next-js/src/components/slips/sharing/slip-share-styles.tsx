@@ -4,7 +4,7 @@ import styled from "styled-components";
 import { media } from "@/styles/theme";
 import { Button } from "@/components/ui/controls";
 import { textFieldSurface } from "@/components/ui/filled-surfaces";
-import { slipHeaderActionFrame } from "../slip-disclosure-styles";
+import { slipHeaderIconButton } from "../slip-disclosure-styles";
 import { dialogChromePadding, dialogFooterSurface, dialogHeaderSurface, dialogSurface } from "@/components/ui/dialog-surfaces";
 
 export const ShareTrigger = styled(Button)`
@@ -14,13 +14,10 @@ export const ShareTrigger = styled(Button)`
   && { border: var(--gh-stroke-thin) solid currentColor; }
   @media (hover: hover) { &&:not(:disabled):hover { background: ${({ theme }) => theme.color.accent.blue.soft}; } }
   &&:not(:disabled):active { background: ${({ theme }) => theme.color.fieldHover}; }
-  &&[data-share-icon-only] {
-    ${slipHeaderActionFrame}
-    inline-size: var(--slip-header-action-size, var(--gh-size-7)); min-inline-size: var(--slip-header-action-size, var(--gh-size-7));
-    padding: 0;
+  &&&&[data-share-icon-only] {
+    ${slipHeaderIconButton}
     &:disabled { color: ${({ theme }) => theme.color.disabledText}; background: ${({ theme }) => theme.color.disabledSurface};  }
   }
-  &[data-share-icon-only] svg { inline-size: var(--gh-size-4); block-size: var(--gh-size-4); }
 `;
 
 export const Drawer = styled.dialog`

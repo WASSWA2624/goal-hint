@@ -63,21 +63,12 @@ export const BrowseHeader = styled.header`
     font-variant-numeric: tabular-nums;
     strong { font-size: var(--gh-font-reading); color: ${({ theme }) => theme.color.accent.blue.text}; }
   }
-  [data-browse-actions], && [data-slip-card-actions] {
+  [data-browse-actions], [data-browse-status], && [data-slip-card-actions] {
     display: flex; align-items: center; justify-content: end; gap: var(--gh-spacing-1_5);
     > div { padding: 0; }
     > div:has([data-slip-login]) { flex: 1; }
   }
   && [data-slip-card-actions] { flex: none; white-space: nowrap; }
-  && [data-slip-card-actions] > button, && [data-share-slip] {
-    min-inline-size: var(--form-control-height); min-block-size: var(--form-control-height);
-    padding-inline: var(--gh-spacing-2_25); color: ${({ theme }) => theme.color.accent.blue.text};
-    background: ${({ theme }) => theme.color.accent.blue.soft};
-  }
-  && [aria-expanded][aria-controls]:not([data-share-slip]) {
-    background: ${({ theme }) => theme.color.rowHover};
-    svg { inline-size: var(--gh-size-5); block-size: var(--gh-size-5); }
-  }
   @media (max-width: ${({ theme }) => theme.viewport[79.99]}) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--gh-size-80);
     [data-browse-metrics] { gap: var(--gh-spacing-1_5); font-size: var(--gh-font-secondary); }
@@ -118,11 +109,11 @@ export const DesktopSlipBase = styled.div`
     inline-size: 100%; box-sizing: border-box;
     border-inline-start: 0;
   }
-  &&& [data-summary-action-space] { grid-area: action; inline-size: var(--gh-size-18); block-size: var(--form-control-height); }
+  &&& [data-summary-action-space] { grid-area: action; inline-size: var(--slip-header-action-size); block-size: var(--form-control-height); }
   &&& [data-toggle-chevron] { inset-inline-end: var(--gh-spacing-1); }
   &&&[data-shareable] [data-slip-summary] {
-    grid-template-columns: minmax(0, 1fr) auto auto auto var(--gh-size-18) var(--review-status-width, var(--gh-size-28));
-    grid-template-areas: "identity odds count average action status";
+    grid-template-columns: minmax(0, 1fr) auto auto auto var(--review-status-width, var(--gh-size-28)) var(--slip-header-action-size);
+    grid-template-areas: "identity odds count average status action";
   }
   &&&[data-shareable] header[data-slip-summary] {
     grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, max-content) var(--review-status-width, var(--gh-size-28));
@@ -130,7 +121,7 @@ export const DesktopSlipBase = styled.div`
   }
   > [data-slip-header-action] {
     position: absolute;
-    inset-inline-end: calc(var(--slip-header-end) + var(--review-status-width, var(--gh-size-28)) + var(--slip-header-gap) + ${({ theme }) => theme.spacing[2]});
+    inset-inline-end: calc(var(--slip-header-end) + ${({ theme }) => theme.spacing[2]});
     inset-block-start: calc(var(--slip-header-action-inset) + ${({ theme }) => theme.spacing[2]});
     block-size: var(--slip-header-action-size); display: flex; align-items: center; gap: var(--gh-spacing-1);
     z-index: var(--gh-layer-raised);

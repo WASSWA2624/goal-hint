@@ -11,6 +11,7 @@ import { bookCandidate, bookingRequest, claimIdentity, proveContents, reconcile,
 import { automaticChunk, publishVerified, readPools, sealedChunks } from "../src/server/slips/automatic-publication.ts";
 import { automaticProvider, meteredUnits, retryDelay, ProviderStop } from "../src/server/slips/automatic-provider.ts";
 import { discoverBatch, matchedEvent, matchMarkets } from "../src/server/slips/bookmaker-discovery.ts";
+import { readAvailability, selectedAvailability } from "../src/server/slips/availability-store.ts";
 import { batchForRank } from "../src/server/slips/published-slips.ts";
 import { providerMarket } from "../src/server/slips/manage-bet-codes.ts";
 import { evidenceFingerprint, evidenceSerialize } from "../src/server/evidence/evidence-input.ts";
@@ -20,6 +21,35 @@ const day = "2026-12-27", window = preMatchBatchWindow(day), at = window.startAt
 const kickoffAt = bestSlipFixtureWindow(day).startInclusive;
 const target = { id: 7, bookmakerId: editorialFixtureId(1), name: "BetPawa", providerKey: "betpawa", country: "UG",
   evidence: "a".repeat(64), legLimit: 50 };
+test("stored exact-pick support carries local branding without changing target identity or quotes", async () => {
+  const fixtureId = editorialFixtureId(2), occurrences = [{ fixtureId, kickoffAt }];
+  const row = { fixtureId, kickoff: new Date(kickoffAt), footballDay: new Date(kickoffAt), marketKey: "result", pickKey: "home",
+    price: "1.7712", status: "supported", checkedAt: new Date(at), bookmaker: target.name, bookmakerId: target.bookmakerId,
+    providerKey: target.providerKey, logoKey: null };
+  const tx = { $queryRaw: async () => [{ ...target, logoKey: null }], bookmakerAvailability: { findMany: async () =>
+    [row, { ...row, pickKey: "away", status: "unsupported" }, { ...row, pickKey: "draw", status: "unverified" }] } };
+  const stored = await readAvailability(tx, occurrences, "UG", at);
+  assert.deepEqual(stored.target, target);
+  const prices = stored.byFixture.get(fixtureId);
+  assert.equal(prices["result/home"].logoUrl, "/bookmaker-logos/betpawa.png");
+  assert.equal(prices["result/home"].price, row.price);
+  assert.equal(prices["result/draw"].logoUrl, undefined);
+  assert.equal(prices["result/away"].logoUrl, undefined);
+
+  let reads = 0;
+  const selected = await selectedAvailability({ $queryRaw: async query => {
+    reads++;
+    assert.ok(query.values.includes("UG") && query.values.includes(target.bookmakerId));
+    return [{ ...row, logoKey: "custom" }, { ...row, pickKey: "away", providerKey: "missing" },
+      { ...row, pickKey: "draw", kickoff: new Date(kickoffAt + 1) }];
+  } }, occurrences, "UG", [target.bookmakerId], at);
+  assert.equal(reads, 1);
+  const named = selected.get(fixtureId);
+  assert.equal(named["result/home"].logoUrl, `/api/bookmakers/logo/${target.bookmakerId}?v=custom`);
+  assert.equal(named["result/away"].logoUrl, undefined);
+  assert.equal(named["result/draw"], undefined);
+});
+
 const scope = { target, day, runId: editorialFixtureId(3), staged: true, band: "1.5-5" };
 const keys = [...outcomeByKey.keys()];
 const fixture = index => ({ home: "Home " + index, away: "Away", league: "League", kickoffAt,

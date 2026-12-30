@@ -20,6 +20,10 @@ const logoFiles: Readonly<Record<string, string>> = {
   sportpesa: "sportpesa.png", sportybet: "sportybet.png", stake: "stake.png", winwinbet: "winwinbet.png", xparibet: "xparibet.png",
 };
 
+export function bookmakerLogoUrl(id: string, logoKey: string | null, providerKey: string | null) {
+  return logoKey ? `/api/bookmakers/logo/${id}?v=${logoKey}` : providerKey ? manageBetCodesLogoUrl(providerKey) : null;
+}
+
 export function manageBetCodesLogoUrl(key: string) {
   const family = key.startsWith("onexbet") ? "onexbet" : key.startsWith("afropari") ? "afropari"
     : key.startsWith("betway") ? "betway" : key.startsWith("football.com") ? "football"

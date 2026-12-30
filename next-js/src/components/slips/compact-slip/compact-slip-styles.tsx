@@ -74,7 +74,6 @@ export const CompactCard = styled.article`
   [data-slip-content] { border-end-start-radius: var(--slip-inner-radius); border-end-end-radius: var(--slip-inner-radius); }
   [data-slip-content][hidden] { display: none; }
   [data-slip-card-actions] { display: inline-flex; align-items: center; gap: var(--gh-spacing-0_5); }
-  [data-slip-card-actions] > button { min-inline-size: var(--gh-size-7); min-block-size: var(--gh-size-7); padding: var(--gh-spacing-0_5); }
   &&& :is([data-slip-card-actions] > button, [data-slip-card-actions] [data-goal-hint-code-action] > button,
     [data-tipster-controls] > [data-share-slip], [data-tipster-controls] [data-header-access] > :is(button, a),
     [data-browse-actions] > :is(button, a), [data-browse-actions] > div > :is(button, a)) {
@@ -289,10 +288,6 @@ export const TipsterSlipHeader = styled.header`
   }
   [data-slip-status] { flex: none; }
   [data-slip-card-actions] { display: inline-flex; align-items: center; gap: var(--gh-spacing-0_75); }
-  [data-slip-card-actions] > button, [data-tipster-controls] > [data-share-slip],
-  [data-tipster-controls] [data-goal-hint-code-action="compact"] > button {
-    min-inline-size: var(--gh-size-7); min-block-size: var(--gh-size-7); padding: var(--gh-spacing-0_5);
-  }
   [data-tipster-metadata] {
     display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
     gap: var(--gh-spacing-1_5); min-inline-size: 0; padding-block-start: var(--gh-spacing-1_25);
@@ -307,20 +302,7 @@ export const TipsterSlipHeader = styled.header`
   [data-tipster-odds] strong, [data-tipster-count] strong {
     color: ${({ theme }) => theme.color.accent.blue.text}; font-weight: ${({ theme }) => theme.typography.weight.bold};
   }
-  &[data-guest-header] {
-    [data-tipster-controls] { padding: var(--gh-spacing-0_5); }
-    [data-slip-card-actions] > button, [data-tipster-controls] > [data-share-slip] {
-      padding: var(--gh-spacing-1);
-    }
-  }
-  &[data-subscriber-header] [data-slip-card-actions] > button,
-  &[data-subscriber-header] [data-slip-card-actions] [data-goal-hint-code-action] > button {
-    border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
-  }
-  ${media.desktop} {
-    &[data-subscriber-header] [data-slip-card-actions] > button:not([aria-expanded]),
-    &[data-subscriber-header] [data-slip-card-actions] [data-goal-hint-code-action] > button { padding-inline: var(--gh-spacing-2_25); }
-  }
+  &[data-guest-header] [data-tipster-controls] { padding: var(--gh-spacing-0_5); }
   ${media.desktop} {
     &[data-guest-header] {
       grid-template-columns: minmax(0, 1fr) auto auto auto auto;
@@ -336,11 +318,6 @@ export const TipsterSlipHeader = styled.header`
         inline-size: auto; min-inline-size: max-content; min-block-size: var(--slip-header-action-size); block-size: var(--slip-header-action-size); box-sizing: border-box;
         white-space: nowrap; padding: var(--gh-spacing-0_75) var(--gh-spacing-1_5);
       }
-      [data-slip-card-actions] > button, [data-tipster-controls] [data-share-slip] {
-        min-block-size: var(--slip-header-action-size); block-size: var(--slip-header-action-size); box-sizing: border-box;
-        border: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
-      }
-      [data-tipster-controls] [data-share-slip] { padding-inline: var(--gh-spacing-2_25); }
     }
   }
   @container compact-slip (max-width: ${({ theme }) => theme.viewport[18]}) {

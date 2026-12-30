@@ -35,7 +35,7 @@ export const FilterDialogSurface = styled(CriteriaDialog)`
 type FiltersDialogProps = {
   id: string; open: boolean; onCancel: () => void; closeLabel: string; group?: string; className?: string;
   locale?: string; onReset: () => void; onApply: () => void; applyDisabled?: boolean; applyError?: string | undefined;
-  children: ReactNode; title?: string;
+  children: ReactNode; title?: string; initialFocus?: string | undefined;
 };
 
 /** Shared heading and footer actions for screen-specific filter drafts. */

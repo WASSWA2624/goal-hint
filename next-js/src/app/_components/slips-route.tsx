@@ -11,6 +11,8 @@ import { SlipBuilder, SlipBuilderChrome, SlipBuilderLoading, type SlipCriteriaIs
 import { SlipStack } from "@/components/slips/slip-styles";
 import { createMessages } from "@/i18n/messages";
 import { approvedSlipJointModel, boundJointSlipModel } from "@/server/slips/joint-model";
+import { getDatabase } from "@/server/database/client";
+import { bookingTargetOptions } from "@/server/slips/bookmaker-targets";
 import { readPublicSlipBuild } from "@/server/slips/public-slips";
 import { contentAccess, type AccessResolver } from "@/server/members/gated-reads";
 import { resolveViewerAccess, resolveViewerAccessFresh } from "@/server/members/viewer-access";
@@ -28,6 +30,14 @@ type Props = Readonly<{ params: Promise<{ locale: string }>; searchParams: Promi
 type BuilderDraft = Omit<ComponentProps<typeof SlipBuilder>, "result" | "entryState" | "premiumOnly" | "signedIn">;
 const accessDeadlineMs = 8_000;
 
+// Only the public identity of the verified local default enters the filter. No provider calls.
+async function readDefaultBookmaker(country: string | null) {
+  try {
+    const [option] = await getDatabase().query(tx => bookingTargetOptions(tx, country));
+    return option ? { name: option.target.name, logoUrl: option.logoUrl } : null;
+  } catch { return null; }
+}
+
 async function boundedAccess(resolve: AccessResolver, deadlineMs: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<null>((finish) => { timer = setTimeout(() => finish(null), deadlineMs); });
@@ -43,18 +53,22 @@ export function createSlipsRoute({ read = readPublicSlipBuild, instant = getShel
   const recheckAccess = resolveAccess === resolveViewerAccess ? resolveViewerAccessFresh : resolveAccess;
   async function Content({ draft, at, build }: { draft: BuilderDraft; at: Awaited<ReturnType<typeof getShellInstant>>; build: boolean }) {
     let access = await boundedAccess(resolveAccess, viewerDeadlineMs);
+    const country = access?.country ?? null;
+    const defaultBookmaker = access?.tier === "full" && draft.providerOdds
+      ? await readDefaultBookmaker(country) : null;
     let result: Awaited<ReturnType<typeof read>> | null = null;
     if (access?.tier === "full" && build) {
       let captured = false;
       const clock = { now: () => { if (!captured) { captured = true; return at; } return completionInstant(); } };
-      const country = access.country ?? null;
       result = await read(draft.criteria, clock, draft.locale, undefined, country).catch(() => ({ state: "data-unavailable" as const, data: null,
         asOf: at, examined: 0, searchLimited: false, partialCoverage: false, retryAfterSeconds: null }));
       // A build can outlive access. No selections enter the page or the Flight payload until this check completes.
       access = await boundedAccess(recheckAccess, viewerDeadlineMs);
       if ((access?.country ?? null) !== country) result = null;
     }
-    return <SlipBuilder {...draft} hideChrome result={access?.tier === "full" ? result : null}
+    return <SlipBuilder {...draft} hideChrome
+      defaultBookmaker={access?.tier === "full" && (access.country ?? null) === country ? defaultBookmaker : null}
+      result={access?.tier === "full" ? result : null}
       entryState={access ? "ready" : "access-unavailable"} premiumOnly={access?.tier === "free"} signedIn={access?.signedIn ?? false} />;
   }
   return {

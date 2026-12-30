@@ -117,10 +117,16 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
     </>;
   }
 
-  const targets = <BuilderCriteriaGrid data-slip-builder-essentials data-criteria-field="targets">
+  const targets = <><BuilderCriteriaGrid data-slip-builder-essentials data-criteria-field="targets">
     <FilterSection data-slip-count><legend>{messages.text("slips.totalSlips")}</legend>
       {field("slips", null, { min: 1, max: slipBuilderRules.maximumSlips, step: 1, inputMode: "numeric", required: true, "aria-label": messages.text("slips.count") })}
     </FilterSection>
+    <FilterSection><legend>{messages.text("slips.individualOdds")}</legend><Fields>
+      {field("oddsMin", messages.text("slips.minimum"), { ...oddsOptions, "aria-label": messages.text("slips.oddsMin") })}
+      {field("oddsMax", messages.text("slips.maximum"), { ...oddsOptions, "aria-label": messages.text("slips.oddsMax") })}
+    </Fields></FilterSection>
+  </BuilderCriteriaGrid>
+  <BuilderCriteriaGrid data-slip-totals>
     <FilterSection><legend>{messages.text("slips.mobile.totalOdds")}</legend><Fields>
       {field("totalMin", messages.text("slips.minimum"), { ...oddsOptions, required: true, "aria-label": messages.text("slips.totalMin") })}
       {field("totalMax", messages.text("slips.maximum"), { ...oddsOptions, "aria-label": messages.text("slips.totalMax") })}
@@ -129,13 +135,9 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
       {field("teamsMin", messages.text("slips.minimum"), { min: 1, step: 1, inputMode: "numeric", "aria-label": messages.text("slips.teamsMin") })}
       {field("teamsMax", messages.text("slips.maximum"), { min: 1, step: 1, inputMode: "numeric", "aria-label": messages.text("slips.teamsMax") })}
     </Fields></FilterSection>
-  </BuilderCriteriaGrid>;
+  </BuilderCriteriaGrid></>;
 
   const limits = <BuilderCriteriaGrid data-slip-limits>
-    <FilterSection><legend>{messages.text("slips.individualOdds")}</legend><Fields>
-      {field("oddsMin", messages.text("slips.minimum"), { ...oddsOptions, "aria-label": messages.text("slips.oddsMin") })}
-      {field("oddsMax", messages.text("slips.maximum"), { ...oddsOptions, "aria-label": messages.text("slips.oddsMax") })}
-    </Fields></FilterSection>
     <FilterSection><legend>{messages.text("slips.summary.pickProbability")}</legend><Fields>
       {field("probMin", messages.text("slips.minimum"), { min: minimumGeneratedLegProbability * 100, max: 100, step: "0.001", "aria-label": messages.text("slips.probMin") })}
       {field("probMax", messages.text("slips.maximum"), { min: minimumGeneratedLegProbability * 100, max: 100, step: "0.001", "aria-label": messages.text("slips.probMax") })}

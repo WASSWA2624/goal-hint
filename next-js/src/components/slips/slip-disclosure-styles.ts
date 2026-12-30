@@ -11,16 +11,23 @@ export const slipHeaderActionFrame = css`
   display: grid; place-items: center; box-sizing: border-box;
   color: ${({ theme }) => theme.color.accent.blue.text};
   background: ${({ theme }) => theme.color.accent.blue.soft};
-  border: var(--gh-stroke-thin) solid currentColor;
+  border: var(--gh-stroke-thin) solid color-mix(in srgb, currentColor 50%, transparent);
   border-radius: ${({ theme }) => theme.radius.control};
   @media (hover: hover) { &:hover { background: ${({ theme }) => theme.color.fieldHover}; } }
   &:active { background: ${({ theme }) => theme.color.border}; }
 `;
 
+export const slipHeaderIconButton = css`
+  ${slipHeaderActionFrame}
+  inline-size: var(--slip-header-action-size); min-inline-size: var(--slip-header-action-size);
+  block-size: var(--slip-header-action-size); min-block-size: var(--slip-header-action-size);
+  padding: 0; flex: none;
+  svg { inline-size: var(--gh-size-4); block-size: var(--gh-size-4); }
+`;
+
 /** A shared visual affordance inside the native summary, without a nested button. */
 export const slipDisclosureIndicator = css`
   ${slipHeaderActionFrame}
-  border-radius: ${({ theme }) => theme.radius.circle};
   &::after {
     content: ""; display: block;
     inline-size: var(--slip-chevron-size, var(--gh-size-1_5)); block-size: var(--slip-chevron-size, var(--gh-size-1_5));
