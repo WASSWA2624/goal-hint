@@ -10,9 +10,8 @@ import type { BestSlipsPeriod } from "@/domain/best-slips-query";
 import { getShellInstant, PublicShell } from "./public-shell";
 import { TipsterSlips } from "@/components/slips/tipster-slips";
 import { getReportingDate } from "@/domain/calendar";
-import { defaultSlipKickoffInterval } from "@/domain/slip-filter-window";
+import { slipToday } from "@/domain/slip-filter-window";
 import type { DateTimeInterval } from "@/domain/date-time";
-import { parseReportingDate } from "@/domain/calendar";
 
 type Props = Readonly<{ params: Promise<{ locale: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }>;
 
@@ -49,12 +48,11 @@ export function createBestSlipsRoute({ policy = getDiscoveryPolicy } = {}) {
           ...(query.countries?.length && { countries: [...query.countries] }), ...(query.leagues?.length && { leagues: [...query.leagues] }) } };
       } catch { /* Invalid legacy archive criteria keep the unified feed on today. */ }
       if (values.period === undefined && values.from === undefined && values.to === undefined && values.start === undefined && values.end === undefined) {
-        initialInterval = defaultSlipKickoffInterval(today); initialPeriod = "custom";
-        initial = { ...initial, dates: { from: parseReportingDate(initialInterval.from.slice(0, 10)), to: parseReportingDate(initialInterval.to.slice(0, 10)) } };
+        initialPeriod = "today";
       }
       return <PublicShell locale={locale} today={today} current="best-slips" app compact>
         <TipsterSlips key={JSON.stringify([initial, initialBestPage, initialBand, initialPeriod, tipsterId, code])} initial={initial}
-          initialBestPage={initialBestPage} initialBand={initialBand} initialPeriod={initialPeriod} initialInterval={initialInterval} locale={locale} today={today}
+          initialOperationalDay={slipToday(instant).day} initialBestPage={initialBestPage} initialBand={initialBand} initialPeriod={initialPeriod} initialInterval={initialInterval} locale={locale} today={today}
           {...(code ? { initialCode: code } : {})} {...(tipsterId ? { initialTipsterId: tipsterId } : {})} />
       </PublicShell>;
     },

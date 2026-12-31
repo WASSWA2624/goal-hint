@@ -140,9 +140,9 @@ export function CompactSlipDisclosure({ totalOdds, averageProbability, averagePr
       <div data-tipster-profile>{leadingContent}{guestDesktopHeader && metadataContent}</div>
       <div data-tipster-controls>
         <SlipStatusBadge outcome={outcome} status={status} locale={locale} {...(statusLabel ? { label: statusLabel } : {})} />
-        {controlledAction}
         {desktopHeaderAction}
         {guestDesktopHeader && afterMetadata}
+        {controlledAction}
       </div>
     </div>
     <div data-tipster-metadata>

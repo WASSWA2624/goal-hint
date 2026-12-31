@@ -12,7 +12,7 @@ import { publicPolicy } from "./public-policy.ts";
 import type { SlipForecastReference } from "./slip-forecast-reference.ts";
 import { buildSuccessiveKickoffSlips, compareKickoffWindows, compareSlipGenerationPriority, groupSlipKickoffs,
   kickoffOverlap, slipKickoffIntervalMs, slipKickoffProximity, slipKickoffWindow } from "./slip-kickoff-flow.ts";
-import { minimumGeneratedLegProbability, slipProbabilityLowerBound } from "./slip-probability.ts";
+import { defaultPickPercent, minimumConfigurablePickPercent, slipProbabilityLowerBound } from "./slip-probability.ts";
 import type { EditorialSlipOffer, SlipBookmaker } from "./slip-quote.ts";
 import { slipGoalExtension, slipMarketHasVerifiedBinding, allowedSlipMarketOutcomes, isSlipGoalExtensionSelection, isSlipMarketFamily, isSlipMarketSelection, matchesSlipForecast,
   slipMarketFamilies, slipMarketOutcomeMaximumLength, slipMarketSelections, type SlipAdditionalGoalForecast, type SlipMarketFamily, type SlipMarketSelection,
@@ -123,7 +123,7 @@ export function defaultSlipCriteria(today: string): SlipCriteria {
   const from = parseReportingDate(today);
   return { dateFrom: from, dateTo: from, timeFrom: "", timeTo: "", markets: slipMarketFamilies.filter(slipMarketHasVerifiedBinding),
     totalMin: 500, totalMax: 1000, oddsMin: slipBuilderRules.minimumOddsHundredths,
-    probMin: slipBuilderRules.minimumPickPercent, probMax: 100, teamsMin: 1, slips: 5, reuse: false };
+    probMin: defaultPickPercent, probMax: 100, teamsMin: 1, slips: 5, reuse: false };
 }
 export function slipCriteriaRange({ dateFrom, dateTo, interval }: Pick<SlipCriteria, "dateFrom" | "dateTo" | "interval">) {
   return interval ? dateTimeIntervalRange(interval, interval.zone, slipBuilderRules.maximumDays)
@@ -211,7 +211,7 @@ function parseSlipInterval(values: Map<string, string>): SlipDateTimeInterval | 
 }
 
 export function generatedSlipCriteria(criteria: SlipCriteria): SlipCriteria {
-  const probMin = Math.max(criteria.probMin, minimumGeneratedLegProbability * 100);
+  const probMin = Math.max(criteria.probMin, minimumConfigurablePickPercent);
   if (criteria.probMax < probMin) fail("probMax", "invalid-probability-range");
   return { ...criteria, probMin };
 }

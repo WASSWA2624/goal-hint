@@ -1,3 +1,4 @@
+import { minimumConfigurablePickPercent, defaultPickPercent } from "./slip-probability.ts";
 import { z } from "zod";
 import { slipOutcomeCatalogue } from "./slip-outcome-catalogue.ts";
 
@@ -10,7 +11,7 @@ const vote = z.number().min(0).max(10);
 const percent = z.number().min(0).max(100);
 const known = new Set<string>(riskPicks.map(pick => pick.outcome));
 export const riskPolicySchema = z.strictObject({
-  minimumProbability: percent.min(80), minimumVote: vote.min(8), preferredVote: vote.min(8),
+  minimumProbability: percent.min(minimumConfigurablePickPercent), minimumVote: vote.min(8), preferredVote: vote.min(8),
   maximumFailure: percent.max(20), maximumSlipRisk: percent.max(99),
   minimumConfidence: percent.min(50), minimumSample: z.int().min(1).max(1500),
   maximumLegs: z.int().min(1).max(50), maximumRepetition: z.int().min(1).max(25),
@@ -22,7 +23,7 @@ export const riskPolicySchema = z.strictObject({
 }).refine(policy => policy.preferredVote >= policy.minimumVote);
 export type RiskPolicy = z.infer<typeof riskPolicySchema>;
 export const defaultRiskPolicy: RiskPolicy = {
-  minimumProbability: 80, minimumVote: 8, preferredVote: 9, maximumFailure: 20, maximumSlipRisk: 50,
+  minimumProbability: defaultPickPercent, minimumVote: 8, preferredVote: 9, maximumFailure: 20, maximumSlipRisk: 50,
   minimumConfidence: 50, minimumSample: 6, maximumLegs: 10, maximumRepetition: 3, maximumAgeHours: 36,
   excludedCompetitions: [], excludedPicks: [], excludedMarkets: [], marketVotes: {},
 };

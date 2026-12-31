@@ -286,8 +286,20 @@ export const TipsterSlipHeader = styled.header`
     display: flex; align-items: center; justify-content: flex-end; gap: var(--gh-spacing-1_25);
     min-inline-size: 0; white-space: nowrap;
   }
-  [data-slip-status] { flex: none; }
-  [data-slip-card-actions] { display: inline-flex; align-items: center; gap: var(--gh-spacing-0_75); }
+  && [data-tipster-controls] {
+    gap: var(--gh-spacing-1);
+    > div { padding: 0; }
+    [data-slip-status], :is(button, a) {
+      box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+      block-size: var(--slip-header-action-size); min-block-size: var(--slip-header-action-size);
+      padding-block: 0; flex-shrink: 0; white-space: nowrap;
+    }
+  }
+  [data-slip-card-actions] { display: inline-flex; align-items: center; gap: inherit; }
+  @container compact-slip (max-width: ${({theme}) => theme.viewport[18]}) {
+    [data-tipster-header-top] { grid-template-columns: minmax(0, 1fr); }
+    [data-tipster-controls] { justify-self: end; }
+  }
   [data-tipster-metadata] {
     display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
     gap: var(--gh-spacing-1_5); min-inline-size: 0; padding-block-start: var(--gh-spacing-1_25);

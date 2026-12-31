@@ -1,4 +1,4 @@
-import { defaultSlipCriteria, buildSlips, slipCombinationIdentity as bestSlipCombinationIdentity, slipSelectionIdentity as bestSlipSelectionIdentity,
+import { slipBuilderRules, defaultSlipCriteria, buildSlips, slipCombinationIdentity as bestSlipCombinationIdentity, slipSelectionIdentity as bestSlipSelectionIdentity,
   type BuiltSlip, type EditorialSlipSearch, type SlipBuildResult, type SlipCriteria, type SlipSelection } from "./slip-builder.ts";
 export { bestSlipCombinationIdentity, bestSlipSelectionIdentity };
 import { oddsRules, parseDecimalOdds } from "./odds.ts";
@@ -92,7 +92,7 @@ export type BestSlipsResult = SlipsBrowseResult<BestSlipView>;
 
 export function bestSlipCriteria(today: string, target: Readonly<{ minimumTotal: number; maximumTotal: number; count: number }>
   = { ...bestSlipBand(defaultBestSlipOddsBand), count: bestSlipBandLimit }): SlipCriteria {
-  return { ...defaultSlipCriteria(today), dateTo: today, markets: publicPolicy.markets, totalMin: target.minimumTotal, totalMax: target.maximumTotal,
+  return { ...defaultSlipCriteria(today), probMin: slipBuilderRules.minimumPickPercent, dateTo: today, markets: publicPolicy.markets, totalMin: target.minimumTotal, totalMax: target.maximumTotal,
     oddsMin: oddsRules.minimumHundredths, oddsMax: oddsRules.maximumHundredths, teamsMax: 8, slips: target.count, reuse: false };
 }
 

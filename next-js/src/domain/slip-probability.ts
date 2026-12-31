@@ -1,6 +1,8 @@
 import type { SlipSelection } from "./slip-builder.ts";
 
-export const minimumGeneratedLegProbability = 0.8;
+export const minimumConfigurablePickPercent = 50;
+export const defaultPickPercent = 80;
+export const minimumGeneratedLegProbability = defaultPickPercent / 100;
 
 /** Fréchet lower bound for all selections winning, without assuming independence. */
 export function slipProbabilityLowerBound(sumOfProbabilities: number, selectionCount: number): number {

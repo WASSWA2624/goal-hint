@@ -87,7 +87,7 @@ export function TipstersEditor({ initial }: { initial: Initial }) {
         <CanonicalRecordList label="Payouts" items={data.payouts} identify={item => item.id}
           summary={item => ({ title: `${item.profile.application.nickname ?? "Tipster"} · ${money(item.amountUgx)}`,
             label: `${item.profile.application.nickname ?? "Tipster"} payout`, detail: `${item.provider} · ${item.status} · ${item.recipient}` })}
-          count={data.payouts.length} busy={busy} page={1} hasMore={false} onPage={() => undefined}
+          count={data.payouts.length} busy={busy} hasMore={false}
           onOpen={(item, event) => { setSelectedPayoutId(item.id); payoutView.openDetail(event.currentTarget); }} />
         <RecordDetails>{payout ? <RecordCard><RecordScroll>
           <RecordDetailHead><RecordBack onClick={payoutView.closeDetail}>Payouts</RecordBack><h2>{payout.profile.application.nickname ?? "Tipster"} · {money(payout.amountUgx)}</h2></RecordDetailHead>

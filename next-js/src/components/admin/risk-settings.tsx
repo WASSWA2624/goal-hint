@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { minimumConfigurablePickPercent } from "@/domain/slip-probability";
 import { riskMarkets, riskPicks, riskPolicySchema, type RiskPolicy } from "@/domain/risk-policy";
 import { ActionButton, FieldBlock, postAdmin, replyMessage } from "./admin-form";
 import { PanelBody, Drawer } from "./desk-styles";
@@ -9,7 +10,7 @@ import { readAdminSnapshot } from "./use-admin-refresh";
 
 const endpoint = "/api/admin/risk";
 const fields = [
-  ["minimumProbability", "Minimum probability (%)", 80, 100],
+  ["minimumProbability", "Minimum probability (%)", minimumConfigurablePickPercent, 100],
   ["minimumVote", "Minimum safety vote", 8, 10],
   ["preferredVote", "Preferred vote", 8, 10],
   ["maximumFailure", "Maximum individual risk (%)", 0, 20],

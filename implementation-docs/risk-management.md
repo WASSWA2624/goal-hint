@@ -26,7 +26,7 @@ Optional [AI review](../next-js/docs/slip-ai.md) receives only qualifying picks 
 
 | Field | Default | Permitted values and effect |
 | --- | ---: | --- |
-| `minimumProbability` | 80% | 80–100% on the calibrated estimate |
+| `minimumProbability` | 80% | 50–100% on the calibrated estimate. Vote, failure and contextual limits still apply independently |
 | `minimumVote` | 8 | 8–10 on the conservative estimate multiplied by ten |
 | `preferredVote` | 9 | From the minimum vote through 10. Counts preferred legs for ranking |
 | `maximumFailure` | 20% | 0–20% on one minus the conservative estimate |
