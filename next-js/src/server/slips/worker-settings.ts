@@ -28,10 +28,16 @@ export async function lockWorkerSettings(tx: Tx) {
 
 export async function lockAllocation(tx: Tx) {
   if (workerSettingsEnabled()) await lockWorkerSettings(tx);
-  const key = "claims";
-  // Acquire an exclusive lock directly. INSERT IGNORE can take shared locks
-  // that deadlock when concurrent transactions then upgrade them.
-  await tx.$executeRaw`INSERT INTO AutomaticBudget (month) VALUES (${key}) ON DUPLICATE KEY UPDATE pauseUntil=pauseUntil`;
+  await lockBudgetRow(tx, "claims");
+}
+
+// On MariaDB a duplicate-key upsert requires UPDATE on the inserted key.
+// Take the exclusive lock directly on warm paths, before any shared insert lock.
+export async function lockBudgetRow(tx: Tx, key: "claims" | "leases") {
+  const lock = () => tx.$queryRaw<{ month: string }[]>`SELECT month FROM AutomaticBudget WHERE month=${key} FOR UPDATE`;
+  if ((await lock()).length) return;
+  await tx.$executeRaw`INSERT IGNORE INTO AutomaticBudget (month) VALUES (${key})`;
+  if (!(await lock()).length) throw new Error("Missing coordination row.");
 }
 
 export async function dayClaims(tx: Tx, date: Date) {

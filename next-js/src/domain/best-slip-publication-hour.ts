@@ -66,7 +66,7 @@ export function bestSlipGenerationOpen(day: ReportingDate, at: number): boolean 
 export function bestSlipPublicationOpen(day: ReportingDate, at: number): boolean {
   const { startInclusive, endExclusive } = bestSlipGenerationWindow(day);
   // Owner-authorized late publications are restricted to these civil dates.
-  const exceptionEnd = day === "2026-12-27" || day === "2026-12-28" || day === "2026-12-29" ? getReportingDayBounds(day).endExclusive : endExclusive;
+  const exceptionEnd = day === "2026-12-27" || day === "2026-12-28" || day === "2026-12-29" || day === "2026-12-31" ? getReportingDayBounds(day).endExclusive : endExclusive;
   return at >= startInclusive && at < exceptionEnd;
 }
 

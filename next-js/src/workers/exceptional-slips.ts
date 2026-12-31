@@ -12,7 +12,7 @@ import { publishVerified } from "../server/slips/automatic-publication.ts";
 import { bookingTargets } from "../server/slips/bookmaker-targets.ts";
 
 // The owner authorized a single late publication on this date for BetPawa Uganda.
-const day = parseReportingDate("2026-12-29");
+const day = parseReportingDate("2026-12-31");
 const args = process.argv.slice(2);
 if (args.length !== 1 || !["--discover", "--preview", "--apply"].includes(args[0]!)) throw new Error("Choose --discover, --preview or --apply.");
 const apply = args[0] === "--apply";
@@ -39,7 +39,9 @@ try {
   if (!run || !(await inspectPreMatchForecastJobs(database, run.id)).ready) throw new Error("No accepted forecast batch.");
   const context = { database, competitionIds: policy.choices.competitionIds, verifyPublicOdds, day, runId: run.id,
     deadline: Math.min(getReportingDayBounds(day).endExclusive, at + 2 * 3_600_000), now, staged: true, retrySearch: true, storedOnly: !discover, targetId: target.id };
-  const pools = await discoverPools(context);
+  const rejected = new Map<string,number>();
+  const pools = await discoverPools(context, rejected);
+  console.log(JSON.stringify({ event: "dated-eligibility", day, rejected: Object.fromEntries(rejected) }));
   if (discover) {
     console.log(JSON.stringify({ event: "dated-discovery", day, pools: pools.map(pool => ({ country: pool.target.country,
       eligible: pool.selections.length, partialCoverage: pool.partialCoverage })) }));

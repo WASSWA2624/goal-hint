@@ -26,7 +26,7 @@ The daily batch uses a **version 5 plan** to identify the accepted run and the s
 
 ## Generation and eligibility
 
-The [publication clock](../next-js/src/domain/best-slip-publication-hour.ts) uses Africa/Kampala. The ordinary window runs **from 00:00 inclusive until 02:30 exclusive** for kickoffs **from 03:00 inclusive until 03:00 the following day exclusive**. Restarts, reservations, recovery and the final database check respect the deadline. Late verified publication was separately allowed through civil midnight on 27, 28 and 29 December 2026. A dated forecast exception skips slip planning.
+The [publication clock](../next-js/src/domain/best-slip-publication-hour.ts) uses Africa/Kampala. The ordinary window runs **from 00:00 inclusive until 02:30 exclusive** for kickoffs **from 03:00 inclusive until 03:00 the following day exclusive**. Restarts, reservations, recovery and the final database check respect the deadline. Late verified publication was separately allowed through civil midnight on 27, 28, 29 and 31 December 2026. On 31 December the Uganda recovery worker uses the original forecast batch and the current default target. It separates discovery, read-only preview and verified append. The ordinary timetable is unchanged. A dated forecast exception skips slip planning.
 
 ### From preparation to the first pool
 

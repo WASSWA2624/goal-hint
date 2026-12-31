@@ -19,8 +19,8 @@ import { getPublicationDeadline, getReportingDate, getReportingDayBounds, parseR
 
 import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipGenerationWindow } from '../src/domain/best-slip-publication-hour.ts';
 
-test('authorized late publication is limited to 27 through 29 December', () => {
-  for (const date of ['2026-12-27', '2026-12-28', '2026-12-29']) {
+test('authorized late publication is limited to 27–29 and 31 December', () => {
+  for (const date of ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-31']) {
     const day = parseReportingDate(date);
     const end = getReportingDayBounds(day).endExclusive;
     assert.equal(bestSlipPublicationOpen(day, Date.parse(`${date}T12:00:00+03:00`)), true);
@@ -28,7 +28,7 @@ test('authorized late publication is limited to 27 through 29 December', () => {
     assert.equal(bestSlipPublicationOpen(day, end), false);
     assert.equal(bestSlipGenerationOpen(day, bestSlipGenerationWindow(day).endExclusive), false);
   }
-  for (const date of ['2026-12-26', '2026-12-30']) {
+  for (const date of ['2026-12-26', '2026-12-30', '2027-01-01']) {
     const ordinary = parseReportingDate(date);
     assert.equal(bestSlipPublicationOpen(ordinary, bestSlipGenerationWindow(ordinary).endExclusive), false);
   }

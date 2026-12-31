@@ -106,6 +106,12 @@ for the successful process receipt, then publishes from the sealed first pool.
 
 Version five seals a manifest and independently hashed chunks of up to 200 selections under the process lease. Incomplete coverage triggers bounded retries using the same forecast run and stored source prices. Provider discovery requests stop near cutoff to leave time for booking, and retries in the final 30 seconds use the availability cache. The initial seal, new reservations and publication transactions all close at 02:30. Earlier plan versions remain read-only.
 
+## 31 December discovery recovery
+
+Preparation recorded 21 discovery failures. Fourteen processing attempts failed before the last stored-only pass sealed an empty pool at 02:29:50 Kampala. The worker had 35 fixtures and 2,170 unverified outcomes. MariaDB denied the duplicate-key writes on the budget and quote keys. The replacement locks existing coordination rows directly, inserts missing rows and replaces definitive quotes inside the fenced transaction. Inconclusive observations preserve existing prices. Diagnostics identify the failing phase without logging provider data.
+
+The owner requested same-day recovery. The dated Uganda worker permits discovery, stored preview and verified apply until midnight on 31 December. Retain the publisher lock, original batch, budgets, 30-minute lead and risk checks. Deploy the date-aware reader before publishing. No future schedule changes are implied.
+
 ## Same-day publication recovery
 
 With batch mode enabled, use `--recover-day YYYY-MM-DD` on the private launcher

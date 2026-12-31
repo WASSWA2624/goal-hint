@@ -34,6 +34,14 @@ test("isolated MySQL combines discovery, preserves old slots and scopes warmed p
   await root.query(await readFile(new URL("../prisma/migrations/20261226120000_global_betpawa_registry/migration.sql", import.meta.url), "utf8"));
   for (const table of ["Bookmaker", "BookmakerDefault", "BookmakerVerification", "BookmakerAvailability", "BookmakerDiscoveryLease", "AutomaticBudget"])
     await root.query("GRANT SELECT, INSERT, UPDATE, DELETE ON " + instance.databaseName + "." + table + " TO 'paid_application'@'127.0.0.1'");
+  // Exercise the restricted production worker grants, including cold lease creation.
+  for (const [table,columns] of [["AutomaticBudget","pauseUntil"],
+    ["BookmakerAvailability","reason,eventKey,outcomeKey,price,checkedAt,expiresAt,status"]]) {
+    const grant = instance.databaseName + "." + table;
+    await root.query("REVOKE UPDATE ON " + grant + " FROM 'paid_application'@'127.0.0.1'");
+    await root.query("GRANT UPDATE (" + columns + ") ON " + grant + " TO 'paid_application'@'127.0.0.1'");
+  }
+  await root.query("DELETE FROM AutomaticBudget WHERE month='leases'");
   assert.equal((await root.query("SELECT chunkId FROM DailyBestSlipAppendBatch"))[0].chunkId, "");
   const [target] = await database.query(tx => bookingTargets(tx));
   assert.equal(target.country, "UG");

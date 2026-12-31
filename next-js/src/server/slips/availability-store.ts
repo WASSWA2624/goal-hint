@@ -1,4 +1,5 @@
 import "server-only";
+import { lockBudgetRow } from "./worker-settings.ts";
 import { activeMappingVersion, countryPricingEnabled } from "../risk/rollout.ts";
 import { randomUUID } from "node:crypto";
 import { availabilityFilter, bookingQuoteSchema, canonicalAvailabilityKey, outcomeByKey,
@@ -123,13 +124,25 @@ export async function confirmAvailability(tx: Prisma.TransactionClient, target: 
 export async function checkpointDiscovery(database: DatabaseRuntime, day: string, target: BookingTarget, fixtures: readonly DiscoveryFixture[],
   call: ProviderCall, supportsResolve: boolean, now = Date.now, searchOnly = false,
   options: { runId?: string; refresh?: boolean } = {}) {
+  let phase = "lease";
+  try {
+    return await discoverAndStore(database, day, target, fixtures, call, supportsResolve, now, searchOnly, options, next => { phase = next; });
+  } catch (error) {
+    console.warn(JSON.stringify({ event: "bookmaker-discovery-failed", phase, day, country: target.country,
+      fixtures: fixtures.length, reason: error instanceof ProviderStop ? error.reason : "operation-failed" }));
+    throw error;
+  }
+}
+
+async function discoverAndStore(database: DatabaseRuntime, day: string, target: BookingTarget, fixtures: readonly DiscoveryFixture[],
+  call: ProviderCall, supportsResolve: boolean, now = Date.now, searchOnly = false,
+  options: { runId?: string; refresh?: boolean } = {}, progress: (phase: string) => void = () => {}) {
   const owner = randomUUID(), version = activeMappingVersion(), footballDay = new Date(day);
   const ids = new Map(fixtures.map(({ fixtureId, kickoffAt }) => [fixtureId, evidenceFingerprint({ day, targetId: target.id, version, fixtureId, kickoffAt })]));
   const batch = await database.transaction(async tx => {
     // INSERT IGNORE on an existing lease can conflict with expiry pruning in
     // another transaction. Serialize admission and release the lock before lookup.
-    const leaseLock = "leases";
-    await tx.$executeRaw`INSERT INTO AutomaticBudget (month) VALUES (${leaseLock}) ON DUPLICATE KEY UPDATE pauseUntil=pauseUntil`;
+    await lockBudgetRow(tx, "leases");
     await tx.bookmakerDiscoveryLease.deleteMany({ where: { expiresAt: { lte: new Date(now()) } } });
     await tx.bookmakerDiscoveryLease.createMany({ data: [...ids.values()].sort().map(id => ({ id, owner, expiresAt: new Date(now() + 300_000) })),
       skipDuplicates: true });
@@ -147,12 +160,14 @@ export async function checkpointDiscovery(database: DatabaseRuntime, day: string
   }, { isolationLevel: "ReadCommitted" });
   try {
     if (!batch.length) return 0;
+    progress("search");
     const { results: findings, fallbackStop } = await discoverBatch(call, target.providerKey, batch, supportsResolve, searchOnly)
       .catch((error: unknown) => {
         if (!(error instanceof ProviderStop) || !["timeout", "inconclusive"].includes(error.reason)) throw error;
         return { fallbackStop: error, results: new Map(batch.map(fixture => [fixture.fixtureId,
           new Map(fixture.keys.map(key => [key, unknownFinding(error.reason)]))])) };
       });
+    progress("store");
     const checkedAt = new Date(now());
     await database.transaction(async tx => {
       if (!await currentTarget(tx, target)) return;
@@ -172,25 +187,25 @@ export async function checkpointDiscovery(database: DatabaseRuntime, day: string
       // Partial reads never erase valid observations. Legacy observations stay frozen.
       await tx.bookmakerAvailability.deleteMany({ where: { targetId: target.id, footballDay, version,
         fixtureId: { in: batch.map(fixture => fixture.fixtureId) }, status: "unverified", expiresAt: { lte: checkedAt } } });
+      // Replace only definitive observations under the occurrence lease. Both
+      // operations commit together and require no UPDATE rights on identity columns.
+      const replace: Prisma.Sql[] = [];
       const values = batch.flatMap(fixture => [...findings.get(fixture.fixtureId)!].map(([key, value]) => {
         const { marketKey, pickKey } = outcomeByKey.get(key)!;
+        if (version === 3 && value.status !== "unverified")
+          replace.push(Prisma.sql`(${fixture.fixtureId},${new Date(fixture.kickoffAt)},${marketKey},${pickKey})`);
         const expiresAt = new Date(Math.min(fixture.kickoffAt, value.status === "unverified" ? +checkedAt + 300_000 : Infinity));
         return Prisma.sql`(${footballDay},${target.id},${fixture.fixtureId},${new Date(fixture.kickoffAt)},${version},${marketKey},${pickKey},
           ${value.status},${value.reason},${value.eventKey},${value.outcomeKey},${value.price},${checkedAt},${expiresAt})`;
       }));
+      if (replace.length) await tx.$executeRaw(Prisma.sql`DELETE FROM BookmakerAvailability
+        WHERE targetId=${target.id} AND version=${version} AND footballDay=${footballDay} AND checkedAt<=${checkedAt}
+          AND (fixtureId,kickoff,marketKey,pickKey) IN (${Prisma.join(replace)})`);
       if (values.length) await tx.$executeRaw(Prisma.sql`INSERT IGNORE INTO BookmakerAvailability
         (footballDay,targetId,fixtureId,kickoff,version,marketKey,pickKey,status,reason,eventKey,outcomeKey,price,checkedAt,expiresAt)
-        VALUES ${Prisma.join(values)}
-        ${version === 3 ? Prisma.sql`ON DUPLICATE KEY UPDATE
-          reason=IF(VALUES(status)='unverified',reason,VALUES(reason)),
-          eventKey=IF(VALUES(status)='unverified',eventKey,VALUES(eventKey)),
-          outcomeKey=IF(VALUES(status)='unverified',outcomeKey,VALUES(outcomeKey)),
-          price=IF(VALUES(status)='unverified',price,VALUES(price)),
-          checkedAt=IF(VALUES(status)='unverified',checkedAt,VALUES(checkedAt)),
-          expiresAt=IF(VALUES(status)='unverified',expiresAt,VALUES(expiresAt)),
-          status=IF(VALUES(status)='unverified',status,VALUES(status))` : Prisma.empty}`);
+        VALUES ${Prisma.join(values)}`);
     });
-    if (fallbackStop) throw fallbackStop;
+    if (fallbackStop) { progress("search"); throw fallbackStop; }
     return batch.length;
   } finally {
     await database.query(tx => tx.bookmakerDiscoveryLease.deleteMany({ where: { owner, id: { in: [...ids.values()] } } }));

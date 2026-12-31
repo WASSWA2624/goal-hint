@@ -548,7 +548,8 @@ test("the last minute admits staged reservation checks and the cutoff rejects th
   let clock = window.deadlineAt - 1;
   const tx = {
     $executeRaw: async () => 1,
-    $queryRaw: async parts => Array.isArray(parts) && parts.join("").includes("UTC_TIMESTAMP") ? [{ at: new Date(clock) }] : [],
+    $queryRaw: async parts => Array.isArray(parts) && parts.join("").includes("UTC_TIMESTAMP") ? [{ at: new Date(clock) }] :
+      Array.isArray(parts) && parts.join("").includes("FROM AutomaticBudget") ? [{ month: "claims" }] : [],
     automaticPickClaim: { groupBy: () => [] },
     automaticBooking: { findUnique: () => null, count: () => 0 },
     ...riskStorage, publishedSlip: { count: () => 0 },
