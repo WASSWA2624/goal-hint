@@ -212,7 +212,7 @@ test('a continuous Build reads the exact zoned cohort when its browsing day diff
   const asOf = Date.parse('2026-11-10T22:30:00Z'), reportingDay = '2026-11-11';
   const input = parseSlipCriteria({ start: '2026-11-10T20:00', end: '2026-11-11T00:30', tz: 'America/New_York',
     markets: 'match-result', totalMin: '1.01', totalMax: '', teamsMax: '1' }, reportingDay);
-  const fixture = record('zoned-match', { kickoffAt: Date.parse('2026-11-11T04:00:00Z') });
+  const fixture = record('zoned-match', { kickoffAt: Date.parse('2026-11-11T04:00:00Z') }, 0.80);
   const candidate = { ...fixture, forecast: { ...fixture.forecast, publishedAt: asOf - 60_000 },
     prices: fixture.prices.map(price => ({ ...price, retrievedAt: asOf - 1000 })) };
   let reads = 0;
