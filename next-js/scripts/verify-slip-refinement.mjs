@@ -49,7 +49,7 @@ try {
     const json=path.endsWith("session")?{phone:role==="guest"?null:"test",administrator:role==="admin"}:
       path.endsWith("/options")?{items:[books.at(-1),...books.slice(0,-1)]}:
       path.includes("tipster-slips/")?{locked:false,canManageCodes:role==="tipster"||role==="admin",own:role==="tipster",
-        codes:books.slice(0,2).map((item,i)=>({...item,code:"00Ab"+i})),selections:[{competitionCountry:"UG",competition:"League",homeTeam:"One",awayTeam:"Two",kickoffAt:"2026-12-31T19:00:00Z",marketFamily:"team-goals",outcome:"home-under-3.5",oddsDecimal:"1.12"}]}:
+        codes:books.slice(0,2).map((item,i)=>({...item,code:"00Ab"+i})),selections:[{fixtureId:"example",line:3.5,fixtureStatus:"scheduled",selectionResult:"pending",score:null,competitionCountry:"UG",competition:"League",homeTeam:"One",awayTeam:"Two",kickoffAt:"2026-12-31T19:00:00Z",marketFamily:"team-goals",outcome:"home-under-3.5",oddsDecimal:"1.12"}]}:
       path.includes("tipsters")?{applications:rows(applications),total:22,hasMore:!second}:
       {items:rows(books),count:22,hasMore:!second,defaults:[{country:"UG",providerKey:"provider0",verified:true}]};
     return route.fulfill({json});
@@ -60,7 +60,7 @@ try {
     await page.getByRole("button",{name:key,exact:true}).first().click();
     await page.waitForTimeout(290);
   };
-  for (const width of phase==="before"?[390]:[320,390,768,1024,1440]) {
+  for (const width of phase==="before"?[390]:phase==="interaction"?[]:[320,390,768,1024,1440]) {
     await page.setViewportSize({width,height:850});
     const capture=async key=>{
       await page.waitForTimeout(120);
@@ -207,6 +207,34 @@ try {
     }
   }
   if(phase!=="before"){
+    for (const width of [320,1440]) {
+      await page.setViewportSize({width,height:640});
+      await screen("guest");
+      assert.equal(await page.getByRole("button",{name:"Expand slip"}).count(),0);
+      await screen("member");
+      const toggle=page.getByRole("button",{name:"Expand slip"}).first();
+      await toggle.focus();
+      await page.keyboard.press("Enter");
+      await page.locator("[data-slip-selections]").first().waitFor();
+      await page.getByRole("button",{name:"Collapse slip"}).first().click();
+      await page.locator("[data-slip-selections]").first().waitFor({state:"hidden"});
+      await screen("tipster");
+      const manage=page.getByText("Manage Booking Codes",{exact:true}).first();
+      await manage.focus();
+      await page.keyboard.press("Enter");
+      const dialog=page.getByRole("dialog");
+      await dialog.locator("[data-code-manage]").first().waitFor();
+      await page.evaluate(()=>{document.documentElement.style.fontSize="125%";});
+      await page.setViewportSize({width,height:380});
+      await page.waitForTimeout(160);
+      await page.screenshot({path:out+"/large-"+colorScheme+"-"+width+".png"});
+      const bounds=await dialog.evaluate(el=>[el.scrollWidth-el.clientWidth,el.getBoundingClientRect().bottom-innerHeight]);
+      assert.ok(bounds.every(delta=>delta<=1),JSON.stringify(bounds));
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"hidden"});
+      await page.evaluate(()=>{document.documentElement.style.fontSize="";});
+      console.log("Keyboard and reduced viewport",width,colorScheme);
+    }
     await page.clock.setFixedTime(new Date("2026-12-31T21:00:00Z"));
     await screen("feed");
     const resume=async instant=>{
