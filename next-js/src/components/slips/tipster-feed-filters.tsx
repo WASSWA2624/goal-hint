@@ -118,6 +118,7 @@ export function TipsterFeedFilters({ id, locale, today, value, status, period, d
   const initialInterval = interval ?? (period !== "today" && initialRange.from && initialRange.to
     ? { from: `${initialRange.from}T00:00`, to: `${initialRange.to}T23:59` } : defaultSlipKickoffInterval(today));
   const [rangeFrom, setRangeFrom] = useState(initialInterval.from), [rangeTo, setRangeTo] = useState(initialInterval.to);
+  const [rolling, setRolling] = useState(period === "today");
   const books = useBookmakerFilterOptions(true);
   const confirmation = (scope: string) => ({ scope, resetLabel: messages.text("feed.filters.reset"),
     cancelLabel: messages.text("feed.filters.cancel"), applyLabel: messages.text("filters.apply"),
@@ -137,11 +138,11 @@ export function TipsterFeedFilters({ id, locale, today, value, status, period, d
   catch { dateError = "Choose a valid start and end date and time within 366 days."; }
   return <AdvancedFilterDialog id={id} compactActions open locale={locale} closeLabel="Close filters" onCancel={onClose}
     onReset={() => { setDraft({ joinedSince: defaultTipsterJoinedSince }); setCountries([]); setLeagues([]); setBookmakers([]); setOutcome("all");
-      const reset = defaultSlipKickoffInterval(today); setRangeFrom(reset.from); setRangeTo(reset.to); setBrowseSort("live-first");
+      const reset = defaultSlipKickoffInterval(today); setRolling(true); setRangeFrom(reset.from); setRangeTo(reset.to); setBrowseSort("live-first");
       setSelected(null); }} applyDisabled={!parsed.success || !!dateError || (selected !== null && (!browseOddsBands.length || bandsError))}
     applyError={!parsed.success ? parsed.error.issues[0]?.message : (selected !== null && (!browseOddsBands.length || bandsError)) ? "Select at least one odds band." : undefined}
     onApply={() => { if (joinedInput.current && !joinedInput.current.reportValidity()) return;
-      if (parsed.success && !dateError) onApply(parsed.data, outcome, { period: "custom",
+      if (parsed.success && !dateError) onApply(parsed.data, outcome, { period: rolling ? "today" : "custom",
       dates: { from: parseReportingDate(rangeFrom.slice(0, 10)), to: parseReportingDate(rangeTo.slice(0, 10)) }, interval: { from: rangeFrom, to: rangeTo },
       sort: browseSort, oddsBand: "all" }); }}>
     <TipsterFilterContent>
@@ -155,9 +156,9 @@ export function TipsterFeedFilters({ id, locale, today, value, status, period, d
         </SortStatusRow></SortStatusContainer>
         <FilterSection><legend>Kickoff date and time</legend><Stack $gap="sm">
             <DateTimeField mode="datetime" name="from" label="From" locale={locale} timeZone={publicPolicy.reportingTimeZone}
-              value={rangeFrom} required onValueChange={setRangeFrom} />
+              value={rangeFrom} required onValueChange={value => { setRolling(false); setRangeFrom(value); }} />
             <DateTimeField mode="datetime" name="to" label="To" locale={locale} timeZone={publicPolicy.reportingTimeZone}
-              value={rangeTo} required onValueChange={setRangeTo} />
+              value={rangeTo} required onValueChange={value => { setRolling(false); setRangeTo(value); }} />
             {dateError && <InlineError role="alert">{dateError}</InlineError>}
           </Stack>
         </FilterSection>

@@ -4,7 +4,7 @@ import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import styled from "styled-components";
 import { CriteriaDialog, CriteriaDialogButton } from "@/components/ui/criteria-dialog";
 import { media } from "@/styles/theme";
-import { ActionButton } from "./admin-form";
+import { ActionButton, DangerButton } from "./admin-form";
 import { RecordHead } from "./record-workspace";
 
 export const RecordToolbar = styled(RecordHead).attrs<{ "data-admin-toolbar"?: string }>({ "data-admin-toolbar": "" })`
@@ -30,13 +30,14 @@ export function RecordPrimaryAction({ label, icon, ...button }: ComponentPropsWi
   </ToolbarButton>;
 }
 
-export function RecordFormDialog({ id, title, submitLabel, formId, busy, onClose, children, submitId, submitDisabled }: {
+export function RecordFormDialog({ id, title, submitLabel, formId, busy, onClose, children, submitId, submitDisabled, destructive = false }: {
   id: string; title: string; submitLabel: string; formId: string; busy: boolean; onClose: () => void;
-  children: ReactNode; submitId?: string; submitDisabled?: boolean;
+  children: ReactNode; submitId?: string; submitDisabled?: boolean; destructive?: boolean;
 }) {
+  const submit = { id: submitId, type: "submit" as const, form: formId, disabled: busy || submitDisabled };
   return <CriteriaDialog id={id} title={title} open onCancel={onClose} closeLabel={`Close ${title.toLowerCase()}`} busy={busy}
     footer={<><CriteriaDialogButton type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancel</CriteriaDialogButton>
-      <CriteriaDialogButton id={submitId} type="submit" form={formId} disabled={busy || submitDisabled}>{submitLabel}</CriteriaDialogButton></>}>
+      {destructive ? <DangerButton {...submit}>{submitLabel}</DangerButton> : <CriteriaDialogButton {...submit}>{submitLabel}</CriteriaDialogButton>}</>}>
     {children}
   </CriteriaDialog>;
 }

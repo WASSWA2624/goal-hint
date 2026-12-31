@@ -24,6 +24,7 @@ const Choice = styled.button`
   border-radius: ${({ theme }) => theme.radius.control}; color: ${({ theme }) => theme.color.text};
   background: ${({ theme }) => theme.color.surface}; text-align: start; cursor: pointer;
   &[aria-pressed="true"] { border-color: ${({ theme }) => theme.color.link}; background: ${({ theme }) => theme.color.selection.background}; }
+  &[aria-pressed="true"]::after { content: "\\2713"; margin-inline-start: auto; color: ${({ theme }) => theme.color.link}; }
   > span:last-child { display: grid; gap: var(--gh-spacing-0_25); min-inline-size: 0; overflow-wrap: anywhere; }
   small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); }
 `;
@@ -65,10 +66,9 @@ export function SlipAiEditorCopyButton({ getJson, compactMobile = false, ownerSl
       const response = await fetch(optionsPath, { cache: "no-store" });
       const result = await response.json() as { items?: BookmakerChoice[]; message?: string };
       if (!response.ok) throw new Error(result.message ?? "ManageBetCodes bookmakers are unavailable.");
-      const items = Array.isArray(result.items) ? result.items : [];
+      const items = Array.isArray(result.items) ? [...new Map(result.items.map(item => [item.id, item])).values()] : [];
       setOptions(items);
-      const preferred = items.find(item => item.key === "betpawa");
-      setSelected(preferred?.id ?? items[0]?.id ?? "");
+      setSelected(items[0]?.id ?? "");
       if (!items.length) setError("No active bookmakers support booking code generation in your country.");
     } catch (issue) { setError(issue instanceof Error ? issue.message : "ManageBetCodes bookmakers are unavailable."); }
     finally { setLoading(false); }

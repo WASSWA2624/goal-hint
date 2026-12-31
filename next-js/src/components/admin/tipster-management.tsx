@@ -11,6 +11,7 @@ import { GearIcon } from "@/components/ui/icons";
 import { Inline, Stack } from "@/components/ui/layout";
 import { SearchBar } from "@/components/ui/search-bar";
 import { adminRecordAction, useAdminRecords } from "./admin-record-requests";
+import { useRecordPages } from "./use-record-pages";
 import { CanonicalRecordList } from "./canonical-record-list";
 import { FactList, Segmented } from "./desk-styles";
 import { RecordBack, RecordBody, RecordCard, RecordDetailHead, RecordDetails, RecordEmpty, RecordFeedback, RecordFooter,
@@ -47,7 +48,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   return <div><dt>{label}</dt><dd>{children}</dd></div>;
 }
 function TipsterName({ item }: { item: Application }) {
-  return <>{item.profile?.publicIdentity ? item.profile.publicIdentity.publicId + " - " : ""}{item.nickname ?? "Unnamed applicant"}</>;
+  return <>{item.profile?.publicIdentity ? item.profile.publicIdentity.publicId + " – " : ""}{item.nickname ?? "Unnamed applicant"}</>;
 }
 
 export function TipsterAdminToolbar({ section, onSectionChange, onSettings, children }: {
@@ -113,18 +114,18 @@ function profileActions(item: Application): Operation {
 }
 
 export function TipsterManagement({ onSectionChange, onSettings }: { onSectionChange: (section: TipsterSection) => void; onSettings: () => void }) {
-  const [status, setStatus] = useState("all"), [draftStatus, setDraftStatus] = useState("all"), [search, setSearch] = useState(""), [page, setPage] = useState(1);
+  const [status, setStatus] = useState("all"), [draftStatus, setDraftStatus] = useState("all"), [search, setSearch] = useState("");
   const [applied, setApplied] = useState({ verified: "", joinedSince: "", publication: "" }), [draft, setDraft] = useState(applied);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set()), [id, setId] = useState<string | null>(null);
   const [tab, setTab] = useState<typeof tabs[number]>("Overview"), [showFilters, setShowFilters] = useState(false), [revision, setRevision] = useState(0);
   const [operation, setOperation] = useState<Operation | null>(null);
   const filterId = useId(), view = useRecordView();
-  const query = new URLSearchParams({ status, q: search, page: String(page), ...applied });
-  const list = useAdminRecords<Directory>(api + "?" + query, revision, 160);
+  const query = new URLSearchParams({ status, q: search, ...applied });
+  const list = useRecordPages<Directory>(api + "?" + query, revision, 160);
   const detail = useAdminRecords<Detail>(id ? api + "?scope=detail&id=" + id : "", revision);
   const item = detail.data?.application;
   const update = () => setRevision(value => value + 1);
-  const resetList = () => { setSelected(new Set()); setPage(1); };
+  const resetList = () => { setSelected(new Set());  };
   const filters = Object.values(applied).filter(Boolean).length + Number(status !== "all");
   const matchingSelected = (list.data?.applications ?? []).filter(row => row.profile && selected.has(row.id));
   const bulk = () => setOperation({ title: "Manage Selected Tipsters", options: [true, false].map(restricted => ({
@@ -141,11 +142,11 @@ export function TipsterManagement({ onSectionChange, onSettings }: { onSectionCh
       <AppLoading active={list.pending || detail.pending} />
       {(list.error || detail.error) && <p role="alert">{list.error ?? detail.error}</p>}
     </RecordFeedback>
-    <CanonicalRecordList label="Tipsters" items={list.previous?.applications ?? []} identify={item => item.id}
-      summary={item => ({ title: <TipsterName item={item} />, label: item.nickname ?? "Unnamed applicant",
+    <CanonicalRecordList label="Tipsters" items={list.data?.applications ?? []} identify={item => item.id}
+      summary={item => ({ title: <span><TipsterName item={item} /></span>, label: item.nickname ?? "Unnamed applicant",
         detail: [actionLabel(item.status), date(item.submittedAt), item.profile ? item.payoutVerifiedAt ? "Payout verified" : "Payout unverified" : null].filter(Boolean).join(" · ") })}
-      count={list.previous?.total ?? 0} selected={selected} onSelect={setSelected} focused={id}
-      page={page} hasMore={list.previous?.hasMore ?? false} onPage={next => { setSelected(new Set()); setPage(next); }} busy={list.pending}
+      count={list.data?.total ?? 0} selected={selected} onSelect={setSelected} focused={id}
+      paging={list.paging} hasMore={list.data?.hasMore ?? false} busy={list.pending}
       onOpen={(item, event) => { setId(item.id); setTab("Overview"); view.openDetail(event.currentTarget); }}
       toolbar={null} footer={<Button type="button" variant="secondary" disabled={!matchingSelected.length || list.pending} onClick={bulk}>
         Manage Selected Tipsters{matchingSelected.length ? ` (${matchingSelected.length})` : ""}
@@ -208,13 +209,13 @@ export function TipsterManagement({ onSectionChange, onSettings }: { onSectionCh
 }
 
 export function TipsterSlipManagement({ id, onSectionChange, onSettings }: { id?: string; onSectionChange?: (section: TipsterSection) => void; onSettings?: () => void }) {
-  const [search, setSearch] = useState(""), [state, setState] = useState("all"), [page, setPage] = useState(1), [revision, setRevision] = useState(0);
+  const [search, setSearch] = useState(""), [state, setState] = useState("all"), [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set()), [operation, setOperation] = useState<Operation | null>(null);
   const [focused, setFocused] = useState<Slip | null>(null), [detail, setDetail] = useState<Awaited<ReturnType<typeof readTipsterSlip>> | null>(null);
   const [error, setError] = useState<string | null>(null), [codeDialog, setCodeDialog] = useState(false);
   const workspace = !id && !!onSectionChange && !!onSettings, view = useRecordView();
-  const query = new URLSearchParams({ scope: "slips", q: search, status: state, page: String(page), ...(id && { id }) });
-  const list = useAdminRecords<SlipPage>(api + "?" + query, revision, 160);
+  const query = new URLSearchParams({ scope: "slips", q: search, status: state, ...(id && { id }) });
+  const list = useRecordPages<SlipPage>(api + "?" + query, revision, 160);
   const refresh = () => { setRevision(value => value + 1); setSelected(new Set()); };
   const selectedCodes = [...selected];
   const moderate = (codes: string[]) => setOperation({ title: "Moderate Slips", options: [
@@ -222,22 +223,22 @@ export function TipsterSlipManagement({ id, onSectionChange, onSettings }: { id?
     { label: "Restore selected slips", body: { action: "moderate-slips", status: "published", codes } },
     { label: "Suspend selected slips", body: { action: "moderate-slips", status: "suspended", codes } },
   ] });
-  const listContent = <CanonicalRecordList label="Slips" items={list.previous?.items ?? []} identify={slip => slip.code}
+  const listContent = <CanonicalRecordList label="Slips" items={list.data?.items ?? []} identify={slip => slip.code}
       summary={slip => ({ title: date(slip.publication?.publishedAt ?? slip.createdAt), label: date(slip.createdAt) + " " + actionLabel(slip.status),
         detail: [slip.profile.application.nickname, actionLabel(slip.status), slip.publication ? slip.publication.selectionCount + " matches" : "Draft"].filter(Boolean).join(" · ") })}
-      count={list.previous?.total ?? 0} selected={selected} onSelect={setSelected} focused={focused?.code ?? null}
-      page={page} hasMore={list.previous?.hasMore ?? false} onPage={next => { setPage(next); setSelected(new Set()); }} busy={list.pending}
+      count={list.data?.total ?? 0} selected={selected} onSelect={setSelected} focused={focused?.code ?? null}
+      paging={list.paging} hasMore={list.data?.hasMore ?? false} busy={list.pending}
       onOpen={(slip, event) => { setFocused(slip); setDetail(null); if (workspace) view.openDetail(event.currentTarget); }}
       footer={workspace ? <><Button type="button" variant="secondary" disabled={!selected.size || list.pending} onClick={() => moderate(selectedCodes)}>Hide / Restore</Button>
         <Button type="button" variant="quiet" disabled={!selected.size || list.pending} onClick={() => setOperation({ title: "Delete or Erase", options: [
           { label: "Selected slips", destructive: true, body: { action: "erase-slips", scope: "selected", codes: selectedCodes } },
         ] })}>Delete or Erase</Button></> : undefined}
-      toolbar={workspace ? <Inline><SelectInput label="Slip status" value={state} onChange={event => { setState(event.currentTarget.value); setPage(1); setSelected(new Set()); }}>
+      toolbar={workspace ? <Inline><SelectInput label="Slip status" value={state} onChange={event => { setState(event.currentTarget.value);  setSelected(new Set()); }}>
         {["all", "published", "hidden", "suspended", "draft"].map(value => <option key={value} value={value}>{actionLabel(value)}</option>)}
       </SelectInput></Inline> : <Stack $gap="sm"><SearchBar label="Search slips by code" value={search} onChange={event => {
-        setSearch(event.currentTarget.value); setPage(1); setSelected(new Set());
+        setSearch(event.currentTarget.value);  setSelected(new Set());
       }} onSearch={refresh} />
-        <Inline><SelectInput label="Slip status" value={state} onChange={event => { setState(event.currentTarget.value); setPage(1); setSelected(new Set()); }}>
+        <Inline><SelectInput label="Slip status" value={state} onChange={event => { setState(event.currentTarget.value);  setSelected(new Set()); }}>
           {["all", "published", "hidden", "suspended", "draft"].map(value => <option key={value} value={value}>{actionLabel(value)}</option>)}
         </SelectInput><Button type="button" variant="secondary" disabled={!selected.size} onClick={() => moderate(selectedCodes)}>Hide / Restore</Button>
           <Button type="button" variant="quiet" disabled={!selected.size && !id} onClick={() => setOperation({ title: "Delete or Erase", options: [
@@ -254,7 +255,7 @@ export function TipsterSlipManagement({ id, onSectionChange, onSettings }: { id?
   </FactList>;
   return workspace ? <RecordWorkspace $compact $detailOpen={view.detailOpen} aria-busy={list.pending || undefined}>
     <TipsterAdminToolbar section="Slip moderation" onSectionChange={onSectionChange!} onSettings={onSettings!}>
-      <SearchBar label="Search slips by code" value={search} onChange={event => { setSearch(event.currentTarget.value); setPage(1); setSelected(new Set()); }} onSearch={refresh} />
+      <SearchBar label="Search slips by code" value={search} onChange={event => { setSearch(event.currentTarget.value);  setSelected(new Set()); }} onSearch={refresh} />
     </TipsterAdminToolbar>
     <RecordFeedback><AppLoading active={list.pending} />{(error || list.error) && <p role="alert">{error ?? list.error}</p>}</RecordFeedback>
     {listContent}

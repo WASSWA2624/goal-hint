@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { bookmakerNameKey, bookmakerSchema, type BookmakerOption } from "../../domain/bookmaker-codes.ts";
+import { bookmakerLogoMaxBytes, bookmakerLogoMaxSide, keepsBookmaker, bookmakerNameKey, bookmakerSchema, type BookmakerOption } from "../../domain/bookmaker-codes.ts";
 import { writeOwnerAudit } from "../admin/audit.ts";
 import { DatabaseBusinessError, type DatabaseRuntime } from "../database/client.ts";
 import { appDownloadsRoot } from "../downloads/catalog.ts";
@@ -16,7 +16,7 @@ import { bookingTargets, targetSupported } from "./bookmaker-targets.ts";
 import { countries } from "../../domain/payment-markets.ts";
 
 const logoFormat = /^[a-f0-9-]{36}\.webp$/u;
-export const bookmakerLogoMaxBytes = 2 * 1024 * 1024;
+export { bookmakerLogoMaxBytes };
 const storedLogoMaxBytes = 128 * 1024;
 const pageSize = 25;
 
@@ -137,7 +137,7 @@ export async function readBookmakerLogo(database: DatabaseRuntime, id: string) {
 async function putLogo(file: File): Promise<string> {
   if (!file.size || file.size > bookmakerLogoMaxBytes) throw new RangeError("Choose a PNG or JPEG up to 2 MB.");
   const input = Buffer.from(await file.arrayBuffer());
-  const format = imageInputFormat(input, { formats: ["png", "jpeg"], maxBytes: bookmakerLogoMaxBytes, maxSide: 2048 });
+  const format = imageInputFormat(input, { formats: ["png", "jpeg"], maxBytes: bookmakerLogoMaxBytes, maxSide: bookmakerLogoMaxSide });
   if (!format) throw new RangeError("Choose a PNG or JPEG up to 2,048 pixels on each side.");
   const bytes = await resizeBadge(input, 256, format).catch(() => null);
   if (!bytes || bytes.length > storedLogoMaxBytes) throw new RangeError("Choose a smaller logo.");
@@ -149,6 +149,14 @@ async function putLogo(file: File): Promise<string> {
 
 async function removeLogo(key: string | null | undefined) {
   if (key) await unlink(logoPath(key)).catch(() => undefined);
+}
+
+/** Order the complete eligible catalogue once before the dialog filters it. */
+export function defaultFirst<T extends { id: string; key: string }>(items: readonly T[], providerKey: string | null) {
+  const unique = [...new Map(items.map(item => [item.id,item])).values()];
+  const index = unique.findIndex(item => item.key === providerKey);
+  if (index > 0) unique.unshift(...unique.splice(index,1));
+  return unique;
 }
 
 export function createBookmakerRegistry(database: DatabaseRuntime) {
@@ -163,10 +171,14 @@ export function createBookmakerRegistry(database: DatabaseRuntime) {
       const rows = await database.query(tx => tx.bookmaker.findMany({ where: { active: true,
         manageBetCodesKey: { in: matches.map(item => item.key) } }, select: { id: true, name: true, shortName: true, logoKey: true, manageBetCodesKey: true } }));
       const byKey = new Map(rows.map(row => [row.manageBetCodesKey, row]));
-      return matches.flatMap(item => {
+      const preferred = country && await database.query(tx => tx.bookmakerDefault.findFirst({
+        where: { country, enabled: true }, select: { providerKey: true },
+      }));
+      const options = matches.flatMap(item => {
         const row = byKey.get(item.key);
         return row ? [{ ...bookmakerOption(row), key: item.key, countries: item.countries, global: item.global, supportsBook: true }] : [];
       }).sort((left, right) => left.name.localeCompare(right.name, "en"));
+      return defaultFirst(options, preferred ? preferred.providerKey : null);
     },
     async list({ search, active, page }: { search: string; active?: boolean; page: number }) {
       const catalog = await manageBetCodesBookmakers().catch(() => null);
@@ -241,9 +253,9 @@ export function createBookmakerRegistry(database: DatabaseRuntime) {
         const row = await tx.bookmaker.findUnique({ where: { id }, include: { _count: { select: { tipsterCodes: true, goalHintCodes: true, privateCodes: true } } } });
         if (!row) throw new BookmakerError("Bookmaker unavailable.");
         const linkedSlips = row._count.tipsterCodes + row._count.goalHintCodes + row._count.privateCodes;
-        if (linkedSlips || row.manageBetCodesKey) await tx.bookmaker.update({ where: { id }, data: { active: false, updatedAt: at } });
+        const deactivated = keepsBookmaker({ linkedSlips, manageBetCodesKey: row.manageBetCodesKey });
+        if (deactivated) await tx.bookmaker.update({ where: { id }, data: { active: false, updatedAt: at } });
         else await tx.bookmaker.delete({ where: { id } });
-        const deactivated = linkedSlips > 0 || !!row.manageBetCodesKey;
         await writeOwnerAudit(tx, { at, actor, action: deactivated ? "bookmaker_deactivated" : "bookmaker_deleted",
           targetType: "bookmaker", targetId: id, details: { name: row.name, previousActive: row.active, linkedSlips,
             manageBetCodesKey: row.manageBetCodesKey, reason } });

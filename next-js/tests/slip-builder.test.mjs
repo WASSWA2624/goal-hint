@@ -107,12 +107,12 @@ test('builder defaults and canonical native GET criteria round trip with two-pla
   assert.deepEqual(defaults, { dateFrom: today, dateTo: today, timeFrom: '', timeTo: '',
     markets: ['match-result', 'double-chance', 'total-goals', 'both-teams-to-score', 'team-goals', 'result-total-2.5'],
     totalMin: 500, totalMax: 1000, oddsMin: 101,
-    probMin: 75, probMax: 100, teamsMin: 1, slips: 5, reuse: false });
+    probMin: 80, probMax: 100, teamsMin: 1, slips: 5, reuse: false });
   assert.deepEqual(parseSlipCriteria({}, today), defaults);
   const serialized = serializeSlipCriteria(defaults);
   assert.equal(serialized.get('totalMin'), '5.00'); assert.equal(serialized.get('totalMax'), '10.00');
   assert.equal(serialized.get('oddsMin'), '1.01');
-  assert.equal(serialized.get('probMin'), '75'); assert.equal(serialized.get('teamsMax'), '');
+  assert.equal(serialized.get('probMin'), '80'); assert.equal(serialized.get('teamsMax'), '');
   assert.deepEqual(parseSlipCriteria(serialized, today), defaults);
   const repeated = parseSlipCriteria(new URLSearchParams('build=1&markets=total-goals&markets=match-result&reuse=0&reuse=1'), today);
   assert.deepEqual(repeated.markets, ['match-result', 'total-goals']); assert.equal(repeated.reuse, true);
@@ -129,18 +129,18 @@ test('explicit zero probability remains distinct from the default minimum', () =
   const serialized = serializeSlipCriteria(parsed);
   assert.equal(serialized.get('probMin'), '0');
   assert.deepEqual(parseSlipCriteria(serialized, today), parsed);
-  assert.equal(parseSlipCriteria({ probMin: '' }, today).probMin, 75);
+  assert.equal(parseSlipCriteria({ probMin: '' }, today).probMin, 80);
 });
 
 test('default generation requests five slips within inclusive total odds and individual probability bounds', () => {
-  const records = [record('minimum', '5.00', 0.75), record('six', '6.00', 0.8), record('seven', '7.00', 0.85),
+  const records = [record('minimum', '5.00', 0.80), record('six', '6.00', 0.8), record('seven', '7.00', 0.85),
     record('eight', '8.00', 0.9), record('maximum', '10.00', 0.95), record('below-total', '4.99', 0.99),
-    record('above-total', '10.01', 0.99), record('below-probability', '9.00', 0.749)];
+    record('above-total', '10.01', 0.99), record('below-probability', '9.00', 0.799)];
   const result = buildSlips(parseSlipCriteria({}, today), records, asOf);
   assert.equal(result.slips.length, 5);
   assert.deepEqual(result.slips.flatMap(fixtureIds).sort(), ['eight', 'maximum', 'minimum', 'seven', 'six']);
   assert.ok(result.slips.every((slip) => Number(slip.totalOdds) >= 5 && Number(slip.totalOdds) <= 10));
-  assert.ok(result.slips.every((slip) => slip.selections.every((selection) => selection.probability >= 0.75)));
+  assert.ok(result.slips.every((slip) => slip.selections.every((selection) => selection.probability >= 0.80)));
 });
 
 test('omitting reuse builds separate slips while an explicit opt-in still allows shared matches', () => {
@@ -160,7 +160,7 @@ test('total odds need a minimum and missing maxima retain Any through serializat
   const parsed = parseSlipCriteria({ totalMax: '', oddsMin: '', oddsMax: '', probMin: '' }, today);
   assert.equal(parsed.totalMin, 500); assert.equal(parsed.totalMax, undefined);
   assert.equal(parsed.oddsMin, 101); assert.equal(parsed.oddsMax, undefined);
-  assert.equal(parsed.probMin, 75);
+  assert.equal(parsed.probMin, 80);
   assert.throws(() => parseSlipCriteria({ totalMin: '' }, today), { field: 'totalMin', code: 'invalid-odds-range' });
   assert.equal(parseSlipCriteria({ totalMin: '10.05' }, today).totalMax, undefined);
   assert.equal(parseSlipCriteria({ totalMax: '' }, today).totalMax, undefined);

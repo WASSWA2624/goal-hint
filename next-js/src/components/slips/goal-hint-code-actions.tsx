@@ -65,9 +65,9 @@ export function GoalHintCodeAction({ id, locale, admin, compact = false, copyLab
     } catch (issue) { setError(issue instanceof Error ? issue.message : "Booking codes are unavailable."); }
     finally { setLoading(false); }
   }
-  return <Actions data-goal-hint-code-action={compact ? "compact" : "full"} data-booking-copy={copyLabel ? "" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} />
+  return <Actions data-goal-hint-code-action={compact ? "compact" : "full"} data-booking-copy={copyLabel || !admin ? "" : undefined} aria-busy={loading || undefined}><AppLoading active={loading} />
     <Button ref={triggerRef} variant="secondary" type="button" disabled={loading} onClick={() => void open()}>
-    {admin ? manageCodesLabel : copyLabel ? "Copy Booking Codes" : "Booking Codes"}</Button>{error && <small role="alert">{error}</small>}
+    {admin ? manageCodesLabel : "Copy Booking Codes"}</Button>{error && <small role="alert">{error}</small>}
     {codes && <SlipBookmakerCodesDialog initial={codes} verifiedSelections={verifiedSelections} locale={locale} onClose={() => {
       setCodes(null); requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
     }} {...(onPartial && { onPartial })}

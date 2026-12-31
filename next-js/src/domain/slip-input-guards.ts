@@ -1,4 +1,5 @@
 import { addReportingDays, parseReportingDate, validateReportingDateRange } from "./calendar.ts";
+import { minimumConfigurablePickPercent } from "./slip-probability.ts";
 import { parseProbabilityValue } from "./feed-query.ts";
 import { slipBuilderRules, type SlipInputs, type slipInputFields } from "./slip-builder.ts";
 import { formatOddsHundredths } from "./odds.ts";
@@ -19,13 +20,16 @@ const totalOddsRule: SlipNumericRule = Object.freeze({ ...oddsRule, maximum: for
 const minimumTotalOddsRule: SlipNumericRule = Object.freeze({ ...totalOddsRule, required: true });
 const probabilityRule: SlipNumericRule = Object.freeze({ minimum: "0", maximum: "100", precision: 3, step: "0.001", grouped: false, required: false });
 
+const pickProbabilityRule: SlipNumericRule = Object.freeze({ ...probabilityRule, minimum: String(minimumConfigurablePickPercent) });
+
 /** UI bounds mirror the shared parser; an unrestricted match ceiling is not an arbitrary UI cap. */
 export function slipNumericRule(field: SlipNumericField): SlipNumericRule {
   if (field === "slips") return slipRule;
   if (field.startsWith("teams")) return countRule;
   if (field === "totalMin") return minimumTotalOddsRule;
   if (field === "totalMax") return totalOddsRule;
-  return field.startsWith("prob") || field.startsWith("totalProb") ? probabilityRule : oddsRule;
+  if (field === "probMin" || field === "probMax") return pickProbabilityRule;
+  return field.startsWith("totalProb") ? probabilityRule : oddsRule;
 }
 
 function scaled(value: string, precision: number): bigint {
@@ -75,8 +79,9 @@ export function commitSlipNumber(field: SlipNumericField, raw: string): SlipNumb
   if (value === "." && rule.precision > 0) return { accepted: false, issue: "number" };
   const result = guardSlipNumber(field, value, true);
   // Criteria URLs and saved filters can hold more probability decimals than the stepper uses.
-  if (rule === probabilityRule && !result.accepted && (result.issue === "precision" || value.length > 64)
+  if ((rule === probabilityRule || rule === pickProbabilityRule) && !result.accepted && (result.issue === "precision" || value.length > 64)
     && value.length <= 256 && parseProbabilityValue(value) !== null) {
+    if (Number(value) < Number(rule.minimum)) return { accepted: false, issue: "minimum", limit: rule.minimum };
     return { accepted: true, value, complete: true };
   }
   return result;

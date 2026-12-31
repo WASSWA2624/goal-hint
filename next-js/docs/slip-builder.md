@@ -83,8 +83,8 @@ allowed bounds and reversed ranges show warnings during editing. On blur,
 Apply or Build, the fields also check number format. Invalid values stay
 visible with an accessible message outside normal layout flow. The numeric
 keyboard and explicit step controls remain available. Total slips accepts
-1–100, odds accept two decimal places and step by 0.01, and probabilities range
-from 0 to 100 and step by 0.001. Match counts accept correctly grouped pasted
+1–100, odds accept two decimal places and step by 0.01, and probability controls step by 0.001.
+Pick limits run from 50 to 100 and joint limits from 0 to 100. Match counts accept correctly grouped pasted
 numbers and step by one. Apply, Build and saving filters validate canonical
 values. The same named fields serve native GET submission without JavaScript.
 
@@ -114,7 +114,7 @@ browser-safe `src/domain/slip-builder.ts` contract:
 | Market outcomes | Automatic or one or more supported results within each enabled group. Home and away goals can use separate modes. | Automatic |
 | Total odds | Inclusive minimum from 1.01; optional maximum | 5.00–10.00 |
 | Individual selection odds | Inclusive minimum from 1.01; optional maximum | 1.01–Any |
-| Pick probability | Inclusive unrounded percentage bounds, 0–100. Additional eligibility floors apply to provisional and extended goal sources. | 75–100% |
+| Pick probability | Inclusive unrounded percentage bounds, 50–100. Risk and eligibility floors also apply. | 80–100% |
 | Combined probability | Optional `totalProbMin` / `totalProbMax`, inclusive percentage bounds, 0–100; requires a verified joint model | Blank (no joint filter) |
 | Selection count | Whole match counts, minimum 1; optional maximum | 1–Any |
 | Number of slips | 1–100 | 5 |
@@ -131,7 +131,7 @@ Each dialog's Reset restores only that dialog's fields. Apply retains those
 defaults; Cancel restores the values from before the dialog opened.
 
 Blank individual odds, match count and pick probability minima use 1.01, one
-match and 75%, respectively. An omitted or blank maximum means Any when a total
+match and 80%, respectively. An omitted or blank maximum means Any when a total
 odds minimum is supplied. A fresh Builder starts with 5.00–10.00. Saved presets
 with older odds bounds below 1.01 load those bounds at 1.01.
 The pure criteria contract omits unrestricted total-odds, individual-odds, and

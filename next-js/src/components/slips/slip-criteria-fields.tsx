@@ -1,4 +1,4 @@
-import { minimumGeneratedLegProbability } from "@/domain/slip-probability";
+import { minimumConfigurablePickPercent } from "@/domain/slip-probability";
 import { FilterDateTimeRow, FilterSection } from "@/components/ui/advanced-filter-dialog";
 import type { TextInputProps } from "@/components/ui/controls";
 import { DateTimeField } from "@/components/ui/date-time-field";
@@ -139,8 +139,8 @@ export function renderSlipCriteriaFields({ locale, prefix, draft, resetDraft, er
 
   const limits = <BuilderCriteriaGrid data-slip-limits>
     <FilterSection><legend>{messages.text("slips.summary.pickProbability")}</legend><Fields>
-      {field("probMin", messages.text("slips.minimum"), { min: minimumGeneratedLegProbability * 100, max: 100, step: "0.001", "aria-label": messages.text("slips.probMin") })}
-      {field("probMax", messages.text("slips.maximum"), { min: minimumGeneratedLegProbability * 100, max: 100, step: "0.001", "aria-label": messages.text("slips.probMax") })}
+      {field("probMin", messages.text("slips.minimum"), { min: minimumConfigurablePickPercent, max: 100, step: "0.001", "aria-label": messages.text("slips.probMin") })}
+      {field("probMax", messages.text("slips.maximum"), { min: minimumConfigurablePickPercent, max: 100, step: "0.001", "aria-label": messages.text("slips.probMax") })}
     </Fields></FilterSection>
     {showJoint && <FilterSection data-joint-limit><legend>{messages.text("slips.combinedProbabilityPercent")}</legend><Fields>
       {field("totalProbMin", messages.text("slips.minimum"), { min: 0, max: 100, step: "0.001", "aria-label": messages.text("slips.totalProbMin") })}

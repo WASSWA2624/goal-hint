@@ -86,13 +86,16 @@ test('numeric commits validate raw edits and pasted text before using the criter
 
 test('probability commits and ranges preserve the precision supported by saved criteria', () => {
   const tiny = `0.${'0'.repeat(70)}1`;
-  for (const value of ['72.0001', tiny]) {
+  for (const value of ['50', '72.0001', '100']) {
     assert.deepEqual(commitSlipNumber('probMin', value), { accepted: true, value, complete: true });
   }
+  assert.equal(commitSlipNumber('totalProbMin', tiny).accepted, true);
+  for (const value of [tiny, '49.999', '49.9999']) assert.equal(commitSlipNumber('probMin', value).issue, 'minimum');
+  assert.equal(stepSlipNumber('probMin', '50', -1).issue, 'minimum');
   assert.equal(commitSlipNumber('probMax', '100.0001').accepted, false);
   assert.equal(slipNumberRangeIssue('probMin', { probMin: '72.0001', probMax: '72.001' }), null);
   assert.equal(slipNumberRangeIssue('totalProbMax', { totalProbMin: '72.001', totalProbMax: '72.0001' }), 'range');
-  assert.equal(slipNumberRangeIssue('probMin', { probMin: tiny, probMax: '0' }), 'range');
+  assert.equal(slipNumberRangeIssue('totalProbMin', { totalProbMin: tiny, totalProbMax: '0' }), 'range');
 });
 
 test('decimal and whole-number steppers remain exact and cannot cross hard limits', () => {

@@ -5,9 +5,10 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import styled from "styled-components";
 import { Button, ButtonLink, SelectInput, TextInput } from "@/components/ui/controls";
 import { CriteriaDialog } from "@/components/ui/criteria-dialog";
-import { CopyIcon } from "@/components/ui/icons";
+import { CheckIcon, CopyIcon, PencilIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
 import { Inline, Stack } from "@/components/ui/layout";
 import { SearchBar } from "@/components/ui/search-bar";
+import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { useCopyFeedback } from "@/components/ui/use-copy-feedback";
 import { bookmakerBookingCode, type BookmakerOption, type SlipBookmakerCodeView } from "@/domain/bookmaker-codes";
 import { slipsMessages } from "@/i18n/messages/slips";
@@ -32,12 +33,26 @@ const Row = styled.li`
   padding-block: var(--gh-spacing-1); border-block-end: var(--gh-stroke-thin) solid ${({ theme }) => theme.color.border};
   > div { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
   > :is(img, span, button) { flex-shrink: 0; }
-  &[data-code-manage] { flex-wrap: wrap; }
-  > [data-code-management] { flex: 1 0 100%; display: flex; justify-content: flex-end; gap: var(--gh-spacing-1); }
+  &[data-code-manage] { gap: var(--gh-spacing-1); }
+  &[data-code-manage] code { flex-shrink: 0; max-inline-size: 100%; }
+  > [data-code-management] { flex: none; display: flex; align-items: center; gap: var(--gh-spacing-1); }
+  [data-code-management] > button {
+    position: relative; min-inline-size: 0; padding: 0; inline-size: var(--form-control-height);
+    block-size: var(--form-control-height); min-block-size: var(--form-control-height);
+    border: var(--gh-stroke-thin) solid currentColor;
+  }
+  [data-code-management] [role="alert"] {
+    position: absolute; inset-inline-end: 100%; white-space: nowrap; padding: var(--gh-spacing-1);
+    color: ${({ theme }) => theme.color.accent.red.text}; background: ${({ theme }) => theme.color.surface};
+  }
+  [data-code-management] > button:last-child {
+    color: ${({theme}) => theme.color.accent.red.text}; background: ${({theme}) => theme.color.accent.red.soft};
+  }
 `;
 const List = styled.ul`list-style: none; padding: 0; margin: 0;`;
 const BookingDialog = styled(CriteriaDialog)`
   white-space: normal;
+  > [data-add-code] { display: grid; padding: var(--gh-spacing-2); }
   > header, > footer { background: ${({ theme }) => theme.phoneCardFrame.header}; }
   [data-criteria-dialog-body] { background: ${({ theme }) => theme.phoneCardFrame.selection}; overflow-wrap: anywhere; }
 `;
@@ -105,8 +120,14 @@ export function useBookmakerOptions(search: string, active: boolean) {
   return { items, error, busy, catalogAvailable, generationEnabled };
 }
 
-function CopyBookmakerCode({ entry }: { entry: SlipBookmakerCodeView }) {
+function CopyBookmakerCode({ entry, iconOnly = false }: { entry: SlipBookmakerCodeView; iconOnly?: boolean }) {
   const { copy, status } = useCopyFeedback(entry.code, 2_000);
+  const label = `Copy ${entry.name} booking code`;
+  if (iconOnly) return <Button type="button" variant="secondary" aria-label={label} title={label} onClick={() => void copy()}>
+    {status === "copied" ? <CheckIcon /> : <CopyIcon />}
+    {status === "copied" && <VisuallyHidden role="status">Copied</VisuallyHidden>}
+    {status === "failed" && <small role="alert">Copy failed</small>}
+  </Button>;
   return <CopyButton type="button" variant="secondary" aria-label={`Copy ${entry.name} booking code`} onClick={() => void copy()}>
     <CopyIcon /> <span role={status ? "status" : undefined}>{status === "copied" ? "Copied" : status === "failed" ? "Copy failed" : "Copy"}</span>
   </CopyButton>;
@@ -184,7 +205,9 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
     finally { setSaving(false); }
   }
   return <BookingDialog id={id} open locale={locale} title={editing ? selected && values.some(item => item.id === selected.id) ? "Edit Booking Code" : "Add Booking Code"
-    : onSave ? manageCodesLabel : "Booking Codes"} closeLabel="Close" onCancel={close} busy={generating || saving}
+    : onSave ? manageCodesLabel : "Copy Booking Codes"} closeLabel="Close" onCancel={close} busy={generating || saving}
+    beforeBody={onSave && !editing ? <div data-add-code><Button type="button" variant="secondary" disabled={saving || values.length >= 50}
+      onClick={() => setEditing(true)}><PlusIcon />Add Booking Code</Button></div> : null}
     footer={editing ? <Button type="button" variant="quiet" disabled={generating || saving} onClick={reset}>Cancel</Button>
       : <><Button type="button" variant="quiet" disabled={generating || saving} onClick={close}>{onSave ? "Cancel" : "Close"}</Button>
         {onSave && <Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Done"}</Button>}</>}>
@@ -233,17 +256,17 @@ export function SlipBookmakerCodesDialog({ initial, locale, onClose, onSave, onG
         {!onSave && values.length > 4 && <SearchBar label="Search bookmakers" value={search} onChange={event => setSearch(event.target.value)} />}
         <List>{shown.map(entry => <Row key={entry.id} data-code-manage={onSave ? "" : undefined}><BookmakerLogo bookmaker={entry} />
           <BookingEntry data-booking-entry><code>{entry.code}</code><span aria-hidden="true"> - </span><strong title={entry.name}>{entry.name}</strong></BookingEntry>
-          <CopyBookmakerCode entry={entry} />
-          {onSave && <div data-code-management><Button variant="secondary" type="button" onClick={() => choose(entry, entry.code)}>Edit</Button>
-            <Button variant="quiet" type="button" aria-label={`Remove ${entry.name} booking code`}
+          {!onSave ? <CopyBookmakerCode entry={entry} /> : <div data-code-management>
+            <CopyBookmakerCode entry={entry} iconOnly />
+            <Button variant="secondary" type="button" aria-label={`Edit ${entry.name} booking code`} title="Edit" onClick={() => choose(entry, entry.code)}><PencilIcon /></Button>
+            <Button variant="quiet" type="button" title="Remove" aria-label={`Remove ${entry.name} booking code`}
               onClick={() => {
                 if (window.confirm(`Remove the booking code for ${entry.name}?`)) {
                   const nextPartial = { ...partialByBookmaker }; delete nextPartial[entry.id]; setPartialByBookmaker(nextPartial);
                   onPartial?.(combinedExclusions(nextPartial));
                   setValues(current => current.filter(value => value.id !== entry.id));
                 }
-              }}>Remove</Button></div>}</Row>)}</List>
-        {onSave && <Button type="button" variant="secondary" disabled={values.length >= 50} onClick={() => setEditing(true)}>Add Booking Code</Button>}
+              }}><TrashIcon /></Button></div>}</Row>)}</List>
       </>}
       {error && <p role="alert">{error}</p>}
     </Stack>

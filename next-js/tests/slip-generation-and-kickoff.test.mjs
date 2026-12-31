@@ -6,13 +6,48 @@ import { startLiveRefresh } from "../src/domain/live-refresh.ts";
 import { defaultSlipCriteria, generatedSlipCriteria } from "../src/domain/slip-builder.ts";
 import { earliestSlipKickoff, firstKickoffInWindow } from "../src/domain/slip-kickoff-order.ts";
 
-test("Auto Build retains explicit stricter limits and raises weaker limits to 80%", () => {
+import { defaultRiskPolicy, riskPolicySchema } from "../src/domain/risk-policy.ts";
+import { defaultSlipKickoffInterval, slipKickoffIntervalRange, slipToday } from "../src/domain/slip-filter-window.ts";
+
+test("risk and Auto Build accept 50–100 percent, defaulting to 80", () => {
+  assert.equal(defaultRiskPolicy.minimumProbability, 80);
+  for (const minimumProbability of [50, 50.125, 79, 80, 95.5, 100]) {
+    assert.equal(riskPolicySchema.parse({ ...defaultRiskPolicy, minimumProbability }).minimumProbability, minimumProbability);
+    assert.equal(generatedSlipCriteria({ ...defaultSlipCriteria("2026-12-28"), probMin: minimumProbability }).probMin, minimumProbability);
+  }
+  for (const minimumProbability of [49.999, 100.001, NaN, Infinity])
+    assert.equal(riskPolicySchema.safeParse({ ...defaultRiskPolicy, minimumProbability }).success, false);
+  assert.equal(generatedSlipCriteria({ ...defaultSlipCriteria("2026-12-28"), probMin: 10 }).probMin, 50);
   const defaults = defaultSlipCriteria("2026-12-28");
   assert.equal(generatedSlipCriteria(defaults).probMin, 80);
   assert.throws(() => generatedSlipCriteria({ ...defaults, probMax: 79.999 }), { field: "probMax" });
   assert.equal(generatedSlipCriteria({ ...defaults, probMax: 80 }).probMax, 80);
   assert.equal(generatedSlipCriteria({ ...defaults, probMin: 93 }).probMin, 93);
   assert.equal(generatedSlipCriteria({ ...defaults, probMax: 82 }).probMax, 82);
+});
+
+test("Kampala slip days meet exactly at 03:00 even at the year boundary", () => {
+  const midnight = Date.parse("2027-01-01T00:00:00+03:00");
+  const end = midnight + 3 * 3600000;
+  const prior = slipToday(midnight);
+  for (const at of [midnight - 60000, midnight, midnight + 5400000, end - 1]) {
+    assert.deepEqual(slipToday(at), prior);
+    assert.equal(prior.day, "2026-12-31");
+  }
+  const next = slipToday(end);
+  assert.equal(next.day, "2027-01-01");
+  assert.equal(next.startInclusive, end);
+  assert.equal(prior.endExclusive, end);
+  for (const window of [prior, next]) {
+    const range = slipKickoffIntervalRange(defaultSlipKickoffInterval(window.day)).window;
+    assert.equal(range.startInclusive, window.startInclusive);
+    assert.equal(range.endExclusive, window.endExclusive);
+    for (const delta of [-1, 0, 1]) {
+      const at = window.startInclusive + delta;
+      assert.equal(firstKickoffInWindow(at, window), delta >= 0);
+      assert.equal(firstKickoffInWindow(at, slipToday(window.startInclusive - 1)), delta < 0);
+    }
+  }
 });
 
 test("the earliest kickoff ignores row order, absent dates and invalid timestamps", () => {
