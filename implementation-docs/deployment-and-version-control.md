@@ -1,5 +1,11 @@
 # Deployment and version control
 
+## 31 December Tipster slip action outlines
+
+Staging and production activated web commit `aae7c1d1086001c923d1e9c4e5a6b9f495f067b2`, Next build `SqgqA9A7JEynskJpvYTia`, from the same 57,576,434-byte archive with SHA-256 `b7be5558cd5582507793d709ea35d178fb584b0f965e28bf16d2a726d1d02fe8`. Both verified the unchanged 120-migration ledger. Production's hosted Chrome gate loaded 52 Matches and four Slips, continued Matches to 54 rows, and reported zero page errors.
+
+On staging, synthetic administrator and Tipster feeds checked Copy Slip and Manage Booking Codes at 320, 390, 1024 and 1440 pixels in light and dark themes. All 16 combinations showed solid outlines, a fully visible Tipster ID, nickname-only ellipsis and no horizontal overflow. The synthetic run performed no hosted account actions or database writes. The broader audience helper passed guest and unsubscribed views but stopped on a subscriber button remount; an isolated administrator run later stopped at its expanded-selection assertion. Those checks did not complete their remaining interactions. Type checking, the theme contract and targeted lint passed. For rollback, use the approved restore flow with the prior verified `4c76e79f81761cf4eb0951143a9a0d49ad4bdb94` archive.
+
 ## 31 December Slips and administration release
 
 Staging and production passed hosted verification for web commit `4c76e79f81761cf4eb0951143a9a0d49ad4bdb94` and Next build `-nE7O91zVypenjgHGQfxw`. Both used the same 57,575,596-byte package with SHA-256 `828e5622c7b1c075170b4e292ec1c550e5bf9ebd9ee403b1cacb8aba92ff2958`. Staging showed its expected empty source feed with no browser errors. Production returned four slips and loaded matches in 50 plus four rows, with no page errors. No new migration was introduced. Private interface references were excluded from release history.
