@@ -168,6 +168,13 @@ test("verified occurrence requires both teams, league and exact instant", t => {
   process.env.GOAL_HINT_COUNTRY_PRICING = "true";
   const event = { event_id: "1", home: "Manchester United", away: "Manchester City F.C.", league: "Premier League",
     kickoff: "2026-12-30T03:00:00+03:00", live: false };
+  const welsh = { home: "Cardiff MET", away: "Barry Town", league: "Premier League", kickoffAt: start };
+  const provider = { ...event, home: "Cardiff Metropolitan University FC", away: "Barry Town United FC", league: "Cymru Premier" };
+  assert.equal(matchedEvent(welsh, [provider], "betpawa"), provider);
+  assert.equal(matchedEvent(welsh, [provider], "other"), undefined);
+  for (const change of [{ league: "Cup" }, { kickoff: new Date(start + 1).toISOString() },
+    { home: provider.away, away: provider.home }, { away: "Barry Town United FC U21" }])
+    assert.equal(matchedEvent(welsh, [{ ...provider, ...change }], "betpawa"), undefined);
   for (const home of ["Man U","Man Utd","Manchester United FC"]) {
     const fixture = { home, away: "Man City", league: event.league, kickoffAt: start };
     const match = (...events) => matchedEvent(fixture, events, "betpawa");

@@ -7,7 +7,7 @@ import { createDatabase, DatabaseRuntime } from "../server/database/client.ts";
 import { inspectPreMatchForecastJobs } from "../server/live/pre-match-batch-runtime.ts";
 import { loadOwnerApprovals, ownerEvidenceVerifier } from "../server/live/live-approvals.ts";
 import { approvedOddsDisplay } from "../server/odds/public-odds-policy.ts";
-import { discoverPools } from "../server/slips/automatic-cohort.ts";
+import { discoverPools, warmBookmakerDiscovery } from "../server/slips/automatic-cohort.ts";
 import { publishVerified } from "../server/slips/automatic-publication.ts";
 import { bookingTargets } from "../server/slips/bookmaker-targets.ts";
 
@@ -39,6 +39,7 @@ try {
   if (!run || !(await inspectPreMatchForecastJobs(database, run.id)).ready) throw new Error("No accepted forecast batch.");
   const context = { database, competitionIds: policy.choices.competitionIds, verifyPublicOdds, day, runId: run.id,
     deadline: Math.min(getReportingDayBounds(day).endExclusive, at + 2 * 3_600_000), now, staged: true, retrySearch: true, storedOnly: !discover, targetId: target.id };
+  if (discover) await warmBookmakerDiscovery(context);
   const rejected = new Map<string,number>();
   const pools = await discoverPools(context, rejected);
   console.log(JSON.stringify({ event: "dated-eligibility", day, rejected: Object.fromEntries(rejected) }));

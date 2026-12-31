@@ -1,5 +1,9 @@
 # Automatic slips
 
+## Discovery scope
+
+[Warm-up](../next-js/src/server/slips/automatic-cohort.ts) checks up to 100 previously unchecked upcoming fixtures per default and pass. Country pricing uses the configured competitions, football day and kickoff buffer independently of forecast readiness. Legacy mode requires run membership. Stored-only passes never dispatch searches. Discovery counts can therefore exceed the number of fixtures evaluated for publication. A valid current forecast, exact quote, risk checks and verified booking remain mandatory.
+
 ## Optional selection and allocation rules
 
 Both sites enable regional pricing, worker settings and context enforcement. Installations without explicit switches use the earlier defaults. With `GOAL_HINT_COUNTRY_PRICING=true`, [pool construction](../next-js/src/server/slips/automatic-cohort.ts) can use a version 3 verified country quote with no API offer or priced official decision. Forecast identity, probability, risk, permission, occurrence and booking checks still apply. Discovery can start as fixtures become available. Version 3 and proposals with a settings snapshot forbid odds changes. The booking verifier checks each price and reported total against the request. Ambiguous results stay held.

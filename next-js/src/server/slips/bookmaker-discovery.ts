@@ -219,6 +219,29 @@ const ligaAlef = new Map([
   ["maccabi ashdod/hapoel azor", ["Israel Liga Alef South", "Maccabi Ironi Ashdod F.C.", "Hapoel Azur"]],
 ]);
 
+// Pair-scoped BetPawa spellings, verified against ordered teams and UTC kickoff.
+// A generic "Premier League" or "Pro League" label is never a global alias.
+const pairs = new Map<string, readonly [string, string, string]>();
+function fixtureAlias(league: string, home: string, away: string, division: string, homeAlias = home, awayAlias = away) {
+  pairs.set([league,home,away].map(normalizeDiscoveryName).join("/"), [division,homeAlias,awayAlias]);
+}
+fixtureAlias("A-League Women","Central Coast Mariners W","Melbourne City W","A-League, Women","Central Coast Mariners Women","Melbourne City FC Women");
+fixtureAlias("League","Doqarah","Al Ramtha","Jordan League","Doqarah FC","Ramtha SC");
+fixtureAlias("Premier League","Cardiff MET","Barry Town","Cymru Premier","Cardiff Metropolitan University FC","Barry Town United FC");
+fixtureAlias("Premier League","Airbus UK","GAP Connah S Quay FC","Cymru Premier","Airbus UK Broughton","Connah's Quay Nomads FC");
+fixtureAlias("Premier League","Ammanford AFC","Trefelin","Cymru Premier","Ammanford","Trefelin BGC");
+fixtureAlias("Professional League","Sur","Dhofar","Omani League","Sur SC","Dhofar SCSC");
+fixtureAlias("Professional League","Sohar","Saham","Omani League");
+fixtureAlias("Pro League","Al-Ettifaq","Al-Fayha","Saudi Prof. League","Al-Ittifaq FC","Al-Fayha FC");
+fixtureAlias("Pro League","Al Kholood","Al-Hazm","Saudi Prof. League","Al-Kholood");
+fixtureAlias("Pro League","Al-Ittihad FC","Al Taawon","Saudi Prof. League","Al-Ittihad Club","Al-Taawoun FC");
+fixtureAlias("Liga Alef","Dimona","Maccabi Ashdod","Israel Liga Alef South","Dimona SC","Maccabi Ironi Ashdod F.C.");
+fixtureAlias("Liga Alef","Hapoel Herzliya","Kfar Saba 1928","Israel Liga Alef South","Hapoel Herzliya","MK Kfar Saba 1928");
+fixtureAlias("Liga Alef","Hapoel Tirat HaCarmel","Hapoel Migdal HaEmek","Israel Liga Alef North");
+fixtureAlias("Liga Alef","Ironi Beit Shemesh","Hapoel Marmorek","Israel Liga Alef South");
+fixtureAlias("Liga Alef","Beitar Nahariya","Maccabi Nujeidat Ahmed","Israel Liga Alef North");
+fixtureAlias("Premier League","Cavalier","Mount Pleasant Academy","Premier League","Cavalier FC","Mount Pleasant FC");
+
 // Team labels vary across feeds. Keep squad, gender, age and location tokens.
 function teamName(value: string) {
   return normalizeDiscoveryName(value).normalize("NFKD").replace(/\p{M}/gu, "")
@@ -227,11 +250,16 @@ function teamName(value: string) {
 }
 
 type Teams = Pick<DiscoveryFixture, "home" | "away" | "league">;
+function reviewedPair(fixture: Teams, bookmaker: string) {
+  if (bookmaker !== "betpawa") return;
+  const key = [fixture.league,fixture.home,fixture.away].map(normalizeDiscoveryName).join("/");
+  return pairs.get(key) ?? (key.startsWith("liga alef/") ? ligaAlef.get(key.slice("liga alef/".length)) : undefined);
+}
 function teamAliases(fixture: Teams, bookmaker: string) {
   if (bookmaker !== "betpawa") return [];
   const league = normalizeDiscoveryName(fixture.league);
   const home = normalizeDiscoveryName(fixture.home), away = normalizeDiscoveryName(fixture.away);
-  const division = league === "liga alef" ? ligaAlef.get(home + "/" + away) : undefined;
+  const division = reviewedPair(fixture,bookmaker);
   const aliases = names.get(league);
   return [division?.[1] ?? aliases?.get(home), division?.[2] ?? aliases?.get(away)];
 }
@@ -255,16 +283,18 @@ export function sameEvent(fixture: Teams, event: Pick<Event, "home" | "away">, b
 
 export function matchedEvent(fixture: DiscoveryFixture, events: Event[], bookmaker = "") {
   const matches = events.filter(event => sameEvent(fixture, event, bookmaker));
-  if (countryPricingEnabled()) return verifiedOccurrence(fixture, matches);
+  if (countryPricingEnabled()) return verifiedOccurrence(fixture, matches, bookmaker);
   return matches.length === 1 && !matches[0]!.live ? matches[0] : undefined;
 }
 
-function verifiedOccurrence(fixture: DiscoveryFixture, events: Event[]) {
+function verifiedOccurrence(fixture: DiscoveryFixture, events: Event[], bookmaker: string) {
+  const division = reviewedPair(fixture,bookmaker)?.[0];
   const candidates = new Map<string, Event>();
   for (const event of events) {
     if (!event.kickoff || !/(?:Z|[+-]\d{2}:?\d{2})$/iu.test(event.kickoff) || !event.league) return undefined;
     if (Date.parse(event.kickoff) !== fixture.kickoffAt ||
-      normalizeDiscoveryName(event.league) !== normalizeDiscoveryName(fixture.league)) continue;
+      normalizeDiscoveryName(event.league) !== normalizeDiscoveryName(fixture.league) &&
+      (!division || normalizeDiscoveryName(event.league) !== normalizeDiscoveryName(division))) continue;
     const prior = candidates.get(event.event_id);
     if (prior && JSON.stringify(prior) !== JSON.stringify(event)) return undefined;
     candidates.set(event.event_id, event);

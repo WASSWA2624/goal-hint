@@ -110,7 +110,7 @@ Version five seals a manifest and independently hashed chunks of up to 200 selec
 
 Preparation recorded 21 discovery failures. Fourteen processing attempts failed before the last stored-only pass sealed an empty pool at 02:29:50 Kampala. The worker had 35 fixtures and 2,170 unverified outcomes. MariaDB denied the duplicate-key writes on the budget and quote keys. The replacement locks existing coordination rows directly, inserts missing rows and replaces definitive quotes inside the fenced transaction. Inconclusive observations preserve existing prices. Diagnostics identify the failing phase without logging provider data.
 
-The owner requested same-day recovery. The dated Uganda worker permits discovery, stored preview and verified apply until midnight on 31 December. Retain the publisher lock, original batch, budgets, 30-minute lead and risk checks. Deploy the date-aware reader before publishing. No future schedule changes are implied.
+At 06:49 Kampala, 51 stored fixtures included one finished, one postponed and one inside the kickoff buffer. The first scan checked 33 of the other 48 because it required a linked forecast. The country pricing warm-up now checks the remaining scheduled fixtures independently of forecast readiness. The owner requested same-day recovery. The dated Uganda worker permits discovery, stored preview and verified apply until midnight on 31 December. Retain the publisher lock, original batch, budgets, 30-minute lead and risk checks. Deploy the date-aware reader before publishing. No future schedule changes are implied.
 
 ## Same-day publication recovery
 

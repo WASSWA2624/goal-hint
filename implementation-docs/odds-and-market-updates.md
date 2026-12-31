@@ -2,6 +2,8 @@
 
 ## Optional country pricing
 
+BetPawa discovery also accepts reviewed spelling variants scoped to the specific source competition and ordered pair of teams. The mapped competition and exact UTC instant must match. Ambiguous events and live matches remain ineligible.
+
 `GOAL_HINT_COUNTRY_PRICING=true` selects a separate version 3 mapping. [Discovery](../next-js/src/server/slips/bookmaker-discovery.ts) requires an unambiguous ordered pair, matching competition and explicit UTC-equivalent kickoff. Regional defaults require verification and a positive leg limit. No global default substitutes for a missing regional one. The four outcomes of reference-only, regional-only, both and neither are covered by [tests](../next-js/tests/worker-management.test.mjs). For new automatic builds only the regional quote qualifies, irrespective of any API difference. Explicit manual choices and historical evidence remain separate.
 
 The API sweep still checkpoints pages and keeps first observed exact offers. The code does not seal an entire daily validated set or implement forced audited renewal. Bookmaker cache entries are scoped by occurrence, mapping and target. A timeout is inconclusive. Mapping 3 writes a separate BookmakerObservation for each fixture response. A subsequent terminal withdrawal removes the displayed quote. An inconclusive response preserves valid prices. Reselecting a target invalidates observations older than the new default. A fully cached fixture has no independent renewal schedule, so a change may first be detected by strict booking or readback. [Current limitations](../next-js/docs/goalhint-improvement.md)

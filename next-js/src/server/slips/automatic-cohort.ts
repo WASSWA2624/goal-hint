@@ -12,7 +12,7 @@ import { officialBestPickQuoteIsEligible } from "../../domain/official-best-pick
 import { publicPolicy } from "../../domain/public-policy.ts";
 import type { SlipSelection } from "../../domain/slip-builder.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
-import type { Prisma } from "../generated/prisma/client.ts";
+import { Prisma } from "../generated/prisma/client.ts";
 import { readOfficialFeaturedDecisions } from "../matches/official-best-pick-store.ts";
 import { storedCurrentBookmakerQuotes } from "../odds/odds-mysql-store.ts";
 import { storedRevisions } from "../predictions/history-read.ts";
@@ -102,26 +102,31 @@ export type AutomaticContext = { database: DatabaseRuntime; competitionIds: read
 export async function warmBookmakerDiscovery(context: AutomaticContext) {
   const { database, day, runId, now, deadline, signal } = context;
   const active = () => !signal?.aborted && now() < deadline && context.verifyPublicOdds();
-  if (!active()) return;
+  if (!active() || !context.competitionIds.length || context.storedOnly) return;
   const targets = await database.query(tx => bookingTargets(tx));
   const client = automaticProvider(database, day, runId, deadline, { now, signal });
   const window = bestSlipFixtureWindow(day);
   let catalog: Awaited<ReturnType<typeof manageBetCodesBookmakers>> | undefined;
   for (const target of targets) {
     if (!active()) break;
+    if (context.targetId !== undefined && target.id !== context.targetId) continue;
     await context.checkpoint?.();
     const rows = await database.query(tx => tx.$queryRaw<{
       fixtureId: string; kickoff: Date; home: string; away: string; league: string;
-    }[]>`SELECT f.id fixtureId, f.kickoff, h.name home, a.name away, c.name league
-      FROM RunFixture r JOIN FootballFixture f ON f.id=r.fixtureId AND f.activeCycleId=r.cycleId AND f.kickoff=r.kickoffAt
+    }[]>(Prisma.sql`SELECT f.id fixtureId, f.kickoff, h.name home, a.name away, c.name league
+      FROM FootballFixture f
       JOIN FootballTeam h ON h.id=f.homeTeamId JOIN FootballTeam a ON a.id=f.awayTeamId
       JOIN FootballSeason s ON s.id=f.seasonId JOIN FootballCompetition c ON c.id=s.competitionId
-      WHERE r.runId=${runId} AND f.status='scheduled' AND f.kickoff>=${new Date(window.startInclusive)}
+      WHERE f.provider='api-football' AND EXISTS (SELECT 1 FROM FootballCompetitionProvider cp
+        WHERE cp.competitionId=c.id AND cp.provider='api-football' AND cp.externalId IN (${Prisma.join(context.competitionIds)}))
+        ${countryPricingEnabled() ? Prisma.empty : Prisma.sql`AND EXISTS (SELECT 1 FROM RunFixture r
+          WHERE r.runId=${runId} AND r.fixtureId=f.id AND f.activeCycleId=r.cycleId AND f.kickoff=r.kickoffAt)`}
+        AND f.status='scheduled' AND f.kickoff>=${new Date(Math.max(window.startInclusive,now()+bestSlipKickoffBufferMs))}
         AND f.kickoff<${new Date(window.endExclusive)} AND h.name<>'' AND a.name<>'' AND c.name<>''
         AND NOT EXISTS (SELECT 1 FROM BookmakerAvailability av WHERE av.targetId=${target.id}
           AND av.fixtureId=f.id AND av.kickoff=f.kickoff AND av.version=${activeMappingVersion()}
           AND av.footballDay=${new Date(day)} AND av.checkedAt>=${new Date(target.selectedAt ?? 0)})
-      ORDER BY f.kickoff, f.id LIMIT 100`);
+      ORDER BY f.kickoff, f.id LIMIT 100`));
     if (!rows.length || !active()) continue;
     catalog ??= await manageBetCodesBookmakers(signal);
     const item = catalog.find(book => book.key === target.providerKey);
