@@ -1,4 +1,5 @@
 import "server-only";
+import { canUseAdvice } from "./ai-ledger.ts";
 import { inWorkerBand, type WorkerBand } from "../../domain/worker-settings.ts";
 import { activeWorkerSettings, allocationAllowed, lockAllocation } from "./worker-settings.ts";
 import { workerSettingsEnabled } from "../risk/rollout.ts";
@@ -374,7 +375,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         return { counts, publishedHours, bandFixtures, bandCombinations, fixtures, combinations, closed, kickoffWindows, bandKickoffWindows };
       });
     },
-    async append(input: Readonly<{ booking: BookingProof; day: ReportingDate; oddsBand: BestSlipOddsBand; hourAt: number;
+    async append(input: Readonly<{ aiRevision?: number; booking: BookingProof; day: ReportingDate; oddsBand: BestSlipOddsBand; hourAt: number;
       slip: BuiltSlip; searchLimited: boolean; partialCoverage: boolean; verifyPublicOdds: () => boolean; commitBefore: number }>) {
       const { booking, day, hourAt: slotAt, commitBefore } = input;
       const oddsBand = oddsBandSchema.parse(input.oddsBand);
@@ -405,6 +406,8 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         const write = () => database.transaction(async tx => {
           // Allocate ranks under a transaction lock without UPDATE rights on the immutable archive.
           if (workerSettingsEnabled()) await lockAllocation(tx);
+          if (input.aiRevision !== undefined && !await canUseAdvice(tx, input.aiRevision, booking.target.country))
+            return emptyAppend("stale");
           const rankLock = "ranks";
           await tx.$executeRaw`INSERT IGNORE INTO AutomaticBudget (month) VALUES (${rankLock})`;
           await tx.$queryRaw`SELECT month FROM AutomaticBudget WHERE month=${rankLock} FOR UPDATE`;

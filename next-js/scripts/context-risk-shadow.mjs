@@ -1,6 +1,7 @@
 // Offline only. The prior fit stops on 20 December. Reconstruct context from
 // exported regulation scores known before publication, never today's database.
 import { readFileSync } from "node:fs";
+import { reviewColumns, reviewNumber } from "../src/server/slips/ai-review.ts";
 import { riskPicks, defaultRiskPolicy as policy } from "../src/domain/risk-policy.ts";
 import { assessPick } from "../src/domain/selection-risk.ts";
 import { settleSlipSelection } from "../src/domain/slip-settlement.ts";
@@ -112,7 +113,33 @@ function replay(mode) {
       [id, metrics(generated.filter(slip => slip.band === id))])), spans: generated.map(s => s.spanMinutes),
     noSlipDays: [...dates].filter(day => !generated.some(s => s.day === day)).length };
 }
-console.log(JSON.stringify({ days: [...dates].sort(), fixtures: fixtures.size, contexts: contexts.size, eligible: metrics(all),
+// Retrospective feature-size study only. This mode never constructs a live
+// request or combines picks for publication. Group by target and reporting day.
+if (process.argv.includes("--review-features")) {
+  const grouped = new Map(), full = [], compact = [], withoutContext = [];
+  for (const p of [...offers.values()].sort((a,b) => a.at-b.at)) {
+    const risk = assessPick({ ...p,context: contexts.get(p.fixtureId),enforceContext:true },policy,p.at);
+    if (!risk.eligible) continue;
+    const day = getReportingDate(p.at), key = p.target+"/"+day;
+    const group = grouped.get(key) ?? { fixtures:new Map(),rows:[] };
+    if (!group.fixtures.has(p.fixtureId)) group.fixtures.set(p.fixtureId,group.fixtures.size+1);
+    const row = [group.rows.length+1,group.fixtures.get(p.fixtureId),riskPicks.findIndex(item => item.outcome===p.selection),
+      p.probability,risk.conservative,1-risk.conservative,p.odds,risk.historicalSample,risk.sample,
+      risk.context?.home.frequency,risk.context?.away.frequency,risk.context?.direct.frequency];
+    group.rows.push(row);
+    grouped.set(key,group);
+    full.push({ probability:risk.conservative,won:p.won,at:p.at });
+    compact.push({ probability:reviewNumber(risk.conservative),won:p.won,at:p.at });
+    withoutContext.push({ probability:risk.baseline,won:p.won,at:p.at });
+  }
+  const payloads = [...grouped.values()].map(({rows}) => {
+    const values = rows.map(r => r.map(v => typeof v === "string" ? v : reviewNumber(v)));
+    return { verbose:JSON.stringify(rows.map(r => Object.fromEntries(reviewColumns.map((key,i) => [key,r[i] ?? null])))),
+      full:JSON.stringify({pc:reviewColumns,p:rows}), compact:JSON.stringify({pc:reviewColumns,p:values}),
+      reduced:JSON.stringify({pc:reviewColumns.slice(0,-3),p:values.map(r => r.slice(0,-3))}) };
+  });
+  console.log(JSON.stringify({ full:metrics(full),compact:metrics(compact),withoutContext:metrics(withoutContext),payloads }));
+} else console.log(JSON.stringify({ days: [...dates].sort(), fixtures: fixtures.size, contexts: contexts.size, eligible: metrics(all),
   retained: metrics(all.filter(p => p.retained)), reasons, verifiedOffers: metrics([...offers.values()]),
   highAtTwoOrFive: metrics([...offers.values()].filter(p => p.probability >= .9 && [2,5].includes(+p.odds))),
   baseline: replay("off"), proposed: replay("enforce"), providerCalls: 0, historicalCost: null }, null, 2));

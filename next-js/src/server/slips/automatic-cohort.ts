@@ -139,7 +139,8 @@ export async function warmBookmakerDiscovery(context: AutomaticContext) {
       }));
       checked += await checkpointDiscovery(database, day, target, fixtures, client.forTarget(target), false, now, true, { runId });
     }
-    console.info(JSON.stringify({ event: "automatic-discovery-warmup", day, country: target.country, checked, usage: client.totals }));
+    console.info(JSON.stringify({ event: "automatic-discovery-warmup", day, country: target.country, scope: countryPricingEnabled() ? "scheduled" : "run",
+      queued: rows.length, checked, usage: client.totals }));
   }
 }
 
@@ -235,7 +236,7 @@ export async function discoverPools(context: AutomaticContext, rejected?: Map<st
   await context.checkpoint?.();
   if (!hasTime()) for (const pool of pools) pool.stop ||= "deadline";
   for (const pool of pools) console.info(JSON.stringify({ event: "automatic-discovery", day, runId, country: pool.target.country,
-    fixtures: seen.size, supportedFixtures: pool.supportedFixtures.size, checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
+    scope: context.staged ? "accepted-forecasts" : "current-cohort", fixtures: seen.size, supportedFixtures: pool.supportedFixtures.size, checked: pool.checked, cacheHits: pool.hits, ...pool.counts, eligible: pool.selections.length,
     partialCoverage: pool.partialCoverage, reason: pool.stop || (pool.partialCoverage ? "partial" : "complete"), runUsage: client?.totals }));
   return pools.map(({ target, selections, partialCoverage, stop }) => ({ target, selections, partialCoverage: partialCoverage || !!stop }));
 }

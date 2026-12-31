@@ -1,4 +1,5 @@
 import "server-only";
+import { canUseAdvice } from "./ai-ledger.ts";
 import { inWorkerBand, workerBandSchema, type WorkerBand } from "../../domain/worker-settings.ts";
 import { allocationAllowed, lockAllocation } from "./worker-settings.ts";
 import { activeMappingVersion, workerSettingsEnabled } from "../risk/rollout.ts";
@@ -184,12 +185,13 @@ export async function reconcile(call: ProviderCall, request: BookingRequest, sli
 
 /** The fixture locks serialize overlapping scopes and schedule changes.
  * Claims omit price, slot, configuration and mapping version by design. */
-async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: BuiltSlip, id: string, deadline: number, recoveredCode?: string) {
+async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: BuiltSlip, id: string, deadline: number, recoveredCode?: string, aiRevision?: number) {
   const { day, band, target, runId, staged } = scope;
   return database.transaction(async tx => {
     const ids = slip.selections.map(p => p.fixtureId).sort(), country = target.country;
     // A short allocation mutex also serializes global/country and adjacent-day checks.
     await lockAllocation(tx);
+    if (aiRevision !== undefined && !await canUseAdvice(tx, aiRevision, country)) return "stale";
     await tx.$queryRaw(Prisma.sql`SELECT id FROM FootballFixture WHERE id IN (${Prisma.join(ids)}) ORDER BY id LOCK IN SHARE MODE`);
     const [clock] = await tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`;
     if (!clock || !bestSlipPublicationOpen(day, +clock.at) || +clock.at >= deadline) return "closed";
@@ -257,15 +259,15 @@ async function reserve(database: DatabaseRuntime, scope: BookingScope, slip: Bui
 }
 
 export async function bookCandidate(database: DatabaseRuntime, scope: BookingScope, slip: BuiltSlip,
-  call: ProviderCall, deadline: number, resume = false) {
+  call: ProviderCall, deadline: number, resume = false, aiRevision?: number) {
   const request = bookingRequest(scope, slip), { id } = request;
-  let status = await reserve(database, scope, slip, id, deadline);
+  let status = await reserve(database, scope, slip, id, deadline, undefined, aiRevision);
   if (status === "failed") {
     // Earlier parsers discarded some successful responses. Never POST a failed
     // identity again. Reclaim it only after history and native readback agree.
     try {
       const recovered = await reconcile(call, request, slip);
-      if (recovered) status = await reserve(database, scope, slip, id, deadline, recovered);
+      if (recovered) status = await reserve(database, scope, slip, id, deadline, recovered, aiRevision);
     } catch (error) {
       if (!(error instanceof ProviderStop) || !["book_failed", "inconclusive"].includes(error.reason)) throw error;
     }

@@ -15,7 +15,7 @@ The same policy screens new [official Best Picks](prediction-engine.md#official-
 records its original probabilities. An excluded market can still be browsed in
 Match Details or selected manually under the applicable access and pricing rules.
 
-Optional [AI review](../next-js/docs/slip-ai.md) receives only qualifying picks and cannot revise q, alter the safety margin or relax any configured ceiling.
+Optional [AI review](../next-js/docs/slip-ai.md) receives only qualifying picks and cannot revise q, alter the safety margin or relax any configured ceiling. Only the AI copy is rounded. Comparison audits bind the policy revision and both search outcomes to the same pre-kickoff evidence. The historical calibration and feature-size checks are documented in [the comparison protocol](../next-js/docs/slip-ai.md#comparison-and-rollout).
 
 ## Policy and editing
 

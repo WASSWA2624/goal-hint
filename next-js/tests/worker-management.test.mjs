@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { defaultRiskPolicy as policy, riskPicks } from "../src/domain/risk-policy.ts";
 import { assessPick, assessSlip, bucket } from "../src/domain/selection-risk.ts";
 import { defaultSlipAi, slipAiSchema, effectiveAi, nanoCost, billingPeriod } from "../src/domain/slip-ai.ts";
-import { checkedAdvice, parseReview, reviewBody } from "../src/server/slips/ai-review.ts";
+import { checkedAdvice, parseReview, reviewBody, requestGroup, groupedAdvice } from "../src/server/slips/ai-review.ts";
+import { scoreComparison, study } from "../scripts/slip-ai-study.mjs";
+import { budgetAllows, suspendedUntil } from "../src/server/slips/ai-ledger.ts";
 import { readRiskPolicy, slipRiskContext } from "../src/server/risk/risk-service.ts";
 import { summarizeMatch } from "../src/server/risk/match-context.ts";
 import { contextualScore } from "../src/domain/match-context.ts";
@@ -60,6 +62,139 @@ test("review snapshots omit private data, validate strict IDs, reject fabricated
   assert.throws(() => parseReview({...response,model:"other"},scope));
   assert.throws(() => reviewBody({...scope,picks:[{...a,bookingQuote:undefined}]}));
   assert.throws(() => reviewBody({...scope,picks:[{...a,probability:.5}]}));
+});
+function simulatedReview(overrides = {}) {
+  const picks = [pick(1,"1.60"),pick(2,"1.60")];
+  const scope = { settings: { ...defaultSlipAi, enabled: true }, picks, risk: slipRiskContext(policy,at),
+    rule, country: "UG", book: "betpawa", legLimit: 10, start };
+  const trace = [], settled = [], sent = [];
+  const info = { context: { day, now: () => at }, pool: { target, selections: picks }, configRevision: 4, policyRevision: 2,
+    workerRevision: 0, until: at + 10_000, trace };
+  const reply = (data = { rank:[2,1], reasons:["form","probability"], slips:[[1,2]] }) =>
+    Response.json({ model: defaultSlipAi.model, status: "completed", service_tier: "default",
+      output: [{ type:"message", content:[{ type:"output_text", text:JSON.stringify(data) }] }],
+      usage: { input_tokens:120, output_tokens:20, total_tokens:140,
+        input_tokens_details:{ cached_tokens:10,cache_write_tokens:10 },output_tokens_details:{reasoning_tokens:8} } });
+  const deps = { current: async () => true, verify: async () => true,
+    reserve: async () => ({ kind:"reserved" }), settle: async (...params) => { settled.push(params); return 1; },
+    send: async (_,options) => { sent.push(options.body); return reply(); }, ...overrides };
+  return { scope, info, deps, trace, settled, sent, reply, run: () => requestGroup(scope,info,"synthetic",deps) };
+}
+test("group dispatch rejects stale, foreign, disabled, unverified and over-budget work before transport", async () => {
+  for (const change of [s => s.country = "KE",s => s.book = "another",s => s.settings.enabled = false,
+    s => s.picks[0].bookingQuote.expiresAt = at,s => delete s.picks[0].bookingQuote,
+    s => s.picks[1].bookingQuote.targetId++,s => s.settings.maxInput = 128]) {
+    const fake = simulatedReview();
+    change(fake.scope);
+    assert.equal(await fake.run(),null);
+    assert.deepEqual(fake.sent,[]);
+  }
+  for (const kind of ["duplicate","circuit","budget","busy"]) {
+    const fake = simulatedReview({ reserve: async () => ({ kind }) });
+    assert.equal(await fake.run(),null);
+    assert.equal(fake.trace[0].outcome,kind);
+    assert.deepEqual(fake.sent,[]);
+  }
+  const fake = simulatedReview();
+  assert.deepEqual((await fake.run()).slips,[[1,2]]);
+  assert.equal(fake.trace[0].used.reasoning,8);
+  assert.equal(fake.trace[0].outcome,"accepted");
+  assert.equal(fake.sent.length,1);
+  const cached = simulatedReview({ reserve: async () => ({ kind:"cached",result:{rank:[1],slips:[]} }) });
+  assert.deepEqual((await cached.run()).rank,[1]);
+  assert.equal(cached.sent.length,0);
+});
+test("provider errors, invalid responses and late answers cannot alter local generation", async t => {
+  process.env.GOAL_HINT_COUNTRY_PRICING = "true";
+  t.after(() => { delete process.env.GOAL_HINT_COUNTRY_PRICING; });
+  for (const [status,state] of [[401,"authentication"],[404,"unsupported"],[429,"rate-limit"],[503,"transient"]]) {
+    const fake = simulatedReview({ send: async () => new Response(null,{status}) });
+    const advice = await groupedAdvice([fake.scope],fake.info,"synthetic",fake.deps);
+    assert.equal(fake.trace[0].outcome,state);
+    assert.equal(advice,undefined);
+    assert.deepEqual(generate(fake.scope.picks,1,rule,{advice}),generate(fake.scope.picks,1));
+  }
+  for (const body of [{ rank:[1],reasons:["invalid"],slips:[] }, {rank:[],slips:[[5]]},
+    {rank:[1,1],slips:[]},{rank:[],slips:[],odds:100},"malformed"]) {
+    const fake = simulatedReview();
+    fake.deps.send = async () => fake.reply(body);
+    assert.equal(await fake.run(),null);
+    assert.equal(fake.trace[0].outcome,"invalid");
+  }
+  const late = simulatedReview();
+  late.deps.send = async () => { late.deps.current = async () => false; return late.reply(); };
+  assert.equal(await late.run(),null);
+  assert.equal(late.trace[0].outcome,"late");
+  const abstain = simulatedReview();
+  abstain.deps.send = async () => abstain.reply({rank:[],slips:[],reasons:[]});
+  assert.deepEqual((await abstain.run()).slips,[]);
+  assert.equal(abstain.trace[0].outcome,"abstained");
+});
+test("timeout, live disable, bounded retry and partial concurrent group completion", async () => {
+  for (const state of ["timeout","late"]) {
+    const fake = simulatedReview();
+    fake.scope.settings.timeout = state === "timeout" ? 1 : 4;
+    fake.deps.send = async (_, {signal}) => {
+      if (state === "late") fake.deps.current = async () => false;
+      return new Promise((resolve,reject) => {
+        const timer = setTimeout(resolve,5000);
+        signal.addEventListener("abort",() => { clearTimeout(timer); reject(signal.reason); },{ once:true });
+      });
+    };
+    assert.equal(await fake.run(),null);
+    assert.equal(fake.trace[0].outcome,state);
+  }
+  const retry = simulatedReview();
+  retry.scope.settings.retries = 1;
+  let calls = 0;
+  retry.deps.send = async () => ++calls === 1 ? new Response(null,{status:503}) : retry.reply();
+  assert.ok(await retry.run());
+  assert.deepEqual(retry.trace.map(t => t.outcome),["transient","accepted"]);
+  assert.notEqual(retry.trace[0].id,retry.trace[1].id);
+  const fake = simulatedReview();
+  fake.scope.settings.concurrency = 2;
+  const second = { ...fake.scope, picks:[pick(3,"1.60"),pick(4,"1.60")] };
+  let active = 0, peak = 0;
+  fake.deps.send = async () => {
+    const order = ++active;
+    peak = Math.max(peak,active);
+    await new Promise(resolve => setTimeout(resolve,15));
+    active--;
+    return order === 1 ? fake.reply() : new Response(null,{status:500});
+  };
+  const merged = await groupedAdvice([fake.scope,second],fake.info,"synthetic",fake.deps);
+  assert.equal(peak,2);
+  assert.equal(merged.proposals.length,1);
+  assert.equal(merged.rank.size,2);
+});
+test("spend ceilings, cooldown, review-only and proposal-only stages stay independent", () => {
+  const spend = { daily: 3, monthly: 5, held: 10 };
+  for (const [daily,monthly,allowed] of [[null,null,true],[0,null,false],[null,0,false],[1,1,true]])
+    assert.equal(budgetAllows({daily,monthly},spend,1),allowed);
+  const error = { state:"timeout",finishedAt:new Date(at) };
+  assert.equal(suspendedUntil([error,error,error]),at+300000);
+  assert.equal(suspendedUntil([error,{...error,state:"accepted"},error]),0);
+  const { scope } = simulatedReview();
+  scope.settings.propose = false;
+  assert.equal(checkedAdvice({rank:[],slips:[[1,2]]},scope),null);
+  scope.settings.propose = true;
+  scope.settings.review = false;
+  assert.equal(checkedAdvice({rank:[1],slips:[]},scope),null);
+});
+test("paired evaluation includes losses, pending and zero coverage without claiming improvement",async () => {
+  const empty = await study({query: fn => fn({$queryRaw: () => [{at:new Date(at)}],selectionRiskAudit:{findMany:()=>[]}})});
+  assert.equal(empty.overall.pairs,0);
+  assert.equal(empty.overall.assisted.success,null);
+  const slip = { totalOdds:"2.10",selections:[pick(1)] };
+  const rows = [{band:"2-5",localMs:1,local:["won","lost","pending"].map(outcome => ({slip,outcome,
+    results:[{fixtureId:slip.selections[0].fixtureId,outcome:outcome==="won"?"correct":outcome==="lost"?"incorrect":"pending"}]}))},
+    {band:"2-5",localMs:2,local:[]}];
+  const metrics = scoreComparison(rows,"local");
+  assert.equal(metrics.success,.5);
+  assert.equal(metrics.coverage,.5);
+  assert.equal(metrics.graded,2);
+  assert.equal(metrics.unresolved,1);
+  assert.ok(metrics.brier > .4 && metrics.logLoss > 1);
 });
 test("AI settings keep master gates, reject unsupported choices and respect local day and month resets", () => {
   const settings = {...defaultSlipAi,review:false,countries:{ UG:{ enabled:true,review:true,model:"gpt-6-sol" } }};

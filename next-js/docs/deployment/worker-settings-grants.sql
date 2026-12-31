@@ -1,9 +1,11 @@
 -- Review against each environment after migration 20261230160000_worker_settings.
--- AI review uses a dedicated ledger. Web remains a read-only ledger client.
+-- AI review uses a dedicated ledger. Only owner reconciliation may settle outstanding ledger rows from the web.
 GRANT SELECT, INSERT ON ghprod_test.SlipAiRevision TO 'ghprod_test_web'@'localhost';
-GRANT SELECT ON ghprod_test.SlipAiRequest TO 'ghprod_test_web'@'localhost';
+GRANT SELECT (id,kind,assessedAt,details) ON ghprod_test.SelectionRiskAudit TO 'ghprod_test_web'@'localhost';
+GRANT SELECT, UPDATE (state,finishedAt,charged,tokenUsage) ON ghprod_test.SlipAiRequest TO 'ghprod_test_web'@'localhost';
 GRANT SELECT, INSERT ON ghprod_prod.SlipAiRevision TO 'ghprod_web'@'localhost';
-GRANT SELECT ON ghprod_prod.SlipAiRequest TO 'ghprod_web'@'localhost';
+GRANT SELECT (id,kind,assessedAt,details) ON ghprod_prod.SelectionRiskAudit TO 'ghprod_web'@'localhost';
+GRANT SELECT, UPDATE (state,finishedAt,charged,tokenUsage) ON ghprod_prod.SlipAiRequest TO 'ghprod_web'@'localhost';
 GRANT SELECT ON ghprod_prod.SlipAiRevision TO 'ghprod_slips_hourly'@'localhost';
 GRANT SELECT, INSERT, UPDATE (state,finishedAt,charged,tokenUsage,resultJson) ON ghprod_prod.SlipAiRequest TO 'ghprod_slips_hourly'@'localhost';
 -- Web users can see aggregate counts and simulate from stored picks. Keep private

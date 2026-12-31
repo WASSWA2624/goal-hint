@@ -20,6 +20,8 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/api/**", route => route.fulfill({ json: route.request().url().includes("/admin/slip-ai") ?
       { revision: 0, settings: defaultSlipAi, countries: ["UG"], groups: [], daily: 0, monthly: 0, held: 0,
+        summary: { reviews: 4, fallback: 2, assisted: 0, shadow: 2 },
+        pending: [{ id: "a".repeat(64), country: "UG", model: "gpt-6-luna", state: "timeout", createdAt: 1798750800000, reserved: 200000 }],
         credential: false, ready: true, window: { nextDay: 1798750800000, nextMonth: 1798750800000 } } :
       route.request().url().includes("/admin/risk")
       ? { revision: 0, policy: defaultRiskPolicy, competitions: [], mode: "shadow" } : route.request().url().includes("/admin/workers") ?
@@ -77,6 +79,12 @@ try {
         await page.getByText("Processing and prompt", { exact:true }).click();
         await page.getByText("Processing and prompt", { exact:true }).evaluate(el => el.scrollIntoView({block:"start"}));
         await capture("ai-prompt");
+        const billing = page.getByText("Reconcile provider usage", { exact: true });
+        await billing.click();
+        await page.getByLabel("Outstanding request", { exact: true }).selectOption("a".repeat(64));
+        await billing.evaluate(el => el.scrollIntoView({block:"start"}));
+        await capture("ai-billing");
+        assert.equal(await page.getByRole("button", { name: "Reconcile usage" }).isDisabled(), true);
         const region = page.locator("[data-ai-settings] select").first();
         await region.selectOption("UG");
         await page.locator("[data-ai-settings] select").nth(1).selectOption("gpt-6-sol");

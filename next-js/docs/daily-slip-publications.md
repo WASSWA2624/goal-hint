@@ -112,6 +112,10 @@ Preparation recorded 21 discovery failures. Fourteen processing attempts failed 
 
 At 06:49 Kampala, 51 stored fixtures included one finished, one postponed and one inside the kickoff buffer. The first scan checked 33 of the other 48 because it required a linked forecast. The country pricing warm-up now checks the remaining scheduled fixtures independently of forecast readiness. The owner requested same-day recovery. The dated Uganda worker permits discovery, stored preview and verified apply until midnight on 31 December. Retain the publisher lock, original batch, budgets, 30-minute lead and risk checks. Deploy the date-aware reader before publishing. No future schedule changes are implied.
 
+The corrected 06:59 pass observed the other 15 fixtures and refreshed the 33 forecast fixtures. It confirmed exact supported prices on 22 of 48 fixtures overall and 21 of the 33 forecast fixtures. Twenty-seven picks on 14 fixtures across seven competitions passed individual checks. Exhaustive enumeration of the independent combinations gave a maximum of 1.7101 before cumulative risk checks and 1.4101 after them. The owner retained the 2.00 minimum.
+
+Six one-shot systemd timers on the production host run as the publisher account on 31 December only, at 07:30, 10:30, 13:00, 15:30, 19:00 and 22:00 Kampala time. They use the private dated recovery script, publisher lock, release `54969c02` and the existing budget. Each runs discovery and preview. Apply runs only when preview has a planned slip. The success marker stops further runs after a publication. These timers are transient and do not survive a server restart. Inspect `systemctl list-timers 'goalhint-20261231-*'` and the private recovery logs. No recurring cron entry was added.
+
 ## Same-day publication recovery
 
 With batch mode enabled, use `--recover-day YYYY-MM-DD` on the private launcher

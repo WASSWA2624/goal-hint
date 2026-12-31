@@ -3,7 +3,7 @@ import { type SettingsRevision, activeWorkerSettings, capacityFor, capacityLedge
 import { workerBandFor, sharedFixtures } from "../../domain/worker-settings.ts";
 import type { AutomaticSearchOptions } from "../../domain/automatic-slip-selector.ts";
 import { aiRevision } from "./ai-ledger.ts";
-import { currentReview, reviewQueue, type Advice } from "./ai-review.ts";
+import { currentReview, reviewQueue, instructions, type Advice, type ReviewTrace } from "./ai-review.ts";
 import { effectiveAi } from "../../domain/slip-ai.ts";
 import { countryPricingEnabled, activeMappingVersion } from "../risk/rollout.ts";
 import { auditRisk, readRiskPolicy, scheduledRisk, type SlipRisk } from "../risk/risk-service.ts";
@@ -183,8 +183,10 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
   const settings = active?.settings;
   const ledger = active ? await database.query(tx => capacityLedger(tx, new Date(day))) : [];
   const prior = settings && settings.overlap !== null ? [...(await database.query(tx => dayClaims(tx, new Date(day)))).values()] : [];
-  const assistance = new Map<typeof queues[number], { advice: Advice; current: () => Promise<boolean> }>();
-  const reviewAudit: { country: string; band: string; revision: number; model: string; mode: string; source: string }[] = [];
+  const assistance = new Map<typeof queues[number], { advice: Advice; revision: number; current: () => Promise<boolean> }>();
+  type ReviewAudit = { country: string; band: string; revision: number; model: string; mode: string; source: string;
+    prompt: string; reviewMs: number; trace: ReviewTrace[]; reason: string; receipts: { slip: string; source: string; status: string }[] };
+  const reviewAudit = new Map<typeof queues[number], ReviewAudit>();
   const reviewed = new Set<typeof queues[number]>();
   const reviewUntil = Math.min(deadline - 60_000, assessedAt + 30_000);
   const orderedBands = [...automaticBestSlipOddsBands];
@@ -238,6 +240,7 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
           pool.selections = pool.selections.filter(pick => !exhausted(pick) && risk.assess(pick).eligible);
           const available = settings && capacityFor(settings, ledger, stats.band, target.country, runId);
           if (available && !available.remaining) { stats.reason = draft ? available.binding + "-limit" : "band-limit"; continue; }
+          let comparison: Advice | undefined, capture = false;
           if (client && active && settings && countryPricingEnabled() && pool.selections.length &&
             !reviewed.has(queue) && now() < reviewUntil && !context.signal?.aborted) {
             reviewed.add(queue);
@@ -245,22 +248,59 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
               const ai = await database.query(tx => aiRevision(tx));
               const resolved = effectiveAi(ai.settings, target.country);
               if (resolved.enabled) {
+                const audit: ReviewAudit = { country: target.country, band: stats.band, revision: ai.revision, model: resolved.model,
+                  mode: resolved.mode, prompt: evidenceFingerprint([instructions,resolved.prompt]), reviewMs: 0, trace: [], receipts: [], source: "local-fallback",
+                  reason: resolved.processing === "batch" ? "batch-deadline" : !(resolved.review || resolved.propose) ? "stages-off" : "unavailable" };
+                reviewAudit.set(queue, audit);
+                capture = true;
                 const info = { context, pool, policyRevision: revision, workerRevision: active.revision,
-                  configRevision: ai.revision, until: reviewUntil };
+                  configRevision: ai.revision, until: reviewUntil, trace: audit.trace };
+                const reviewStarted = performance.now();
                 const advice = await reviewQueue(info, risk, workerBandFor(settings,stats.band)!,resolved);
-                reviewAudit.push({ country: target.country, band: stats.band, revision: ai.revision, model: resolved.model, mode: resolved.mode,
-                  source: advice ? "ai-assisted" : resolved.mode === "shadow" ? "local-shadow" : "local-fallback" });
-                if (advice && await currentReview(info))
-                  assistance.set(queue,{ advice, current: () => currentReview({ ...info, until: deadline }).catch(() => false) });
+                audit.reviewMs = performance.now() - reviewStarted;
+                audit.reason = audit.trace.at(-1)?.outcome ?? audit.reason;
+                if (advice && await currentReview(info)) {
+                  comparison = advice;
+                  audit.source = resolved.mode === "assist" ? "ai-assisted" : "local-shadow";
+                  if (resolved.mode === "assist") assistance.set(queue, { advice, revision: ai.revision,
+                    current: () => currentReview({ ...info, until: deadline }).catch(() => false) });
+                } else if (advice) audit.reason = "superseded";
+                else if (audit.reason === "abstained") audit.source = "local-abstention";
               }
             } catch {
               console.warn(JSON.stringify({ event: "slip-ai-local-fallback", day, country: target.country, band: stats.band }));
             }
           }
-          const chunk = automaticChunk(day, stats.band, now(), pool, excluded, hasTime,
-            Math.min(remaining, available?.remaining ?? Infinity), context.retrySearch, risk, settings ? {
-              advice: assistance.get(queue)?.advice, band: workerBandFor(settings, stats.band)!, tolerance: settings.tolerance, overlap: settings.overlap, prior,
+          const asOf = now(), limit = Math.min(remaining, available?.remaining ?? Infinity);
+          const choose = (advice?: Advice, testing = false) => automaticChunk(day, stats.band, asOf, pool, excluded,
+            testing ? () => hasTime() && now() < reviewUntil : hasTime, limit, context.retrySearch, risk, settings ? {
+              advice, band: workerBandFor(settings, stats.band)!, tolerance: settings.tolerance, overlap: settings.overlap, prior,
             } : {});
+          const applied = assistance.get(queue)?.advice;
+          const started = performance.now();
+          const chunk = choose(applied);
+          const elapsed = performance.now() - started;
+          const audit = reviewAudit.get(queue);
+          if (capture && audit && settings && now() < reviewUntil) {
+            try {
+              // Only the primary chunk enters the publication queue. Compare the same
+              // candidates and capacity before any claims or exclusions are changed.
+              const before = performance.now();
+              const other = comparison ? choose(applied ? undefined : comparison, true) : chunk;
+              const otherMs = comparison ? performance.now() - before : elapsed;
+              if (now() < reviewUntil) {
+                const local = applied ? other : chunk, assisted = applied ? chunk : other;
+                const identity = evidenceFingerprint({ day, target, band: stats.band, limit: Math.min(limit,pool.selections.length),
+                  revision, worker: active!.revision, ai: audit.revision, prior, excluded: [...excluded],
+                  picks: pool.selections.map(p => [p.fixtureId,p.selection,p.forecast?.revisionId,p.bookingQuote]) });
+                await database.query(tx => auditRisk(tx, "slip-ai", identity, revision, asOf, {
+                  ...audit, day, runId, worker: active!.revision, candidates: pool.selections.length,
+                  local: local.slips, assisted: assisted.slips, limited: local.limited || assisted.limited,
+                  localMs: applied ? otherMs : elapsed, assistedMs: applied ? elapsed : otherMs,
+                }));
+              }
+            } catch { console.warn(JSON.stringify({ event: "slip-ai-comparison-unavailable", day, band: stats.band })); }
+          }
           proposals.push(...chunk.slips);
           stats.searchLimited ||= chunk.limited;
         }
@@ -306,7 +346,16 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
             proposals.length = 0;
             continue;
           }
-          const result = await book(database, scope, slip, client.forTarget(target, callDeadline), deadline, !!saved);
+          const record = reviewAudit.get(queue);
+          const receipt = { slip: evidenceFingerprint(slip.id), source: saved ? "recovery" : review ? "ai-assisted" : "local", status: "attempt" };
+          record?.receipts.push(receipt);
+          const result = await book(database, scope, slip, client.forTarget(target, callDeadline), deadline, !!saved, review ? review.revision : undefined);
+          receipt.status = result.status;
+          if (review && result.status === "stale" && !await review.current()) {
+            assistance.delete(queue);
+            proposals.length = 0;
+            continue;
+          }
           if (result.status === "verified" || result.status === "pending") consume();
           if (result.status === "verified") {
             queue.consecutiveFailures = 0;
@@ -317,9 +366,10 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
               stats.reason = "review-superseded";
               continue;
             }
-            const written = await append({ day, oddsBand: stats.band, hourAt: bestSlipPublicationHour(now()).hourAt, slip,
+            const written = await append({ ...(review && { aiRevision: review.revision }), day, oddsBand: stats.band, hourAt: bestSlipPublicationHour(now()).hourAt, slip,
               verifyPublicOdds, searchLimited: stats.searchLimited, partialCoverage: pool.partialCoverage, commitBefore: deadline,
               booking: { ...(scope.settings && { settings: scope.settings }), target, requestId: result.id, runId: scope.runId, staged: scope.staged, verifiedAt: +row.verifiedAt } });
+            receipt.status = written.status;
             stats.published += written.appended;
             if (written.appended) capacity.set(stats.band, remaining - written.appended);
             if (written.status === "already-published") publishedBefore.add(stats.band);
@@ -352,7 +402,7 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
       }
     }
   }
-  if (!preview) await database.query(tx => auditRisk(tx, "scheduled", runId, revision, assessedAt, { ...risk.report([]), ...(reviewAudit.length && { reviewAudit }) }));
+  if (!preview) await database.query(tx => auditRisk(tx, "scheduled", runId, revision, assessedAt, { ...risk.report([]), ...(reviewAudit.size && { reviewAudit: [...reviewAudit.values()] }) }));
   const reports = queues.map(({ stats }) => ({ ...stats, reason: stats.reason || "deadline" }));
   draft?.report(risk.report([]).rejected, reports);
   if (client) for (const stats of reports) console.info(JSON.stringify({ event: "automatic-publication", day, runId, ...stats, runUsage: client.totals }));

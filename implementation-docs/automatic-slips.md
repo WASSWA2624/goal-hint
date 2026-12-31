@@ -12,7 +12,11 @@ With `GOAL_HINT_WORKER_SETTINGS=true`, [publication](../next-js/src/server/slips
 
 ### Optional AI assistance
 
-With both regional pricing and saved settings active, the publisher can submit locally qualified candidates to a separate [AI review](../next-js/docs/slip-ai.md). Grouped requests use a server credential, country-scoped snapshot digest, ledger reservation and time limit. Shadow proposals remain outside the allocator. Approved assistance can add candidates and break ties within the local search. The ordinary booking and publication checks still apply. Missing credentials, oversized groups, stale revisions and unresolved responses keep the generator local.
+With both regional pricing and saved settings active, the publisher can submit locally qualified candidates to a separate [AI review](../next-js/docs/slip-ai.md). Grouped requests use a server credential, country-scoped snapshot digest, ledger reservation and time limit. Shadow compares local and assisted searches on identical pre-claim inputs. Only local proposals can enter booking in shadow. Private paired snapshots support [retrospective grading](../next-js/scripts/slip-ai-study.mjs). Settings and budget are checked again inside the reservation and append locks. Approved assistance can add candidates and break ties within the local search. The ordinary booking and publication checks still apply. Missing credentials, oversized groups, stale revisions and unresolved responses keep the generator local.
+
+### 31 December recovery
+
+The [incident record](../next-js/docs/daily-slip-publications.md#31-december-discovery-recovery) distinguishes the scheduled warm-up from the 33 accepted forecast records. The 2.00 floor, settlement checks and risk policies remain unchanged. No forced publication is allowed. One-time Uganda retries stop following a successful publication and expire at the end of 31 December.
 
 ## Current source and earlier releases
 

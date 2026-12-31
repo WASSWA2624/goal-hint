@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { defaultSlipAi, effectiveAi, maxCharge, slipAiEfforts, slipAiModelIds, slipAiModels,
-  slipAiSchema, type SlipAiSettings } from "@/domain/slip-ai";
+  reviewInstructions, reconcileSchema, slipAiSchema, type SlipAiSettings } from "@/domain/slip-ai";
 import { AppLoading } from "@/components/navigation/navigation-progress";
 import { ActionButton, FieldBlock, postAdmin, replyMessage } from "./admin-form";
 import { PanelBody, Drawer } from "./desk-styles";
@@ -12,6 +12,9 @@ import { readAdminSnapshot } from "./use-admin-refresh";
 const endpoint = "/api/admin/slip-ai";
 type View = { settings: SlipAiSettings; revision: number; previous: SlipAiSettings | null; countries: string[];
   daily: number; monthly: number; held: number; credential: boolean; ready: boolean;
+  pending?: { id: string; country: string; model: string; createdAt: number; reserved: number; state: string }[];
+  breakers?: Record<string,number>;
+  summary?: { reviews: number; fallback: number; shadow: number; assisted: number };
   window: { nextDay: number; nextMonth: number };
   groups: { country: string; model: string; stage: string; state: string; requests: number; input: number; cached: number;
     writes: number; output: number; reasoning: number; estimated: number; monthly: number }[] };
@@ -25,6 +28,7 @@ export function SlipAiEditor() {
   const [country,setCountry] = useState("");
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
+  const [statement,setStatement] = useState<Record<string,string>>({});
   const [confirmUnlimited,setUnlimited] = useState(false);
   const [approveAssist,setApproval] = useState(false);
   useEffect(() => {
@@ -32,7 +36,13 @@ export function SlipAiEditor() {
     void readAdminSnapshot<View>(endpoint).then(value => {
       if (mounted) { setView(value); setDraft(value.settings); }
     }).catch(() => { if (mounted) setMessage("Could not read AI settings."); });
-    return () => { mounted = false; };
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      void readAdminSnapshot<View>(endpoint).then(value => {
+        if (mounted) setView(old => old?.revision === value.revision ? value : old);
+      }).catch(() => {});
+    }, 60_000);
+    return () => { mounted = false; clearInterval(timer); };
   },[]);
   if (!view) return <PanelBody aria-busy={!message}><AppLoading active={!message} />{message}</PanelBody>;
   const update = (change: Partial<SlipAiSettings>) => {
@@ -46,6 +56,12 @@ export function SlipAiEditor() {
     update({ countries: { ...draft.countries, [country]: { ...local,...change } } }) : update(change);
   const validation = slipAiSchema.safeParse(draft);
   const prices = slipAiModels[shown.model];
+  const resolved = effectiveAi(draft,country);
+  const pausedUntil = view.breakers?.[shown.model] ?? 0;
+  const errors = view.groups.reduce((sum,g) => sum + (["accepted","pending","cancelled","reconciled"].includes(g.state) ? 0 : g.requests),0);
+  const usageKeys = ["input","cached","write","output","reasoning"];
+  const reconciliation = reconcileSchema.safeParse({ id: statement.id, reference: statement.reference,
+    confirmed: statement.confirmed === "yes", usage: Object.fromEntries(usageKeys.map(k => [k, statement[k] ? Number(statement[k]) : undefined])) });
   const confirm = draft.enabled && (draft.daily === null || draft.monthly === null);
   const approve = draft.enabled && draft.mode === "assist";
   const date = (time: number) => new Date(time).toLocaleString("en-GB",{ timeZone: view.settings.timezone });
@@ -55,10 +71,24 @@ export function SlipAiEditor() {
   const cap = (label: string, name: "daily"|"monthly") => <FieldBlock label={label}>
     <input type="number" disabled={busy} min={0} step="0.01" value={shown[name] === null ? "" : shown[name] / 100}
       onChange={e => override({ [name]: capValue(e.target.value) })} /></FieldBlock>;
+  async function reconcile() {
+    if (busy || !reconciliation.success) return;
+    setBusy(true);
+    try {
+      const response = await postAdmin(endpoint, { reconcile: reconciliation.data });
+      setMessage(replyMessage(response,"Check the provider statement."));
+      if (response.ok) {
+        setStatement({});
+        const refreshed = await readAdminSnapshot<View>(endpoint);
+        if (refreshed.revision === view?.revision) setView(refreshed);
+      }
+    } catch { setMessage("Refresh usage before trying again."); }
+    finally { setBusy(false); }
+  }
   async function submit(test: boolean) {
     if (busy || !view || !validation.success) return;
     setBusy(true);
-    const response = await postAdmin(endpoint, { revision: view.revision, settings: validation.data, confirmUnlimited, approveAssist, test });
+    const response = await postAdmin(endpoint, { revision: view.revision, settings: validation.data, confirmUnlimited, approveAssist, test, ...(test && country && { country }) });
     if (test || !response.ok) setMessage(replyMessage(response,"Request unavailable."));
     else {
       setView({ ...view, previous: view.settings, revision: Number(response.body.revision), settings: validation.data });
@@ -114,7 +144,12 @@ export function SlipAiEditor() {
     </div></Drawer>}
     {draft.processing === "batch" && <SettingsHint>The 24-hour window exceeds the publication deadline. The worker will use local generation.</SettingsHint>}
     <h2>Configuration preview</h2>
-    {validation.success ? <SettingsHint>{effectiveAi(draft,country).enabled && draft.processing === "grouped" && view.credential && view.ready ?
+    <Drawer $plain><summary>Effective instructions</summary><div>
+      <SettingsHint>{reviewInstructions}</SettingsHint><SettingsHint>{draft.prompt}</SettingsHint>
+    </div></Drawer>
+    {pausedUntil > 0 && <SettingsHint>Requests paused until {date(pausedUntil)} after provider failures.</SettingsHint>}
+    {validation.success ? <SettingsHint>{resolved.enabled && (resolved.review || resolved.propose) && pausedUntil === 0 &&
+      shown.daily !== 0 && shown.monthly !== 0 && draft.daily !== 0 && draft.monthly !== 0 && draft.processing === "grouped" && view.credential && view.ready ?
       draft.mode : "Local only"} · Maximum reservation {money(maxCharge(shown))} per request. Shadow requests also use credits.</SettingsHint>
       : <SettingsHint role="alert">{validation.error.issues[0]?.message}</SettingsHint>}
     {confirm && <label><input type="checkbox" checked={confirmUnlimited} onChange={e => setUnlimited(e.target.checked)} /> Confirm periods with no cap</label>}
@@ -132,6 +167,26 @@ export function SlipAiEditor() {
     <SettingsHint>Today {money(view.daily)} · {remaining(view.settings.daily,view.daily+view.held)} remaining · Resets {date(view.window.nextDay)}
       <br />Month {money(view.monthly)} · {remaining(view.settings.monthly,view.monthly+view.held)} remaining · Resets {date(view.window.nextMonth)}
       <br />Outstanding reservations {money(view.held)}</SettingsHint>
+    {view.summary && <SettingsHint>Last 100 scheduled audits · {view.summary.reviews} reviews · {view.summary.fallback} local fallbacks · {view.summary.shadow} shadow · {view.summary.assisted} assisted
+      <br />Request errors this month {errors}</SettingsHint>}
+    {!!view.pending?.length && <Drawer $plain><summary>Reconcile provider usage</summary><div>
+      <SettingsHint>Match the client request ID to your provider statement. Enter confirmed totals, including zeros. Never enter API keys.</SettingsHint>
+      <FieldBlock label="Outstanding request"><select disabled={busy} value={statement.id ?? ""}
+        onChange={e => setStatement({ id: e.target.value })}>
+        <option value="">Choose a request</option>
+        {view.pending.map(p => <option key={p.id} value={p.id}>{p.country} · {date(p.createdAt)} · {p.id.slice(0,8)}</option>)}
+      </select></FieldBlock>
+      {statement.id && <FieldBlock label="Client request ID"><input readOnly value={statement.id} /></FieldBlock>}
+      <FieldBlock label="Statement reference"><input value={statement.reference ?? ""} disabled={busy} maxLength={64}
+        onChange={e => setStatement({ ...statement, reference: e.target.value, confirmed: "" })} /></FieldBlock>
+      <TwoUp>{usageKeys.map((key,i) => <FieldBlock key={key} label={["Input tokens","Cached input","Cache writes","Output tokens","Reasoning tokens"][i]!}>
+        <input type="number" disabled={busy} min={0} value={statement[key] ?? ""}
+          onChange={e => setStatement({ ...statement, [key]: e.target.value, confirmed: "" })} />
+      </FieldBlock>)}</TwoUp>
+      <label><input type="checkbox" disabled={busy} checked={statement.confirmed === "yes"}
+        onChange={e => setStatement({ ...statement, confirmed: e.target.checked ? "yes" : "" })} /> I verified this usage with the provider</label>
+      <ActionButton type="button" disabled={busy || !reconciliation.success} onClick={reconcile}>Reconcile usage</ActionButton>
+    </div></Drawer>}
     {view.groups.map(g => <SettingsHint key={[g.country,g.model,g.stage,g.state].join("/")}>
       {g.country} · {g.model} · {g.stage} · {g.requests} {g.state} · {money(g.monthly)} of {money(g.estimated)} reserved
       <br />Input {g.input} · Cached {g.cached} · Writes {g.writes} · Output {g.output} including {g.reasoning} reasoning

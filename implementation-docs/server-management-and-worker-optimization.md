@@ -2,7 +2,7 @@
 
 ## Optional AI settings
 
-[AI configuration](../next-js/docs/slip-ai.md) controls grouped review and proposal stages, verified model choices, prompt, limits, billing calendar and country overrides. The publisher reloads revisions at dispatch boundaries. This integration uses a separate disabled-by-default key and usage ledger. It adds no new cron schedule and makes no retrieval calls. Provider Batch is incompatible with the active deadline.
+[AI configuration](../next-js/docs/slip-ai.md) controls grouped review and proposal stages, verified model choices, prompt, limits, billing calendar and country overrides. The publisher reloads revisions at dispatch boundaries. This integration uses a separate disabled-by-default key and usage ledger. It adds no new cron schedule and makes no retrieval calls. Provider Batch is incompatible with the active deadline. The dashboard reports request usage, recent local fallback and per-model pauses. Owners may settle held amounts once against a confirmed provider statement. Group concurrency is bounded locally and across publishers by the locked ledger. Settings changes invalidate in-flight work. The provider connection is aborted on disable where possible. See [review controls and rollback](../next-js/docs/slip-ai.md).
 
 ## Worker management
 

@@ -52,6 +52,35 @@ export async function aiUsage(tx: Tx, zone: string, at = Date.now()) {
   return { window, groups, ...total(), total };
 }
 
+// Persist the breaker in the request ledger so retries, concurrent countries and
+// restarted publishers see the same failures. One accepted response clears a streak.
+const cooldownMs = 5 * 60_000;
+export function suspendedUntil(attempts: readonly { state: string; finishedAt: Date }[]) {
+  const last = attempts[0];
+  if (!last) return 0;
+  if (["authentication","unsupported"].includes(last.state) || attempts.length >= 3 &&
+      attempts.slice(0,3).every(a => ["timeout","unavailable","rate-limit","invalid","transient","rejected"].includes(a.state)))
+    return +last.finishedAt + cooldownMs;
+  return 0;
+}
+
+export async function breakerUntil(tx: Tx, model: string, at = Date.now()) {
+  const attempts = await tx.$queryRaw<{ state: string; finishedAt: Date }[]>`
+    SELECT state,finishedAt FROM SlipAiRequest WHERE model=${model} AND finishedAt>=${new Date(at - cooldownMs)}
+      AND state NOT IN ('cancelled','late','reconciled') ORDER BY finishedAt DESC,id DESC LIMIT 3`;
+  return suspendedUntil(attempts);
+}
+
+export async function canUseAdvice(tx: Tx, revision: number, country: string) {
+  const active = await aiRevision(tx);
+  if (active.revision !== revision) return false;
+  const settings = effectiveAi(active.settings, country);
+  if (!settings.enabled || settings.mode !== "assist" || !(settings.review || settings.propose)) return false;
+  const usage = await aiUsage(tx, settings.timezone), limit = settings.countries[country];
+  return budgetAllows(settings, usage, 0) && (!limit || budgetAllows({
+    daily: limit.daily ?? null, monthly: limit.monthly ?? null }, usage.total(country), 0));
+}
+
 export async function reserveReview(db: DatabaseRuntime, request: {
   id: string; snapshot: string; country: string; revision: number; stage: string; deadline: number;
 }) {
@@ -64,8 +93,10 @@ export async function reserveReview(db: DatabaseRuntime, request: {
       settings.processing !== "grouped" || Date.now() >= deadline) return { kind: "disabled" } as const;
     const [prior] = await tx.$queryRaw<{ state: string; resultJson: unknown }[]>`
       SELECT state,resultJson FROM SlipAiRequest WHERE id=${id}`;
-    if (prior) return prior.state === "accepted" ? { kind: "cached", result: decode(prior.resultJson) } as const :
-      { kind: "duplicate" } as const;
+    if (prior) return (prior.state === "accepted" || prior.state === "reconciled" && prior.resultJson != null) ?
+      { kind: "cached", result: decode(prior.resultJson) } as const :
+      { kind: prior.state === "transient" || prior.state === "rate-limit" ? "retry" : "duplicate" } as const;
+    if (await breakerUntil(tx, settings.model) > Date.now()) return { kind: "circuit" } as const;
     // A crashed dispatcher cannot release money without billing evidence.
     // Retire only its concurrency slot once the maximum request time has passed.
     await tx.$executeRaw`UPDATE SlipAiRequest SET state='unavailable',finishedAt=UTC_TIMESTAMP(3)
@@ -83,10 +114,39 @@ export async function reserveReview(db: DatabaseRuntime, request: {
 
 // Unknown billing retains the full reservation across calendar boundaries.
 export async function settleReview(db: DatabaseRuntime, id: string, settings: SlipAiSettings,
-  state: "accepted"|"invalid"|"late"|"unavailable"|"cancelled"|"rejected"|"transient",
+  state: "accepted"|"invalid"|"late"|"unavailable"|"cancelled"|"rejected"|"transient"|"rate-limit"|"timeout"|"authentication"|"unsupported",
   usage?: TokenUsage, result?: unknown) {
-  const charged = usage ? nanoCost(settings.model, usage) : state === "cancelled" || state === "rejected" ? 0 : null;
-  await db.query(tx => tx.$executeRaw`UPDATE SlipAiRequest SET state=${state},charged=${charged},
+  const charged = usage ? nanoCost(settings.model, usage) : ["cancelled","rejected","rate-limit","authentication","unsupported"].includes(state) ? 0 : null;
+  return db.query(tx => tx.$executeRaw`UPDATE SlipAiRequest SET state=${state},charged=${charged},
     tokenUsage=${usage ? JSON.stringify(usage) : null},resultJson=${result ? JSON.stringify(result) : null},
     finishedAt=UTC_TIMESTAMP(3) WHERE id=${id} AND state='pending'`);
+}
+
+export async function pendingBilling(tx: Tx) {
+  const rows = await tx.$queryRaw<{ id: string; country: string; model: string; state: string; createdAt: Date; reserved: bigint }[]>`
+    SELECT id,country,model,state,createdAt,reserved FROM SlipAiRequest
+    WHERE charged IS NULL AND (state<>'pending' OR createdAt<DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 2 MINUTE))
+    ORDER BY createdAt,id LIMIT 30`;
+  return rows.map(row => ({ ...row, createdAt: +row.createdAt, reserved: Number(row.reserved) }));
+}
+
+// Use the provider statement and our client request ID, never guessed usage.
+// The update and owner audit commit together. No request can be reconciled twice.
+export async function reconcileBilling(tx: Tx, actor: string, item: {
+  id: string; usage: TokenUsage; reference: string;
+}) {
+  await lockWorkerSettings(tx);
+  const [row] = await tx.$queryRaw<{ model: SlipAiSettings["model"]; reserved: bigint; state: string }[]>`
+    SELECT model,reserved,state FROM SlipAiRequest WHERE id=${item.id} AND charged IS NULL
+      AND (state<>'pending' OR createdAt<DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 2 MINUTE)) FOR UPDATE`;
+  if (!row) return false;
+  const charged = nanoCost(row.model,item.usage);
+  const changed = await tx.$executeRaw`UPDATE SlipAiRequest SET charged=${charged},state='reconciled',
+    tokenUsage=${JSON.stringify(item.usage)},finishedAt=COALESCE(finishedAt,UTC_TIMESTAMP(3))
+    WHERE id=${item.id} AND charged IS NULL`;
+  if (changed !== 1) return false;
+  await tx.ownerAuditEvent.create({ data: { actor, action: "slip-ai-reconciled", at: new Date(), targetType: "slip-ai",
+    targetId: item.id, details: { reference: item.reference, prior: row.state, reserved: Number(row.reserved),
+      usage: item.usage, charged } } });
+  return true;
 }

@@ -1,5 +1,9 @@
 # Deployment and version control
 
+## 31 December discovery repair
+
+Both web environments verified `cce71a19`, Next build `Oqp_ZGkQ--4_Ocf3PYqoU`, SHA-256 `d85994e563589cacdf36a7d2689479453497cd802b692466a06ffb3aeed30d29` with 120 migrations and no Chrome page errors. The dated publisher used `54969c02` for the wider discovery pass under the existing lock and credit limits. The production web reader accepts verified same-day recovery through 31 December. AI remains disabled. The owner usage reconciliation code needs narrowly scoped ledger updates and scheduled audit reads as described in [the grants file](../next-js/docs/deployment/worker-settings-grants.sql). Existing hosted web profiles have the necessary rights.
+
 ## 30 December contextual risk and worker settings release
 
 Staging and production verified web commit `1a18941a63109cf96b31bebd37d7d9d5d58f92d6` and Next build `iBWqkMmc9gFoAK7qzhh5K` from the same 57,526,390-byte ZIP with SHA-256 `c1d6fa5d15cc918ec9f4ef8a915c15f497ceda54fe2ee8cbeb1c0c9e09222381`. Both ledgers verified 120 completed migrations. The additive `20261230160000_worker_settings` migration created a coordination row, settings history and bookmaker observations. The separate `20261230163000_slip_ai` migration added empty configuration and usage tables. Schema and policy backups preceded both migrations. Production retained risk revision 4. Staging continued to use code defaults.
