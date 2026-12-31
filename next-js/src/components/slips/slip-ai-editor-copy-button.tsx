@@ -29,6 +29,7 @@ const Choice = styled.button`
   small { color: ${({ theme }) => theme.color.mutedText}; font-size: var(--gh-font-caption); }
 `;
 const CopyAction = styled(Button)`
+  border: var(--gh-stroke-thin) solid currentColor;
   > [data-copy-slip-icon] { display: none; }
   ${media.belowDesktop} {
     &[data-compact-mobile] {

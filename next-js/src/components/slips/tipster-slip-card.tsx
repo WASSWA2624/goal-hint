@@ -79,7 +79,7 @@ const TipsterIdentity = styled.strong`
   font-size: ${({ theme }) => theme.typography.scale.body}; white-space: nowrap; line-height: var(--gh-leading-label);
   ${media.desktop} { font-size: inherit; }
   svg { flex: none; }
-  [data-tipster-code] { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+  [data-tipster-code] { flex: 0 0 auto; white-space: nowrap; }
   [data-tipster-id-separator] { flex: none; }
   [data-tipster-nickname] {
     display: block; flex: 1 1 auto; min-inline-size: 0; max-inline-size: 100%;
@@ -92,6 +92,9 @@ const Performance = styled.div`
   > span { display: inline-flex; gap: var(--gh-spacing-0_5); align-items: center; }
   svg { inline-size: var(--gh-font-caption); block-size: var(--gh-font-caption); }
 `;
+const BookingAction = styled(Button)`
+  border: var(--gh-stroke-thin) solid currentColor;
+`;
 const ActionPair = styled.div`
   display: flex; align-items: center; justify-content: flex-end; gap: var(--gh-spacing-1);
   flex: 1 1 auto; min-inline-size: 0;
@@ -102,7 +105,6 @@ const ActionPair = styled.div`
   &[data-wide-booking] > [data-goal-hint-code-action] { padding: 0; }
   &[data-wide-booking] > [data-slip-ai-copy] { flex: 1 1 0; min-inline-size: max-content; }
   &[data-wide-booking] > button, &[data-wide-booking] > [data-goal-hint-code-action] > button { padding-inline: var(--gh-spacing-1_5); }
-  &[data-wide-booking] > button { border: var(--gh-stroke-thin) solid currentColor; }
   @media (max-width: ${({ theme }) => theme.viewport[40]}) { inline-size: 100%; }
 `;
 const Actions = styled.div`
@@ -259,8 +261,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
         ? "paywall.signInToUnlock.slip" : "tipsterSlips.loginToViewFree")}</ButtonLink>
     : null;
   const bookingAction = !systemGenerated && !card.locked
-    ? card.canManageCodes ? <Button ref={bookingTrigger} type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("manage")}>{manageCodesLabel}</Button>
-    : bookingCount > 0 ? <Button ref={bookingTrigger} type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Booking Codes</Button> : null
+    ? card.canManageCodes ? <BookingAction ref={bookingTrigger} type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("manage")}>{manageCodesLabel}</BookingAction>
+    : bookingCount > 0 ? <BookingAction ref={bookingTrigger} type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("copy")}>Copy Booking Codes</BookingAction> : null
     : null;
   const codeAction = systemGenerated && !card.locked && card.goalHintId && ((card.codeCount || 0) > 0 || card.codeAdmin)
     ? <GoalHintCodeAction id={card.goalHintId} locale={locale} admin={card.codeAdmin === true} compact={desktop} copyLabel

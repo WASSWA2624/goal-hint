@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 const stats = { total: 2, won: 0, lost: 0, pending: 2, void: 0, cancelled: 0 };
 const tipster = {
-  source: "tipster", code: "TS123", tipsterNickname: "Sample Tipster", tipsterCode: "AB1234",
+  source: "tipster", code: "TS123", tipsterNickname: "Sample Tipster with a deliberately long nickname for mobile truncation", tipsterCode: "AB1234",
   joinedAt: "2026-10-13T08:00:00Z", publishedAt: "2026-10-13T08:00:00Z", kickoffAt: Date.parse("2026-10-13T12:00:00Z"), priceUgx: 5000,
   totalOdds: 3.25, averageProbability: 0.82, selectionCount: 4, status: "pending",
   performance: { published: 10, won: 5, settledCount: 8, winRate: 62, rating: 7 },
@@ -46,7 +46,7 @@ export async function verifySlipAudiences(browser, origin, route = "/tipster-fee
       const viewerCanAccess = !!(scenario.subscribed || scenario.tipster || scenario.admin);
       const otherTipster = { ...tipster, locked: !viewerCanAccess, purchaseRequired: !viewerCanAccess,
         canManageCodes: !!scenario.admin, codeCount: viewerCanAccess ? 1 : null, codes: viewerCanAccess ? [bookmaker] : null };
-      const ownTipster = { ...otherTipster, code: "OWN123", tipsterCode: "ME1234", tipsterNickname: "My Tipster",
+      const ownTipster = { ...otherTipster, code: "OWN123", tipsterCode: "ME1234", tipsterNickname: "My Tipster with a deliberately long nickname for mobile truncation",
         own: true, canManageCodes: true,
         selections: [{ fixtureId: "fixture-1", homeTeam: "Home", awayTeam: "Away", competition: "League", competitionCountry: "UG",
           marketFamily: "match-result", outcome: "home-win", oddsDecimal: "1.50", kickoffAt: "2026-10-13T12:00:00.000Z", probability: 0.88 }] };
@@ -104,13 +104,30 @@ export async function verifySlipAudiences(browser, origin, route = "/tipster-fee
               href: access?.getAttribute("href"), accessHeight: access?.getBoundingClientRect().height, shareHeight: share?.getBoundingClientRect().height,
               filterLabel: getComputedStyle(document.querySelector("[data-search-filters] span")).display,
               overflow: document.documentElement.scrollWidth > innerWidth, headerOverflow: goal.scrollWidth > goal.clientWidth,
-              copySlip: document.querySelectorAll('[title="Copy this slip for the Manage Bet Codes AI Editor"]').length };
+              copySlip: document.querySelectorAll('[title="Copy this slip for the Manage Bet Codes AI Editor"]').length,
+              tipsterNames: [...document.querySelectorAll('[data-tipster-code]')].map(id => ({ text: id.textContent,
+                overflow: getComputedStyle(id).overflow, width: id.clientWidth, contentWidth: id.scrollWidth,
+                nicknameOverflow: getComputedStyle(id.parentElement.querySelector('[data-tipster-nickname]')).textOverflow })),
+              outlinedActions: [...document.querySelectorAll('[data-slip-ai-copy], button')].filter(button =>
+                button.matches('[data-slip-ai-copy]') || button.textContent.trim() === 'Manage Booking Codes').map(button => {
+                  const style = getComputedStyle(button); return [style.borderTopWidth, style.borderTopStyle];
+                }) };
           });
           const label = `${scenario.name}, ${width}px, ${theme}`;
           assert.equal(state.compact, scenario.compact === true, label);
           assert.equal(state.overflow || state.headerOverflow, false, label);
           assert.equal(state.filterLabel === "none", width < 1024, label);
           assert.equal(state.copySlip > 0, !!(scenario.admin || scenario.tipster), label);
+          for (const identity of state.tipsterNames) {
+            assert.match(identity.text, /^(?:AB|ME)\d{4}$/u, label);
+            assert.ok(identity.width >= identity.contentWidth, `${label}: complete Tipster ID remains visible`);
+            assert.equal(identity.nicknameOverflow, "ellipsis", `${label}: nickname is the truncating identity field`);
+          }
+          if (scenario.admin || scenario.tipster) {
+            assert.ok(state.outlinedActions.length > 0, `${label}: expected Copy Slip or Manage Booking Codes action`);
+            assert.ok(state.outlinedActions.every(([width, style]) => width === "1px" && style === "solid"),
+              `${label}: Copy Slip and Manage Booking Codes have visible borders ${JSON.stringify(state.outlinedActions)}`);
+          }
           assert.equal(await page.locator('[data-slip-key="TS123"] [data-slip-kickoff-at]').getAttribute("datetime"), "2026-10-13T12:00:00.000Z", label);
           const card = page.locator('[data-slip-key="TS123"]');
           const share = card.locator("[data-share-slip]");
