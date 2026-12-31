@@ -1,5 +1,15 @@
 # Deployment and version control
 
+## 31 December Slips and administration release
+
+Staging and production passed hosted verification for web commit `4c76e79f81761cf4eb0951143a9a0d49ad4bdb94` and Next build `-nE7O91zVypenjgHGQfxw`. Both used the same 57,575,596-byte package with SHA-256 `828e5622c7b1c075170b4e292ec1c550e5bf9ebd9ee403b1cacb8aba92ff2958`. Staging showed its expected empty source feed with no browser errors. Production returned four slips and loaded matches in 50 plus four rows, with no page errors. No new migration was introduced. Private interface references were excluded from release history.
+
+Production switched the football worker and paired stored publisher to `4c76e79f` after both checks passed. The previous process shut down gracefully. Cron restarted the worker at 09:50 UTC with both pollers, and continuous result polling succeeded. Staging provider jobs remain disabled. AI requests and AI revisions were both zero. No AI credential was installed and the saved risk revision remained unchanged. The Uganda recovery timers retain their dedicated `54969c02` publisher through 31 December. The saved 2.00 odds floor stayed intact. At 13:00 EAT discovery processed 29 of 31 forecast fixtures, confirmed support on 19, and found 22 eligible individual picks. Coverage remained partial, so the preview correctly withheld publication and reported zero new slips. The 15:30, 19:00 and 22:00 retries remain scheduled. Each retains the existing risk, budget, 2.00 odds and verified-price requirements.
+
+The [interface verification](../next-js/docs/slip-refinement.md) used synthetic data. Lint, type checking, theme checks, the production build and focused tests passed. The full application suite recorded 4,052 passes, 56 failures and one skip. All 56 failing test names match the baseline. The independent deployment script suite passed 239 of 242 tests. Its three checksum failures were reproduced on the baseline.
+
+For rollback use the approved restore flow with the prior verified `cce71a19` web archive. For jobs restore the previous `1a18941a` pair under the existing locks and recheck both launchers. That older worker lacks the repaired discovery writes. Keep the AI switch off and preserve booking reservations, published records and audit ledgers.
+
 ## 31 December discovery repair
 
 Both web environments verified `cce71a19`, Next build `Oqp_ZGkQ--4_Ocf3PYqoU`, SHA-256 `d85994e563589cacdf36a7d2689479453497cd802b692466a06ffb3aeed30d29` with 120 migrations and no Chrome page errors. The dated publisher used `54969c02` for the wider discovery pass under the existing lock and credit limits. The production web reader accepts verified same-day recovery through 31 December. AI remains disabled. The owner usage reconciliation code needs narrowly scoped ledger updates and scheduled audit reads as described in [the grants file](../next-js/docs/deployment/worker-settings-grants.sql). Existing hosted web profiles have the necessary rights.
