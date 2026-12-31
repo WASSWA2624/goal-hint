@@ -114,6 +114,8 @@ At 06:49 Kampala, 51 stored fixtures included one finished, one postponed and on
 
 The corrected 06:59 pass observed the other 15 fixtures and refreshed the 33 forecast fixtures. It confirmed exact supported prices on 22 of 48 fixtures overall and 21 of the 33 forecast fixtures. Twenty-seven picks on 14 fixtures across seven competitions passed individual checks. Exhaustive enumeration of the independent combinations gave a maximum of 1.7101 before cumulative risk checks and 1.4101 after them. The owner retained the 2.00 minimum.
 
+At 10:30 EAT the independent warm-up checked 46 fixtures. Selection reused stored observations across 31 forecasts, found seven with supported prices and zero eligible picks. The repeated `checked: 0` event records a selection pass with no new searches. At 13:00 EAT the discovery pass checked 29 of 31 forecast fixtures and found 19 supported and 22 eligible picks. Partial coverage withheld the preview and no slip was published. The 15:30, 19:00 and 22:00 retries remain scheduled. The 2.00 floor stayed intact.
+
 Six one-shot systemd timers on the production host run as the publisher account on 31 December only, at 07:30, 10:30, 13:00, 15:30, 19:00 and 22:00 Kampala time. They use the private dated recovery script, publisher lock, release `54969c02` and the existing budget. Each runs discovery and preview. Apply runs only when preview has a planned slip. The success marker stops further runs after a publication. These timers are transient and do not survive a server restart. Inspect `systemctl list-timers 'goalhint-20261231-*'` and the private recovery logs. No recurring cron entry was added.
 
 ## Same-day publication recovery

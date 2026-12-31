@@ -2,7 +2,7 @@
 
 ## Discovery scope
 
-The [31 December rollout](deployment-and-version-control.md#31-december-slips-and-administration-release) activated corrected discovery writes and independent country pricing in production. At 10:30 EAT, the Uganda warm-up checked 46 fixtures. Selection reused stored observations across 31 forecasts, found supported prices on seven, and selected no eligible picks. A later `checked: 0` selection result records no fresh search calls. The 2.00 minimum remains in force.
+The [31 December rollout](deployment-and-version-control.md#31-december-slips-and-administration-release) activated corrected discovery writes and independent country pricing in production. At 10:30 EAT, the Uganda warm-up checked 46 fixtures. Selection reused stored observations across 31 forecasts, found supported prices on seven, and selected no eligible picks. A later `checked: 0` selection result records no fresh search calls. The 13:00 EAT pass checked 29 of 31 forecast fixtures, found 19 supported and 22 eligible picks. It remained partial and withheld the preview, with zero new slips. The 15:30, 19:00 and 22:00 retries remain scheduled under the existing risk policy and 2.00 floor.
 
 [Warm-up](../next-js/src/server/slips/automatic-cohort.ts) checks up to 100 previously unchecked upcoming fixtures per default and pass. Country pricing uses the configured competitions, football day and kickoff buffer independently of forecast readiness. Legacy mode requires run membership. Stored-only passes never dispatch searches. Discovery counts can therefore exceed the number of fixtures evaluated for publication. A valid current forecast, exact quote, risk checks and verified booking remain mandatory.
 
