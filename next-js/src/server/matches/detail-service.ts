@@ -1,4 +1,7 @@
 import "server-only";
+import { regionalPicks } from "./regional-best-pick.ts";
+import { regionalFixturePredicate } from "../slips/fixture-union.ts";
+import { Prisma as RegionalSql } from "../generated/prisma/client.ts";
 
 import { bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
 import { getReportingDate, utcInstantFromEpochMilliseconds, validateReportingDateRange, type Clock } from "../../domain/calendar.ts";
@@ -54,7 +57,7 @@ function detailBatchOccurrenceMatches(batch: AcceptedBatchOfficialPick, fixture:
 }
 
 /** Public readers supply their verified odds permission. */
-export function createMatchDetailService(options: Readonly<{ database: DatabaseRuntime; clock?: Clock; cache?: PublicResponseCache;
+export function createMatchDetailService(options: Readonly<{ database: DatabaseRuntime; viewerCountry?: string; clock?: Clock; cache?: PublicResponseCache;
   providerOdds?: boolean; allowLiveMatch?: boolean; allowInPlayOdds?: boolean; extendedMarketsEnabled?: boolean }>) {
   const clock = options.clock ?? { now: () => utcInstantFromEpochMilliseconds(Date.now()) };
   const providerOdds = options.providerOdds ?? publicPolicy.features.providerOdds;
@@ -73,9 +76,12 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
           const embargoRunIds = await forecastEmbargoRunIds(tx, asOf);
           const visibleRun = embargoRunIds.length ? { runId: { notIn: embargoRunIds } } : {};
           const readSettlement = createSettlementProjectionReader(tx);
-          const known = await tx.footballFixture.findUnique({ where: { id }, select: { id: true, kickoff: true, activeCycleId: true,
+          const known = await tx.footballFixture.findUnique({ where: { id }, select: { id: true, provider: true, kickoff: true, activeCycleId: true,
             lifecycleState: { select: { actualStartedAt: true } } } });
-          if (!known) throw new MatchFeedError("not-found");
+          if (!known || known.provider === "mbc" && (!providerOdds || !options.viewerCountry ||
+            !(await tx.$queryRaw<{ id: string }[]>(RegionalSql.sql`SELECT f.id FROM FootballFixture f
+              WHERE f.id=${id} AND ${regionalFixturePredicate(options.viewerCountry)}`)).length))
+            throw new MatchFeedError("not-found");
           const embargoSetIds = new Set(embargoRunIds.length ? (await tx.predictionSet.findMany({ where: { fixtureId: id,
             runId: { in: embargoRunIds } }, select: { id: true } })).map(({ id: setId }) => setId) : []);
           const date = known.kickoff ? getReportingDate(utcInstantFromEpochMilliseconds(known.kickoff.getTime())) : today;
@@ -233,8 +239,13 @@ export function createMatchDetailService(options: Readonly<{ database: DatabaseR
         const extendedOdds = total15Available ? total15OddsForBookmaker(quotes) : null;
         const withObservation = { ...response.fixture, ...(providerOdds ? { marketOdds } : {}) };
         const saved = needsUpcomingPick ? featured ?? null : response.fixture.featuredPrediction;
-        const featuredPrediction = saved && response.fixture.cycle?.state === "open" && !response.fixture.featuredDecisionFrozen
+        let featuredPrediction = saved && response.fixture.cycle?.state === "open" && !response.fixture.featuredDecisionFrozen
           ? currentFeaturedPrice(saved, quotes ?? undefined, asOf) : saved;
+        const revision = response.fixture.forecast?.revisionId;
+        if (!featuredPrediction && revision && providerOdds && options.viewerCountry && response.fixture.cycle?.state === "open" &&
+          process.env.GOAL_HINT_FIXTURE_UNION === "true") {
+          featuredPrediction = (await options.database.query(tx => regionalPicks(tx, options.viewerCountry, asOf, "en", [revision]))).get(id)?.pick ?? null;
+        }
         const fixture = { ...withObservation, featuredPrediction };
         const compact = { ...response, asOf, fixture, ...(extendedOdds ? { extendedOdds } : {}) };
         const bytes = Buffer.byteLength(JSON.stringify(compact), "utf8");

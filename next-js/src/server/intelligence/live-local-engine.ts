@@ -28,10 +28,11 @@ type SparsePriorAuthority = Readonly<{
 
 async function readComparableCompetitionIds(database: DatabaseRuntime, target: LocalGoalTarget, authority: SparsePriorAuthority) {
   const reviewedCohorts = authority.comparable.filter(({ qualificationRef }) => authority.verify(qualificationRef));
-  if (!reviewedCohorts.length) return null;
+  const { externalFixtureId } = target;
+  if (!reviewedCohorts.length || externalFixtureId === null) return null;
   return database.query(async (tx) => {
     const row = await tx.footballFixture.findFirst({ where: { id: target.fixtureId, provider: "api-football",
-      externalId: BigInt(target.externalFixtureId), homeTeamId: target.homeTeamId, awayTeamId: target.awayTeamId,
+      externalId: BigInt(externalFixtureId), homeTeamId: target.homeTeamId, awayTeamId: target.awayTeamId,
       kickoff: new Date(target.kickoffAt) }, select: { season: { select: { competition: { select: { id: true,
         providers: { where: { provider: "api-football" }, select: { externalId: true } } } } } } } });
     const competition = row?.season.competition;

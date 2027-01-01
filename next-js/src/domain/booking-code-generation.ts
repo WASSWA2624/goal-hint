@@ -6,6 +6,7 @@ const pick = z.strictObject({ fixtureId: z.uuid(), marketFamily: z.enum(tipsterM
 export const bookingCodeGenerationSchema = z.strictObject({
   bookmakerKey: z.string().regex(/^[a-z0-9._-]{1,64}$/u),
   requestId: z.uuid(),
+  verifyIntent: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   slipCode: z.string().regex(/^TS[A-F0-9]{16}$/u).optional(),
   goalHintSlipId: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   draftId: z.uuid().optional(),
@@ -24,4 +25,4 @@ export const bookingCodeGenerationSchema = z.strictObject({
 
 export type BookingCodeGenerationRequest = z.infer<typeof bookingCodeGenerationSchema>;
 export type ManageBetCodesExclusion = Readonly<{ fixtureId: string; match: string; reason: string }>;
-export type ManageBetCodesBooking = Readonly<{ code: string; totalOdds: string; verified: true; exclusions: readonly ManageBetCodesExclusion[] }>;
+export type ManageBetCodesBooking = Readonly<{ intentId: string; code: string; totalOdds: string; verified: true; exclusions: readonly ManageBetCodesExclusion[] }>;

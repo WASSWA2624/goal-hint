@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomBytes } from "node:crypto";
-import { addReportingDays } from "../../domain/calendar.ts";
+import { addReportingDays, type ReportingDate } from "../../domain/calendar.ts";
 import { DatabaseOperationError } from "../database/client.ts";
 import { CatalogInputError } from "../football/catalog-input.ts";
 import { CatalogStoreError } from "../football/catalog-mysql-store.ts";
@@ -21,6 +21,7 @@ function importFailure(error: unknown) {
  * canonical importer/adapter/limiter; AI and result polling never run here. */
 export function createDailySelectionService(options: Readonly<{
   policy: unknown; authority: SelectionAuthority; store: DailySelectionStore;
+  collectUnion?: (day: ReportingDate, runId: string, checkpoint: () => Promise<void>, signal?: AbortSignal) => Promise<void>;
   importer: Pick<ReturnType<typeof createFootballCatalogImporter>, "import">;
   hourlyImporter?: Pick<ReturnType<typeof createFootballCatalogImporter>, "import">;
   cutoff: Readonly<{ scheduleRun(runId: string): Promise<unknown> }>;
@@ -98,6 +99,10 @@ export function createDailySelectionService(options: Readonly<{
         const confirmed = !batch && (hourly || now() < scheduledFor + SELECTION_HOUR_MS)
           ? await options.reconcileHourly?.(lease, scheduledFor, signal, recover) ?? [] : [];
         await checkpoint();
+        if (!batch || batch.mode === "daily") {
+          await options.collectUnion?.(window.runDate, lease.runId, checkpoint, signal);
+          await checkpoint();
+        }
         // Reverify an explicit degraded action immediately before immutable commit.
         if (action && options.authority.verifyDegradedAction(action, window.runDate) !== true) return selectionFail("unauthorized");
         await options.store.commit(lease, policy, action, confirmed, recover);

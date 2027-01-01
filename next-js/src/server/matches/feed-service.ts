@@ -80,7 +80,7 @@ export async function storedFeedVersions(tx: Prisma.TransactionClient, query: Fe
   const generations = await readPublicCacheGenerations(tx, tags);
   const availability = query.availability ? await availabilityRevision(tx, query.bookmakerCountry ?? query.viewerCountry,
     new Date(addReportingDays(sourceRange.startDate, -1)), new Date(sourceRange.endDate), new Date(asOf), query.bookmakers) : null;
-  const projection = { ...(availability && { viewerCountry: query.viewerCountry ?? null, availability }), ...(overnight && { overnight }), ...(independentOutcomes && { independentOutcomes }),
+  const projection = { ...(query.viewerCountry && { viewerCountry: query.viewerCountry }), ...(availability && { availability }), ...(overnight && { overnight }), ...(independentOutcomes && { independentOutcomes }),
     completedOnly, publishedOnly, historyBefore, providerOdds, publishedForecasts, visibility,
     scope: [...competitionIds].sort((a, b) => a - b) };
   const performance = { ...projection, query: feedQueryKey(performanceFeedQuery(query, browseFixtures), today), ...(browseFixtures && { displayedForecasts: true }) };
@@ -138,7 +138,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
     const forecastVisibility = forecastVisibilityPhase(asOf);
     const inputQuery = parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf });
-    const parsed = inputQuery.availability ? { ...inputQuery, viewerCountry: context.viewerCountry ?? null } : inputQuery;
+    const parsed = inputQuery.availability || providerOdds && process.env.GOAL_HINT_FIXTURE_UNION === "true" ? { ...inputQuery, viewerCountry: context.viewerCountry ?? null } : inputQuery;
     const browseQuery = context.browseFixtures ? matchesBrowseFeedQuery(parsed) : parsed;
     const query = !context.browseFixtures && parsed.includeScheduled && parsed.result
       ? { ...browseQuery, picks: "best" as const, includeScheduled: undefined, pricedFixturesOnly: true as const } : browseQuery;
@@ -169,7 +169,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
     const { nominal, range } = resolveMatchFeedCohort(query, today, asOf);
     const requestedManual = requestedFeedManualQuotes(listQuery, providerOdds && !priceAfterPaging, !context.completedOnly && range.window.endExclusive > asOf, exactForecast);
     // Snapshot-only exact prices can change without a legacy public-price generation change.
-    const cohortCache = query.availability || requestedManual.length || range.overnight ? undefined : cache;
+    const cohortCache = query.viewerCountry || query.availability || requestedManual.length || range.overnight ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
     const messages = createMessages(query.locale);
     // Provider receipts and invalidations are keyed by EAT dates, which can straddle local dates.
@@ -179,7 +179,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
       await prepareDemoRange(database, sourceRange, asOf);
       if (query.search) await limiter.consume();
       const readStoredPages = () => timedRequestPhase("list-transaction", () => database.transaction(async (tx) => {
-        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly, !!officialLookup),
+        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly, !!officialLookup, query.viewerCountry),
           forecastEmbargoRunIds(tx, asOf)]);
         const officialScope = officialLookup ? { query: officialLookup, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds, asOf } : undefined;
         const cohort = feedSql(listQuery, range, competitionIds, providerOdds, search, context.completedOnly, publishedOnly && !pricedOnly,
@@ -523,7 +523,7 @@ export function createMatchFeedService(options: Readonly<{ database: DatabaseRun
         const current = providerOdds && !officialQuery ? await timedRequestPhase("list-odds",
           () => withFeedOdds(database, response, asOf, allowInPlayOdds, !publishedForecasts)) : response;
         return useCompleteForecast ? timedRequestPhase("list-featured",
-          () => withUpcomingFeaturedOutcomes(database, current, asOf, providerOdds, query.locale, browseFixtures || query.includeScheduled)) : current;
+          () => withUpcomingFeaturedOutcomes(database, current, asOf, providerOdds, query.locale, browseFixtures || query.includeScheduled, query.viewerCountry)) : current;
       };
       const todayList = (browseFixtures || predictedMatchesOnly) && publishedForecasts && !publishedOnly && !context.completedOnly
         && options.includePerformance === false && !query.zone && query.pageSize === feedQueryRules.pageSize

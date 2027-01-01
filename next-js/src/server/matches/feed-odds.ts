@@ -1,4 +1,5 @@
 import "server-only";
+import { regionalPicks } from "./regional-best-pick.ts";
 
 import { displayMarketOddsPrice, type MarketOddsObservation } from "../../domain/in-play-odds.ts";
 import { matchFeedRules, type StoredMatchFeedRecord, type StoredMatchFeedResponse } from "../../domain/match-feed.ts";
@@ -19,15 +20,18 @@ import { readUpcomingFeaturedCoverage } from "./upcoming-featured-pick.ts";
 
 /** Feature a current outcome across the complete stored goal and launch forecasts. */
 export async function withUpcomingFeaturedOutcomes(database: DatabaseRuntime, response: StoredMatchFeedResponse, asOf: number, providerOdds: boolean,
-  locale: string, showUnpricedForecast = false) {
+  locale: string, showUnpricedForecast = false, country?: string | null) {
   const fixtures = response.records.filter(({ status, forecast, cycle }) => status === "scheduled" && forecast && cycle?.state === "open");
   if (!fixtures.length) return response;
   const featured = providerOdds ? await database.transaction((tx) => readUpcomingFeaturedCoverage(tx, fixtures, asOf, providerOdds, locale),
     { isolationLevel: "RepeatableRead", maxWait: 2000, timeout: 5000 }).catch(() => null) : null;
+  const fallback = providerOdds && country && process.env.GOAL_HINT_FIXTURE_UNION === "true" ?
+    await database.query(tx => regionalPicks(tx, country, asOf, locale, fixtures.flatMap(r =>
+      r.forecast && !featured?.available.has(r.fixtureId) ? [r.forecast.revisionId] : []))) : undefined;
   const open = new Set(fixtures.map(({ fixtureId }) => fixtureId));
   const records = response.records.map((record) => {
     if (!open.has(record.fixtureId)) return record;
-    const pick = featured?.available.get(record.fixtureId);
+    const pick = featured?.available.get(record.fixtureId) ?? fallback?.get(record.fixtureId)?.pick;
     return showUnpricedForecast && !pick && !featured?.abstained.has(record.fixtureId) ? record : { ...record, featuredPrediction: pick ?? null };
   });
   const latestQuoteAt = records.reduce((latest, { featuredPrediction }) => Math.max(latest,

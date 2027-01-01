@@ -8,16 +8,16 @@ import { providerMarket } from "./manage-bet-codes.ts";
 import { ProviderStop, type ProviderCall } from "./automatic-provider.ts";
 
 const mapping = new Map([...outcomeByKey].map(([key, item]) => [key, providerMarket(item.marketFamily, item.outcome)]));
-const outcome = z.object({ canonical_outcome: z.string(), available: z.boolean(), key: z.string().min(1).max(512).optional(),
+const outcome = z.object({ canonical_outcome: z.string(), available: z.boolean(), suspended: z.boolean().optional(), key: z.string().min(1).max(512).optional(),
   odds: z.union([z.string(), z.number()]).nullish() });
 const market = z.object({ key: z.string(), sport: z.literal("football"), period: z.literal("full"), stat: z.literal("goals"),
-  canonical: z.literal(true), subject: z.string(), kind: z.string(), line: z.union([z.string(), z.number()]).nullish(),
+  canonical: z.literal(true), suspended: z.literal(false).optional(), variant: z.string().nullish(), combo: z.array(z.string()).nullish(), subject: z.string(), kind: z.string(), line: z.union([z.string(), z.number()]).nullish(),
   outcomes: z.array(outcome), display: z.string().optional() });
-const eventSchema = z.object({ event_id: z.string().min(1).max(160), home: z.string(), away: z.string(),
+export const eventSchema = z.object({ event_id: z.string().min(1).max(160), home: z.string(), away: z.string(),
   league: z.string().optional(), kickoff: z.string().optional(), live: z.boolean(), bookable: z.boolean(), markets: z.array(z.unknown()).optional(),
   markets_complete: z.boolean().optional(), truncated: z.boolean().optional() });
 type Event = z.infer<typeof eventSchema>;
-const pageSchema = z.object({ events: z.array(eventSchema).max(200), has_more: z.boolean(),
+export const pageSchema = z.object({ events: z.array(eventSchema).max(200), has_more: z.boolean(),
   snapshot: z.string().optional(), next_offset: z.number().int().positive().nullish(), total: z.number().int().optional() });
 const searchSchema = z.object({ results: z.array(z.unknown()).max(20), truncated: z.boolean().optional() });
 export const normalizeDiscoveryName = (name: string) => name.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ");
@@ -243,7 +243,7 @@ fixtureAlias("Liga Alef","Beitar Nahariya","Maccabi Nujeidat Ahmed","Israel Liga
 fixtureAlias("Premier League","Cavalier","Mount Pleasant Academy","Premier League","Cavalier FC","Mount Pleasant FC");
 
 // Team labels vary across feeds. Keep squad, gender, age and location tokens.
-function teamName(value: string) {
+export function teamName(value: string) {
   return normalizeDiscoveryName(value).normalize("NFKD").replace(/\p{M}/gu, "")
     .replace(/[.'\u2019]/gu, "").replace(/&/gu, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
     .replace(/\butd\b/gu, "united").replace(/^(?:afc|fc|sc) | (?:afc|fc|sc)$/gu, "");
@@ -315,14 +315,15 @@ export function matchMarkets(event: Event | undefined, keys: readonly string[]) 
     let result = unknownFinding(!event ? "ambiguous-or-missing-event" : !expected ? "no-mapping" : "incomplete-market");
     if (event && expected) {
       const line = "line" in expected ? expected.line : undefined;
-      const matches = rows.filter(row => row.key === expected.key && row.subject === expected.key.split(":").at(-1)
-        && row.kind === expected.key.split(":")[3] && (line === undefined ? !row.line : String(row.line) === line))
+      const matches = rows.filter(row => row.key === expected.key && (row.kind === "combo" ? (!row.combo || row.key.includes("combo=" + row.combo.join("+") + ":")) :
+        !row.combo && (!row.variant || row.variant === "plain")) && row.subject === expected.key.split(":").at(-1)
+        && row.kind === expected.key.split(":")[3] && (line === undefined ? row.line == null || row.line === "" : String(row.line) === line))
         .flatMap(row => row.outcomes.filter(choice => normalizeProviderOutcome(choice.canonical_outcome) === normalizeProviderOutcome(expected.outcome!)));
       const choice = matches.length === 1 ? matches[0] : undefined;
       const price = parseDecimalOdds(String(choice?.odds));
-      if (!event.bookable || choice?.available === false || !matches.length && complete)
+      if (event.live || !event.bookable || choice?.available === false || choice?.suspended || !matches.length && complete)
         result = { ...result, status: "unsupported", reason: "unavailable" };
-      else if (choice?.key && price) result = { status: "supported", reason: "exact", price: displayMarketOddsPrice(price.text),
+      else if (choice?.key?.trim() && choice.key === choice.key.trim() && price) result = { status: "supported", reason: "exact", price: displayMarketOddsPrice(price.text),
         eventKey: event.event_id, outcomeKey: choice.key };
     }
     found.set(key, result);
@@ -348,8 +349,8 @@ function filters(keys: readonly string[]) {
   return [...new Set(keys.flatMap(key => mapping.get(key)?.key ?? []))];
 }
 
-async function fillMarketGaps(call: ProviderCall, bookmaker: string, event: Event, keys: string[], found: Map<string, Finding>, priority: ReadonlySet<string>, resolve: boolean) {
-  const params = new URLSearchParams({ bookmaker, sport: "football" });
+export async function fillMarketGaps(call: ProviderCall, bookmaker: string, event: Event, keys: string[], found: Map<string, Finding>, priority: ReadonlySet<string>, resolve: boolean) {
+  const params = new URLSearchParams({ bookmaker });
   for (const name of filters(keys)) params.append("market", name);
   const data = await call("markets", "/events/" + encodeURIComponent(event.event_id) + "/markets?" + params, 1);
   const parsed = z.object({ event_id: z.literal(event.event_id), markets: z.array(z.unknown()),

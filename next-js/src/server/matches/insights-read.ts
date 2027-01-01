@@ -26,12 +26,12 @@ type RefereeFacts = { providerFixtureId: bigint; referee: string | null; infoRet
 type VenueFacts = { providerFixtureId: bigint; venueName: string | null; venueCity: string | null; infoRetrievedAt: Date | null };
 
 /** Only the same fixture's already-observed assignment is public; no officiating record is inferred. */
-export function publicRefereeAssignment(externalId: bigint, facts: RefereeFacts | null, asOf: number): StoredMatchInsights["sections"]["referee"] {
+export function publicRefereeAssignment(externalId: bigint | null, facts: RefereeFacts | null, asOf: number): StoredMatchInsights["sections"]["referee"] {
   const name = text(facts?.referee)?.slice(0, 256) ?? null, retrievedAt = facts?.infoRetrievedAt?.getTime();
   return facts && facts.providerFixtureId === externalId && name && retrievedAt !== undefined && Number.isFinite(retrievedAt) && retrievedAt <= asOf
     ? { state: "available", name, retrievedAt } : { state: "not-available" };
 }
-export function publicFixtureVenue(externalId: bigint, facts: VenueFacts | null, asOf: number): StoredMatchInsights["sections"]["context"]["venue"] {
+export function publicFixtureVenue(externalId: bigint | null, facts: VenueFacts | null, asOf: number): StoredMatchInsights["sections"]["context"]["venue"] {
   const name = text(facts?.venueName)?.slice(0, 256) ?? null, retrievedAt = facts?.infoRetrievedAt?.getTime();
   return facts && facts.providerFixtureId === externalId && name && retrievedAt !== undefined && Number.isFinite(retrievedAt) && retrievedAt <= asOf
     ? { name, city: text(facts.venueCity)?.slice(0, 256) ?? null, retrievedAt } : null;

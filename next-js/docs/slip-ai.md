@@ -1,5 +1,7 @@
 # Optional AI review for scheduled slips
 
+The scheduled publisher now also requires `GOAL_HINT_SLIP_AI_SHADOW=true` for shadow review or `GOAL_HINT_SLIP_AI_ASSIST=true` for assisted selection. Both default off. Keep assistance off until separately approved after point-in-time comparison, validation, rights and cost review. Stored settings and the dedicated credential are still required. [Local verification](reports/fixture-union-2027-01-01.md).
+
 ## Authority and access
 
 Local forecasts, abstentions, market identity, safety margins, odds, independent slip checks, claims and publication remain authoritative. This is a separate optional review after local qualification. It does not enable the older primary predictor, substitute prices, modify estimates or change manual and Tipster workflows. There is one publisher. Preview and ordinary local generation require no AI credential.

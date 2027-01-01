@@ -1,5 +1,7 @@
 # Goal Hint implementation guide
 
+The [1 January source report](../next-js/docs/reports/fixture-union-2027-01-01.md) covers catalogue admission, regional forecasts and abstentions, strict booking, wallet recovery and optional scheduling. The release has local evidence only. Check [deployment gates](deployment-and-version-control.md#pending-fixture-union-release) before enabling optional work.
+
 To trace a missing prediction or slip, start with the fixture ID **and kickoff**. A reschedule can keep the provider ID but change the applicable forecast, odds and bookmaker event. Follow the same run, cycle and revision through the records below.
 
 ## How the workflows connect

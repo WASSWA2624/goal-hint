@@ -95,6 +95,11 @@ function withinProbabilityBand(probability: number, highest: number, tolerance: 
   return highest - probability <= tolerance + Number.EPSILON;
 }
 
+export function officialLineOrder(pick: Pick<OfficialOutcome, "marketKey" | "selection">) {
+  const line = /:totals:(?:total|home|away):(\d+\.5):binary$/u.exec(pick.marketKey)?.[1];
+  return line ? goalLineOrder({ selection: pick.selection + "-" + line }) : 0;
+}
+
 const lexical = (left: string, right: string) => left < right ? -1 : Number(left > right);
 const comparePrice = (left: bigint, right: bigint) => left > right ? -1 : Number(left < right);
 
@@ -147,10 +152,7 @@ export function decideOfficialBestPick(input: OfficialInput, requestedPolicy: St
   const safest = input.safety ? Math.max(...candidates.map(({ pick }) => safety(pick))) : 0;
   const eligible = input.safety ? candidates.filter(({ pick }) => safety(pick) === safest) : preferred.length ? preferred : candidates;
   const highest = Math.max(...eligible.map(({ pick }) => pick.settlementProbabilities.win));
-  const lineOrder = (pick: OfficialOutcome) => {
-    const line = /:totals:(?:total|home|away):(\d+\.5):binary$/u.exec(pick.marketKey)?.[1];
-    return line && input.safety ? goalLineOrder({ selection: pick.selection + "-" + line }) : 0;
-  };
+  const lineOrder = (pick: OfficialOutcome) => input.safety ? officialLineOrder(pick) : 0;
   const chosen = eligible.filter(({ pick }) => strict ? pick.settlementProbabilities.win === highest :
     withinProbabilityBand(pick.settlementProbabilities.win, highest, policy.probabilityTieTolerance))
     .sort((left, right) => right.pick.confidence - left.pick.confidence || lineOrder(left.pick) - lineOrder(right.pick) || comparePrice(left.price.scaled, right.price.scaled) ||

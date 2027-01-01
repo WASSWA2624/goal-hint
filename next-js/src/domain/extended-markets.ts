@@ -30,13 +30,16 @@ const featuredPredictionFields = z.strictObject({ key: label, family: z.enum(pub
   label, code: label.max(16).nullable(), selection: label.max(64), selectionLabel, probability,
   confidence: z.number().int().min(0).max(100).optional(),
   odds: z.string().refine((price) => parseDecimalOdds(price) !== null).nullable(), source: z.enum(marketSources),
+  regionalBookmaker: z.string().min(1).max(100).optional(),
   pricedFallback: z.literal(true).optional(),
   tier: z.enum(["standard", "priced-fallback", "forecast-only"]).optional(), forecastOnlyReason: forecastOnlyReasonSchema.optional(),
   featuredQuote: localFeaturedQuoteSchema.optional(), featuredExpectedNetReturn: featuredNetReturnSchema.optional(),
   settlementStatus: z.enum(extendedSettlementStatuses).optional(),
 });
 function qualifyingQuoteCoherent({ tier, forecastOnlyReason, featuredQuote, featuredExpectedNetReturn, odds, source, confidence,
-  pricedFallback }: z.infer<typeof featuredPredictionFields>) {
+  pricedFallback, regionalBookmaker }: z.infer<typeof featuredPredictionFields>) {
+  if (regionalBookmaker) return source === "local-engine" && odds !== null && confidence !== undefined &&
+    !featuredQuote && !pricedFallback && !tier && !forecastOnlyReason && !featuredExpectedNetReturn;
   if (pricedFallback) return !!featuredQuote && odds === featuredQuote.decimal &&
     featuredQuote.snapshotId === undefined && featuredQuote.receiptId === undefined &&
     (source === "local-engine" || confidence === undefined) && tier === undefined &&

@@ -231,6 +231,13 @@ const environmentSchema = z.object({
   GOAL_HINT_CONTEXT_RISK: z.enum(["off", "shadow", "enforce"]).default("off").describe("Compare or enforce forecast-time match context."),
   GOAL_HINT_COUNTRY_PRICING: enabled.describe("Use regional verified bookmaker prices for automatic selections."),
   GOAL_HINT_WORKER_SETTINGS: enabled.describe("Apply saved automatic slip settings."),
+  GOAL_HINT_FIXTURE_UNION: enabled.describe("Collect and display independently approved regional bookmaker occurrences."),
+  GOAL_HINT_CATALOGUE_APPROVALS: text.describe("Server-only JSON for reviewed bookmaker regional catalogue permissions."),
+  GOAL_HINT_ADMIN_BOOKING: enabled.describe("Enable strict generation for verified administrators and approved targets."),
+  GOAL_HINT_EARLY_PREPARATION: enabled.describe("Allow ordinary batch processing to begin after early preparation succeeds."),
+  GOAL_HINT_ROLLING_PUBLICATION_HOURS: optional(z.enum(["1", "3"])).describe("Hours between authorized daytime publication slots. Unset disables them."),
+  GOAL_HINT_SLIP_AI_SHADOW: enabled.describe("Allow separately approved scheduled slip review in shadow mode."),
+  GOAL_HINT_SLIP_AI_ASSIST: enabled.describe("Allow separately approved AI assistance in scheduled slip selection."),
   GOAL_HINT_PRE_MATCH_BATCH_ENABLED: enabled.describe("Opt in to the dated pre-match batch on matching production football and Best Slips worker profiles."),
   GOAL_HINT_PRE_MATCH_BATCH_EXCEPTION_DATE: optional(z.iso.date().refine(value => !value.startsWith("0000")))
     .describe("Optional Kampala date in YYYY-MM-DD format for the one-off 04:00 batch and 07:00 release."),

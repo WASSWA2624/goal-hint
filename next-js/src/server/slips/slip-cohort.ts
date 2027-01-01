@@ -104,14 +104,16 @@ export function createStoredSlipCohort(options: Readonly<{
     const configured = z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).min(1).max(maximumCompetitionScope).parse(options.competitionIds());
     if (new Set(configured).size !== configured.length) throw new MatchFeedError("unavailable");
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
-    const query = parseMatchFeedQuery(parameters, reportingToday, { ...context, providerOdds: enabled, asOf });
+    const parsed = parseMatchFeedQuery(parameters, reportingToday, { ...context, providerOdds: enabled, asOf });
+    const query = options.viewerCountry && process.env.GOAL_HINT_FIXTURE_UNION === "true"
+      ? { ...parsed, viewerCountry: options.viewerCountry } : parsed;
     const today = getFeedToday(query, asOf), range = resolveFeedDates(query, today);
     const sourceRange = validateReportingDateRange(getReportingDate(range.window.startInclusive),
       getReportingDate(utcInstantFromEpochMilliseconds(range.window.endExclusive - 1)), feedQueryRules.maximumDays + 2);
     const database = options.database();
     if (isDevelopmentDemo()) await prepareDemoRange(database, sourceRange, asOf);
     return database.transaction(async (tx) => {
-      const search = await storedFeedSearch(tx, query.search, range, configured, query.locale);
+      const search = await storedFeedSearch(tx, query.search, range, configured, query.locale, false, false, query.viewerCountry);
       const featured = context.featured === true;
       const batchRunId = context.acceptedBatchOnly ? context.forecastRunId : undefined;
       if (context.acceptedBatchOnly && (!featured || !batchRunId)) throw new MatchFeedError("unavailable");

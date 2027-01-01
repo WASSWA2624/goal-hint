@@ -104,7 +104,11 @@ export function createPredictionRefreshService(options: Readonly<{
     let member: RefreshMember;
     try { member = await options.store.loadMember(lease); }
     catch (error) {
-      if (error instanceof PredictionRefreshError && error.reason === "ineligible") return finish("skipped", error.detail);
+      if (error instanceof PredictionRefreshError && error.reason === "ineligible") {
+        if (error.detail.startsWith("mbc-")) return finish("unavailable", error.detail, undefined,
+          ["no-verified-status", "no-verified-settlement", "best-pick-abstained"]);
+        return finish("skipped", error.detail);
+      }
       throw error;
     }
     let intent = await options.store.intent(lease.jobId);

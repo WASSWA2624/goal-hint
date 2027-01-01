@@ -65,7 +65,15 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
           }
           case "bookmaker-codes": return json(await resolved.tipsters.manageBookmakerCodes(member!.accountId, String(body.code ?? ""), body.codes,
             administrator));
-          case "generate-booking-code": return json(await resolved.tipsters.generateBookingCode(member!, body, administrator));
+          case "generate-booking-code": {
+            if (!administrator) return json({ message: "Automatic code generation is available to administrators only." }, 403);
+            const input = { ...body };
+            delete input.action;
+            return json(await resolved.tipsters.generateBookingCode(member!, input, async () => {
+              const current = await resolved.sessions?.verify(readCookie(request, memberCookieName(resolved.config.production)), { touch: false });
+              return current?.accountId === member!.accountId && !current.blocked && current.administrator === true && isMemberAdminPhone(current.phone);
+            }));
+          }
           case "delete-draft": return json(await resolved.tipsters.deleteDraft(member!, String(body.id ?? ""), administrator));
           case "copy-slip-to-draft": return json(await resolved.tipsters.forkPublishedSlip(member!, String(body.code ?? ""), administrator));
           case "unpublish-slip": return json(await resolved.tipsters.unpublishOwnedSlip(member!, String(body.code ?? ""), administrator));
@@ -84,7 +92,13 @@ export function createTipsterAccountHandlers(services: MemberServicesSource = ge
           default: return json({ message: "Unknown tipster action." }, 400);
         }
       } catch (error) { return errorResponse(error); }
-    }, { services, access: "account" }),
+    }, { services, access: "account", anonymousStatus: async request => {
+      try {
+        const bytes = await readLimitedBody(request, 32 * 1024, { deadlineMs: 5_000 });
+        if (bytes && JSON.parse(new TextDecoder().decode(bytes))?.action === "generate-booking-code") return 401;
+      } catch { /* Keep the existing refusal for all other actions. */ }
+      return 403;
+    } }),
   };
 }
 

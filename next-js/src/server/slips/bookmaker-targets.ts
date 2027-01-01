@@ -31,6 +31,19 @@ export async function bookingTargetOptions(tx: Prisma.TransactionClient, country
   });
 }
 
+/** Additional targets are available only for explicit, authorized admin requests. */
+export async function verifiedRegionalTargets(tx: Prisma.TransactionClient, country: string) {
+  if (!countryPricingEnabled() || !isCountry(country)) return [];
+  const rows = await tx.$queryRaw<(BookingTarget & { verifiedAt: Date })[]>`SELECT v.id,v.country,v.providerKey,b.id bookmakerId,
+    b.name,v.legLimit,v.evidence,v.verifiedAt FROM BookmakerVerification v
+    JOIN Bookmaker b ON b.manageBetCodesKey=v.providerKey AND b.active=TRUE
+    WHERE v.active=TRUE AND v.country=${country} AND v.legLimit>0 LOCK IN SHARE MODE`;
+  return rows.flatMap(({ verifiedAt, ...row }) => {
+    const target = targetSchema.safeParse({ ...row, selectedAt: +verifiedAt, legLimit: Math.min(50, Number(row.legLimit)) });
+    return target.success ? [target.data] : [];
+  });
+}
+
 export async function currentTarget(tx: Prisma.TransactionClient, target: BookingTarget) {
   return (await bookingTargets(tx, target.country, true)).some(row => row.id === target.id && row.selectedAt === target.selectedAt && row.providerKey === target.providerKey
     && row.bookmakerId === target.bookmakerId && row.country === target.country && row.legLimit === target.legLimit && row.evidence === target.evidence);

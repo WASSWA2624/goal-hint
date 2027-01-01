@@ -104,9 +104,9 @@ export function PrivateSlipsAccount({ locale }: { locale: string }) {
     } finally { setBusyId(null); }
   }
 
-  async function generateCode(slip: PrivateSlip, bookmaker: BookmakerOption, requestId: string) {
+  async function generateCode(slip: PrivateSlip, bookmaker: BookmakerOption, requestId: string, verifyIntent?: string) {
     const result = await request("/api/account/tipster", {
-      action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId, privateSlipId: slip.id,
+      action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId, verifyIntent, privateSlipId: slip.id,
     });
     return result as unknown as GeneratedBookingCode;
   }
@@ -160,7 +160,7 @@ export function PrivateSlipsAccount({ locale }: { locale: string }) {
         </Item>;
       })}</List> : <p>No private slips saved yet.</p>}
     {editing && <SlipBookmakerCodesDialog initial={editing.codes} locale={locale} onClose={() => setEditing(null)}
-      onSave={codes => saveCodes(editing, codes)} onGenerate={(bookmaker, requestId) => generateCode(editing, bookmaker, requestId)}
+      onSave={codes => saveCodes(editing, codes)} onGenerate={(bookmaker, requestId, verifyIntent) => generateCode(editing, bookmaker, requestId, verifyIntent)}
       onPartial={items => {
         setExclusions(current => ({ ...current,
           [editing.id]: Object.fromEntries(items.map(item => [item.fixtureId, { match: item.match, reason: item.reason }])) }));

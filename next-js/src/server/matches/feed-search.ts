@@ -29,7 +29,7 @@ type Identity = { score: number; covered: number; direct: number; anchor: number
  * (away) into a full match of "Barcelona vs Real Madrid", which feedSql decides per fixture.
  * Explicit bounds fail closed rather than returning a truncated search cohort on a shared host. */
 export async function storedFeedSearch(tx: Prisma.TransactionClient, search: string, range: ReportingDateRange,
-  competitionIds: readonly number[], locale?: string, completedOnly = false, includeBatchOccurrences = false): Promise<FeedSearch | null> {
+  competitionIds: readonly number[], locale?: string, completedOnly = false, includeBatchOccurrences = false, country?: string | null): Promise<FeedSearch | null> {
   if (!search) return null;
   const prepared = prepareFootballSearch(search, locale);
   const words = prepared.tokens.length, full = 2 ** Math.min(words, feedSearchRules.maximumWords) - 1;
@@ -43,7 +43,7 @@ export async function storedFeedSearch(tx: Prisma.TransactionClient, search: str
         FROM FootballFixture f JOIN FootballSeason s ON s.id=f.seasonId
         JOIN FootballCompetition l ON l.id=s.competitionId
         LEFT JOIN PredictionCycle c ON c.id=f.activeCycleId AND c.fixtureId=f.id
-        WHERE ${publicFixtureCohortScope(range, competitionIds, completedOnly)}
+        WHERE ${publicFixtureCohortScope(range, competitionIds, completedOnly, [], country)}
         ${includeBatchOccurrences ? Prisma.sql`UNION
           SELECT DISTINCT f.homeTeamId, f.awayTeamId, l.id AS competitionId
           FROM DailyRun r JOIN RunFixture member ON member.runId=r.id
@@ -53,7 +53,7 @@ export async function storedFeedSearch(tx: Prisma.TransactionClient, search: str
           WHERE r.eatDate BETWEEN DATE_SUB(DATE(${new Date(range.window.startInclusive)}),INTERVAL 1 DAY) AND DATE(${new Date(range.window.endExclusive)})
             AND JSON_CONTAINS_PATH(r.selectionJson,'one','$.preMatchBatch')
             AND member.kickoffAt>=${new Date(range.window.startInclusive)} AND member.kickoffAt<${new Date(range.window.endExclusive)}
-            AND ${publicFixtureScope(competitionIds, completedOnly)}` : Prisma.empty}
+            AND ${publicFixtureScope(competitionIds, completedOnly, [], country)}` : Prisma.empty}
       ), teams AS (
         SELECT homeTeamId AS id FROM cohort UNION SELECT awayTeamId AS id FROM cohort
       ), competitions AS (

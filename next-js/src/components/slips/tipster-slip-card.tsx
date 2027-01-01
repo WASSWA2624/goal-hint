@@ -348,8 +348,8 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     {codes && detail && !card.locked && !detail.locked && <SlipBookmakerCodesDialog key={codes} initial={detail.codes ?? []} locale={locale} onClose={() => {
       setCodes(null); requestAnimationFrame(() => bookingTrigger.current?.focus({ preventScroll: true }));
     }}
-      {...(codes === "manage" && { onGenerate: async (bookmaker, requestId) => await postAction({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey,
-        requestId, slipCode: slip.code }) as unknown as GeneratedBookingCode,
+      {...(codes === "manage" && { onGenerate: async (bookmaker, requestId, verifyIntent) => await postAction({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey,
+        requestId, verifyIntent, slipCode: slip.code }) as unknown as GeneratedBookingCode,
         onPartial: exclusions => setPartialExclusions(Object.fromEntries(exclusions.map(item => [item.fixtureId, item.reason]))), returnTo: shareHref })}
       {...(codes === "manage" && { onSave: async (entries: SlipBookmakerCodeView[]) => {
         await postAction({ action: "bookmaker-codes", code: slip.code, codes: entries.map(({ id, code }) => ({ bookmakerId: id, code })) });

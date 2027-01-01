@@ -1,4 +1,5 @@
 import "server-only";
+import { regionalFixturePredicate } from "../slips/fixture-union.ts";
 
 import type { FeedBaselinePick } from "./matches-baseline.ts";
 import { kickoffTimeWindows } from "../../domain/kickoff-time.ts";
@@ -72,10 +73,11 @@ function inlineForecastCohort(fixtures: readonly SupplementalForecast[]) {
 }
 
 /** Shared indexed fixture cohort; aliases f/l/c denote fixture, competition and applicable cycle. */
-export function publicFixtureScope(competitionIds: readonly number[], completedOnly = false, embargoRunIds: readonly string[] = []) {
+export function publicFixtureScope(competitionIds: readonly number[], completedOnly = false, embargoRunIds: readonly string[] = [], country?: string | null) {
   const configuredCompetition = competitionIds.length ? Prisma.sql`EXISTS (SELECT 1 FROM FootballCompetitionProvider cp
     WHERE cp.competitionId=l.id AND cp.provider='api-football' AND cp.externalId IN (${Prisma.join(competitionIds)}))` : Prisma.sql`FALSE`;
-  return Prisma.sql`f.provider='api-football' AND (${configuredCompetition}
+  const membership = country ? Prisma.sql`(f.provider='api-football' OR ${regionalFixturePredicate(country)})` : Prisma.sql`f.provider='api-football'`;
+  return Prisma.sql`${membership} AND (${configuredCompetition}
       OR (c.state IN ('closed','void') AND (${visibleForecastSetSql(Prisma.sql`c.lockedSetId`, embargoRunIds)} IS NOT NULL
         OR ${visibleForecastSetSql(Prisma.sql`c.currentSetId`, embargoRunIds)} IS NOT NULL))
       OR (c.state='void' AND EXISTS (SELECT 1 FROM PredictionSet p WHERE p.cycleId=c.id
@@ -94,8 +96,8 @@ export function resolveMatchFeedCohort(query: FeedQuery, today: ReportingDate, a
 }
 
 export function publicFixtureCohortScope(range: ReportingDateRange, competitionIds: readonly number[], completedOnly = false,
-  embargoRunIds: readonly string[] = []) {
-  return Prisma.sql`${publicFixtureScope(competitionIds, completedOnly, embargoRunIds)} AND f.kickoff>=${new Date(range.window.startInclusive)} AND f.kickoff<${new Date(range.window.endExclusive)}`;
+  embargoRunIds: readonly string[] = [], country?: string | null) {
+  return Prisma.sql`${publicFixtureScope(competitionIds, completedOnly, embargoRunIds, country)} AND f.kickoff>=${new Date(range.window.startInclusive)} AND f.kickoff<${new Date(range.window.endExclusive)}`;
 }
 
 /** Apply the same fixture filters to either the current kickoff or a stored occurrence. */
@@ -107,7 +109,7 @@ function feedFixtureFilters(query: FeedQuery, range: MatchFeedRange, competition
     ? Prisma.sql`(${Prisma.join(windows.map((window) => Prisma.sql`(${kickoff}>=${new Date(window.start)} AND ${kickoff}<${new Date(window.end)})`), " OR ")})`
     : Prisma.sql`FALSE`;
   const dateWindow = days ? inWindows(days) : inWindows([{ start: range.window.startInclusive, end: range.window.endExclusive }]);
-  const scope = Prisma.sql`${publicFixtureScope(competitionIds, false, embargoRunIds)} AND ${dateWindow}
+  const scope = Prisma.sql`${publicFixtureScope(competitionIds, false, embargoRunIds, query.viewerCountry)} AND ${dateWindow}
     ${range.overnight ? Prisma.sql`AND (${kickoff}>=${range.overnight.cutoff} OR ${status}='live'
       OR (${status}='scheduled' AND ${kickoff}>${range.overnight.observedAt}))` : Prisma.empty}
     ${completedOnly ? Prisma.sql`AND ${status} IN (${Prisma.join(completedFixtureStatuses)})` : Prisma.empty}`;
@@ -320,7 +322,7 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
     ${projected?.join(Prisma.sql`${cohortJoins} ${searchJoin}`, Prisma.join(cohortFilters, " AND ")) ?? Prisma.empty}` : joins;
   const pageJoins = query.sort.by === "probability" ? joins
     : projected || publishedOnly || query.picks === "only" || !isAnyProbability(query.probability) || requireExactPrice || (query.odds && providerOdds) ? countJoins : cohortJoins;
-  return { joins, countJoins, pageJoins, joinsForFixtures, cohortJoins, cohortWhere: Prisma.join(cohortFilters, " AND "), searchJoin, scope, where: Prisma.join(filters, " AND "), searchTerms,
+  return { viewerCountry: query.viewerCountry, joins, countJoins, pageJoins, joinsForFixtures, cohortJoins, cohortWhere: Prisma.join(cohortFilters, " AND "), searchJoin, scope, where: Prisma.join(filters, " AND "), searchTerms,
     exact, exactOutcome, pickProbability, pickSelection, pickAvailable, displayAvailable, projectPick: projected !== null, displayUsesProjection,
     displayProbability, displayedSet: visibleSet, hasStoredForecastAttempt };
 }

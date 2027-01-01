@@ -1,4 +1,5 @@
 import "server-only";
+import { rollingCadence } from "../slips/publication-window.ts";
 
 import { randomUUID } from "node:crypto";
 import { createRecommendationQuoteLoader } from "../odds/recommendation-quotes.ts";
@@ -120,6 +121,7 @@ import { liveMatchPolicy, type LiveWorkload } from "./live-plan.ts";
 import { bindLiveProviderArchive } from "./live-provider-archive.ts";
 import { createLiveDiscoveryImport } from "./live-discovery-import.ts";
 import type { NormalizedFixtureMatchDetails } from "../football/fixture-match-details.ts";
+import { collectFixtureUnion } from "../slips/fixture-union.ts";
 import { warmBookmakerDiscovery } from "../slips/automatic-cohort.ts";
 import { processBestSlipBatch } from "../slips/staged-best-slip-plan.ts";
 
@@ -584,7 +586,15 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     const hourlyFixtureReconciler = hourlySelectionEnabled ? createHourlyFixtureReconciler({ database, importer: hourlyImporter,
       policy: selection, includeOverdue: coordinated,
       ...(overrides.onHourlyLookupFailure ? { onLookupFailure: overrides.onHourlyLookupFailure } : {}) }) : null;
-    const dailySelection = createDailySelectionService({ policy: selection, authority: authorities.selection, store: selectionStore, importer, cutoff,
+    const collectUnion: NonNullable<Parameters<typeof createDailySelectionService>[0]["collectUnion"]> =
+      async (day, runId, checkpoint, signal) => {
+        try {
+          await collectFixtureUnion({ database, day, runId, checkpoint, signal, now: Date.now,
+            competitionIds: policy.choices.competitionIds ?? [], verifyPublicOdds: officialBestPick.oddsPermitted,
+            deadline: Date.now() + 120_000 });
+        } catch { console.warn(JSON.stringify({ event: "fixture-union", day, runId, state: "partial" })); }
+      };
+    const dailySelection = createDailySelectionService({ collectUnion, policy: selection, authority: authorities.selection, store: selectionStore, importer, cutoff,
       ...(overrides.onDateImportFailure ? { onDateImportFailure: overrides.onDateImportFailure } : {}),
       ...(hourlyFixtureReconciler ? { hourlyImporter, reconcileHourly: hourlyFixtureReconciler.reconcile,
         ...(oddsRecoveryEnabled ? { sweepOddsHorizon: async (lease, slot, signal) => {
@@ -702,7 +712,9 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
             return { status: "failed", reason: "handler-failed", retryable: true };
           }
         } else {
-          if (context.lease.job.envelope.expiresAt < getPublicationDeadline(window.endKickoffExclusive)) {
+          const rolling = rollingCadence() > 0 && window.mode === "daily" &&
+            now >= window.endKickoffExclusive - 24 * 3_600_000 && context.lease.job.envelope.notBefore >= window.releaseAt;
+          if (!rolling && context.lease.job.envelope.expiresAt < getPublicationDeadline(window.endKickoffExclusive)) {
             return { status: "failed", reason: "eligibility-expired", retryable: false };
           }
           if (!preMatchBatchMayRelease(window, now)) return { status: "failed", reason: "rate-limited", retryable: true };
@@ -863,12 +875,13 @@ export async function createLiveRuntime(inputPolicy: RuntimePolicy, overrides: L
     }
     const batchDefinition = batchPolicy.enabled && forecastHistory && odds ? (() => {
       const batchStore = createMysqlOddsStore(database);
-      const argumentsFor = (window: PreMatchBatchWindow) => ({ window, processNotBefore: window.prepareDeadlineAt });
+      const argumentsFor = (window: PreMatchBatchWindow) => ({ window, processNotBefore:
+        window.mode === "daily" && process.env.GOAL_HINT_EARLY_PREPARATION === "true" ? window.startAt : window.prepareDeadlineAt });
       const batchRuntime = createPreMatchBatchWork({
         ...(overrides.onPreMatchBatchCollectionFailure ? { reportCollectionFailure: overrides.onPreMatchBatchCollectionFailure } : {}),
         async prepareFixtures(window, context) {
           const scope = argumentsFor(window), scopedSelection = { ...selection, preMatchBatch: scope };
-          const service = createDailySelectionService({ policy: scopedSelection, store: selectionStore, importer, hourlyImporter, cutoff,
+          const service = createDailySelectionService({ collectUnion, policy: scopedSelection, store: selectionStore, importer, hourlyImporter, cutoff,
             authority: { ...authorities.selection, verifyPolicy(value) {
               const { preMatchBatch, ...base } = value;
               return !!preMatchBatch && authorities.selection.verifyPolicy(base) && evidenceFingerprint(preMatchBatch) === evidenceFingerprint(scope);

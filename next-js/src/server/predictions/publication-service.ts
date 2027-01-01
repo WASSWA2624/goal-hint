@@ -1,4 +1,5 @@
 import "server-only";
+import { recordRegionalPicks } from "../matches/regional-best-pick.ts";
 import { predictionRunOrder } from "../../domain/prediction-run-order.ts";
 
 import { isInWindow, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
@@ -262,8 +263,9 @@ export function createRevisionPublicationService(options: Readonly<{
           await appendFixturePickPredictions(tx, refresh);
           if (revision && outcome === "published" && options.officialBestPick &&
             isIndexedForecastRegistry(forecastDecision?.registryVersion)) {
-            await appendOfficialBestPickRevision(tx, { fixtureId: fixture.id, cycleId: cycle.id, revisionId: revision.id,
+            const official = await appendOfficialBestPickRevision(tx, { fixtureId: fixture.id, cycleId: cycle.id, revisionId: revision.id,
               kickoffAt: cycle.kickoffAt, decisionAt: now, triggerKey: refresh.id }, options.officialBestPick);
+            if (official?.status === "abstained" && options.officialBestPick.oddsPermitted()) await recordRegionalPicks(tx, [revision.id], now);
           }
           await tx.predictionChangeEvent.create({ data: { fixtureId: fixture.id, version, resultId: id,
             kind: outcome === "published" ? "revision-published" : reason === "early-play" ? "eligibility-closed" : "refresh-result", at: new Date(now) } });

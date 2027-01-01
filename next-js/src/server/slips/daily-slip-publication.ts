@@ -7,6 +7,7 @@ import type { buildHourlyBestSlips } from "../../domain/best-slips.ts";
 import { getReportingDayBounds, type ReportingDate } from "../../domain/calendar.ts";
 import type { DatabaseRuntime } from "../database/client.ts";
 import { provenTrue } from "../shared/authority-proof.ts";
+import { publicationAuthorized, rollingCadence } from "./publication-window.ts";
 import { publishStoredSlot } from "./automatic-publication.ts";
 
 type BandSearch = ReturnType<typeof buildHourlyBestSlips>;
@@ -26,7 +27,7 @@ export type DailySlipPublicationResult = Readonly<{ day: string; status:
   needsDiscovery?: boolean;
   bandResults?: readonly BandPublicationResult[];
   stagedBandResults?: readonly StagedBandPublicationResult[];
-  unavailableReason?: "outside-window" | "process-incomplete" | "plan-missing" | "append-unavailable" | "deadline" | "activation-failed" | "no-verified-default" | "search-limited" | "partial-coverage" | "process-expired" | "process-failed" | "cancelled";
+  unavailableReason?: "no-delta" | "outside-window" | "process-incomplete" | "plan-missing" | "append-unavailable" | "deadline" | "activation-failed" | "no-verified-default" | "search-limited" | "partial-coverage" | "process-expired" | "process-failed" | "cancelled";
 }>;
 
 export type StagedBandPublicationResult = Readonly<{
@@ -49,13 +50,15 @@ type PublisherTiming = Readonly<{
   wait?: (delay: number, signal: AbortSignal) => Promise<unknown>;
 }>;
 
-/** Wake only for overnight slots. A restart may retry the current slot, guarded by its durable identity. */
+/** Rolling slots require explicit runtime authorization. A restart may retry the current slot, guarded by its durable identity. */
 export async function runDailySlipPublisher(publisher: Pick<ReturnType<typeof createDailySlipPublisher>, "publish">,
   signal: AbortSignal, onResult: (result: DailySlipPublicationResult) => void, once = false,
   { now = Date.now, wait = (delay, stop) => sleep(delay, undefined, { signal: stop }) }: PublisherTiming = {}) {
   const nextDue = (at: number) => {
     const { day, hourAt } = bestSlipPublicationHour(at);
-    return hourAt < bestSlipGenerationWindow(day).endExclusive ? hourAt : getReportingDayBounds(day).endExclusive;
+    if (hourAt < bestSlipGenerationWindow(day).endExclusive) return hourAt;
+    const cadence = rollingCadence() * 3_600_000;
+    return cadence ? Math.ceil(hourAt / cadence) * cadence : getReportingDayBounds(day).endExclusive;
   };
   let dueAt = nextDue(now());
   while (!signal.aborted) {
@@ -67,7 +70,7 @@ export async function runDailySlipPublisher(publisher: Pick<ReturnType<typeof cr
     }
     const slot = bestSlipPublicationHour(now());
     if (!once && slot.hourAt < dueAt) continue;
-    if (!bestSlipGenerationOpen(slot.day, slot.hourAt)) {
+    if (!bestSlipGenerationOpen(slot.day, slot.hourAt) && !publicationAuthorized(slot.day, slot.hourAt, slot.hourAt)) {
       if (once) { onResult({ day: slot.day, status: "unavailable", unavailableReason: "outside-window" }); return; }
       dueAt = nextDue(slot.hourAt);
       continue;

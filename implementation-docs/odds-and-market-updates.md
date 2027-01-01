@@ -1,5 +1,9 @@
 # Odds and market updates
 
+## Separate working catalogue
+
+[Regional inventory](../next-js/src/server/slips/fixture-union.ts) has its own expiring event bodies, collection progress and durable occurrence links. [Paged intake](../next-js/src/server/slips/event-catalogue.ts) checks snapshots and offsets and permits one restart on page expiry. The projection writes target observations and availability without writing API-Football references. A confirmed withdrawal or price change can supersede a working offer. Identical and inconclusive reads preserve its clock. A supported quote alone cannot prove forecast or result coverage. [Regional Best Pick](../next-js/src/server/matches/regional-best-pick.ts) is scoped to a verified target, open revision and policy.
+
 The [football worker](../next-js/src/server/live/live-runtime.ts) collects API-Football prices independently of page traffic. A second service, [Manage Bet Codes discovery](automatic-slips.md#bookmaker-discovery), checks whether a specific bookmaker offers a specific outcome. The services have separate credentials, budgets, receipts and expiry rules. Both start from the [stored fixture and kickoff](fixtures-and-live-data.md#from-a-provider-date-to-a-stored-fixture).
 
 ## Optional country pricing
@@ -8,7 +12,7 @@ Use the same fixture occurrence, period, market, side, line and selection throug
 
 | Consumer | With `GOAL_HINT_COUNTRY_PRICING=true` | With the switch off |
 | --- | --- | --- |
-| [Official Best Pick](prediction-engine.md#official-best-pick-for-complete-profile-revisions) | Highest eligible exact API-Football price for each qualifying outcome. Lower bookmaker ID wins a price tie | Same selection rule |
+| [Official Best Pick](prediction-engine.md#official-best-pick-for-complete-profile-revisions) | Highest eligible exact API-Football price for each qualifying outcome. Lower bookmaker ID wins a price tie. With catalogue approval a separate regional pick may follow a source abstention on an open revision | Same selection rule |
 | [Match Details market rows](markets-and-display.md#regional-quote-display) | Prefer the verified country price. Label an eligible API fallback as a reference | Use eligible source prices |
 | [Auto Build](slip-builder.md#build-flow-and-result-handling) | The server requires Supported and can use the default's verified price without a source offer | Start from exact source prices. Supported also needs the default's matching quote and substitutes its price |
 | [Scheduled slips](automatic-slips.md#which-outcomes-can-become-legs) | Mapping v3 requires an exact regional price. The forecast can qualify without a source price or priced official pick | Mapping v2 requires a priced decision on the accepted batch revision, an exact source offer for the leg and a verified target quote |

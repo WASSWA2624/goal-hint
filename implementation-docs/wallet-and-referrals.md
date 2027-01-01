@@ -1,5 +1,7 @@
 # Wallet and referral rewards
 
+**Historical booking debits.** Generate no longer creates a member purchase. The [operator reconciliation helper](../next-js/src/server/slips/legacy-booking-reconciliation.ts) handles a prior UGX 1,500 booking debit only after definitive provider failure. It locks the debit and checks the original refund key before appending a reversal. Unknown outcomes remain held. [Payment scope](payments.md#booking-code-generation).
+
 **Account → Wallet** holds credit by currency for subscription purchases. **Account → Referrals** tracks earned days separately for access redemption. Wallet and checkout require a current session for an admitted, unblocked ordinary member. Referral links, balances and appeals also require phone verification. [Account workspace](authentication.md#account-workspace-and-notices), [payments](payments.md), [subscription access](subscriptions.md).
 
 Existing balances and all historical ledger entries stay UGX. The account lock serializes every currency. Only UGX updates `MemberAccount.creditUgx`. For another currency the latest `balanceAfter` in that account and currency is authoritative. Entry numbers still increase across the account. Legacy amount field names ending in `Ugx` on currency-bearing records now mean integer minor units of that row's currency. UGX, RWF, XAF and XOF have zero decimal places. Other supported currencies use two. Holds, debits and credits share the payment currency. Earned days are account-wide.

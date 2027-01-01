@@ -470,7 +470,19 @@ export function createFootballCatalogStore(database: DatabaseRuntime, options: R
         const homeTeamId = await team(transaction, input.homeTeam, authority, changedTeams, teamHistory), awayTeamId = await team(transaction, input.awayTeam, authority, changedTeams, teamHistory);
         const competitionId = await competition(transaction, input.competition, authority, changedCompetitions, competitionHistory);
         const season = await upsertSeason(transaction, competitionId, input.competition.season!, input.competition.source);
-        const previous = historical ? null : await findExisting();
+        let previous = historical ? null : await findExisting();
+        // Both intake paths hold FootballCatalogLock. A real source ID may arrive after the regional listing.
+        if (!previous && !historical && input.kickoff !== null) {
+          const exact = await transaction.footballFixture.findMany({ where: { provider: "mbc", externalId: null,
+            kickoff: new Date(input.kickoff), seasonId: season.id, homeTeamId, awayTeamId,
+            bookmakerLinks: { some: { kickoff: new Date(input.kickoff) } } }, select: { id: true }, take: 2 });
+          if (exact.length > 1) fail("invalid-state");
+          if (exact[0]) {
+            await lockFixture(transaction, exact[0].id);
+            previous = await transaction.footballFixture.update({ where: { id: exact[0].id, externalId: null, provider: "mbc" },
+              data: { provider: PROVIDER, externalId: BigInt(input.id), dataVersion: { increment: 1n } }, include: fixtureRelations });
+          }
+        }
         if (homeTeamId === awayTeamId) fail("invalid-state");
         if (previous) { fixtureIds.push(previous.id); await lockFixture(transaction, previous.id); }
         if (previous && !fresh(input.source, previous) && !options.coordinateFixtureMutation) continue;

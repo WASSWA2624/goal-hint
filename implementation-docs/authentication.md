@@ -1,5 +1,7 @@
 # Authentication and member access
 
+**Booking generation.** The [account handler](../next-js/src/server/tipsters/tipster-http.ts) returns 401 for signed-out Generate and 403 for an ineligible signed-in account. Both the verified administrator flag and the current server phone allowlist are required. The service checks the live session again around booking and re-reads the source under existing ownership rules. A subscription, verified tipster profile or client flag grants no generation right. Manual management retains existing permissions.
+
 ## Purpose and scope
 
 Members and configured administrators share a phone-and-password login. **Account** is the member workspace for profile, devices and private records. [Subscriptions](subscriptions.md), [payments](payments.md), [wallet and referrals](wallet-and-referrals.md).

@@ -4,7 +4,19 @@ import { publicPolicy } from "./public-policy.ts";
 import { slipKickoffIntervalMs, slipKickoffWindowStart } from "./slip-kickoff-flow.ts";
 
 export const bestSlipPublicationIntervalMs = slipKickoffIntervalMs;
+// Retain the original forecast and archive buffer. Only new automated slips use the longer lead.
 export const bestSlipKickoffBufferMs = 30 * 60_000;
+export const automaticKickoffLeadMs = 60 * 60_000;
+export function hasAutomaticLead(selections: readonly { kickoffAt: number }[], at: number) {
+  return Number.isSafeInteger(at) && selections.length > 0 &&
+    selections.every(p => Number.isSafeInteger(p.kickoffAt) && p.kickoffAt - at >= automaticKickoffLeadMs);
+}
+
+export function rollingPublicationOpen(day: ReportingDate, at: number, slot: number) {
+  const start = bestSlipFixtureWindow(day).startInclusive;
+  return Number.isSafeInteger(slot) && slot >= start && (slot - start) % 3_600_000 === 0 &&
+    at >= slot && at < slot + bestSlipPublicationIntervalMs && at < getReportingDayBounds(day).endExclusive;
+}
 export const bestSlipPreferredKickoffWindowMs = 6 * 3_600_000;
 export const bestSlipAppendBatchSize = 32;
 export const stagedBestSlipBandCapacity = 24 * 3_600_000 / bestSlipPublicationIntervalMs;

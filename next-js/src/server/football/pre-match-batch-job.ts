@@ -69,7 +69,10 @@ export function hasSuccessfulPreMatchPreparation(job: StoredJob | null, window: 
 
 /** Enqueue the next eligible stage. Persisted timing wins over runtime reserve changes after a stage is queued. */
 export async function reconcilePreMatchBatchStages(queue: StageQueue, window: PreMatchBatchWindow, at: number) {
-  const prepareEnvelope = preMatchBatchStageEnvelope(window, "prepare");
+  const regular = preMatchBatchStageEnvelope(window, "prepare");
+  // A fresh run can claim preparation immediately. Existing jobs retain their pinned intervals.
+  const prepareEnvelope = window.mode === "daily" && globalThis.process.env.GOAL_HINT_EARLY_PREPARATION === "true"
+    ? { ...regular, notBefore: window.startAt } : regular;
   let prepare = await queue.inspect(durableJobId(prepareEnvelope));
   if (!prepare && preMatchBatchAllowsWork(window, at) && at < window.prepareDeadlineAt) prepare = await queue.enqueue(prepareEnvelope);
   const pinned = prepare ? pinnedWindow(prepare, window.date, "prepare") : null;

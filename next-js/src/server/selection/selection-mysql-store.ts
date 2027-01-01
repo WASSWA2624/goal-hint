@@ -1,4 +1,6 @@
 import "server-only";
+import { bookingTargets } from "../slips/bookmaker-targets.ts";
+import { regionalFixturePredicate } from "../slips/fixture-union.ts";
 
 import { randomUUID } from "node:crypto";
 import { bestSlipFixtureWindow } from "../../domain/best-slip-publication-hour.ts";
@@ -136,6 +138,19 @@ export function createMysqlDailySelectionStore(database: DatabaseRuntime, queue:
       select: { id: true }, orderBy: [{ kickoff: "asc" }, { id: "asc" }], take: policy.maxFixtures + 1,
     });
     const verified = new Set([...dates.flatMap(({ fixtureIds }) => fixtureIds), ...confirmed]);
+    if (process.env.GOAL_HINT_FIXTURE_UNION === "true") {
+      const regions = (await bookingTargets(tx)).map(t => regionalFixturePredicate(t.country));
+      if (regions.length && policy.competitionIds.length) {
+        const additional = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT f.id FROM FootballFixture f
+          JOIN FootballSeason season ON season.id=f.seasonId
+          WHERE f.status='scheduled' AND f.kickoff>=${new Date(earliestKickoff)} AND f.kickoff>${new Date(at)}
+            AND f.kickoff<${new Date(window.endExclusive)} AND (${Prisma.join(regions, " OR ")})
+            AND EXISTS (SELECT 1 FROM FootballCompetitionProvider p WHERE p.competitionId=season.competitionId
+              AND p.provider='api-football' AND p.externalId IN (${Prisma.join(policy.competitionIds)}))
+          ORDER BY f.kickoff,f.id LIMIT ${policy.maxFixtures + 1}`);
+        for (const item of additional) verified.add(item.id);
+      }
+    }
     const retainedOnly = new Set(retained.map(({ id }) => id).filter((id) => !verified.has(id)));
     return { ids: [...verified, ...retainedOnly].sort(), retainedOnly, incompleteDates };
   }

@@ -1,5 +1,11 @@
 # Server management and worker optimization
 
+## Optional 1 January worker changes
+
+The [release checklist](../next-js/docs/reports/fixture-union-2027-01-01.md) covers an approved pre-manifest catalogue pass, early preparation and rolling publication. `GOAL_HINT_EARLY_PREPARATION=true` allows a fresh daily job to overlap odds and discovery after fixture preparation and complete once history and run checks succeed. The process still requires its preparation receipt. The ordinary forecast, publication and audit deadlines remain 02:25, 02:30 and 02:36 Kampala. Dated exceptions retain their original fences.
+
+`GOAL_HINT_ROLLING_PUBLICATION_HOURS` accepts 1 or 3 with worker settings and country pricing. A once-daily cron alone cannot provide these slots. Check the actual service schedule and monitor `fixture-union`, `automatic-discovery` and `automatic-append` alongside live queues, provider rate limits and unresolved claims. AI review requires an additional explicit mode gate. No hosted schedule or budget was changed.
+
 ## Optional AI settings
 
 [AI configuration](../next-js/docs/slip-ai.md) controls grouped review and proposal stages, verified model choices, prompt, limits, billing calendar and country overrides. The publisher reloads revisions at dispatch boundaries. This integration uses a separate disabled-by-default key and usage ledger. It adds no new cron schedule and makes no retrieval calls. Provider Batch is incompatible with the active deadline. The dashboard reports request usage, recent local fallback and per-model pauses. Owners may settle held amounts once against a confirmed provider statement. Group concurrency is bounded locally and across publishers by the locked ledger. Settings changes invalidate in-flight work. The provider connection is aborted on disable where possible. See [review controls and rollback](../next-js/docs/slip-ai.md).

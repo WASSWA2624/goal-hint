@@ -35,8 +35,8 @@ export type AutomaticSearchOptions = {
 
 function comparePeers(a: Rank, b: Rank) {
   return b.confidence - a.confidence || a.slip.selections.length - b.slip.selections.length ||
-    b.preferred - a.preferred || a.lineOrder - b.lineOrder || Number(b.successive) - Number(a.successive) ||
-    a.span - b.span || a.largestGap - b.largestGap || a.first - b.first ||
+    a.span - b.span || a.largestGap - b.largestGap || b.preferred - a.preferred || a.lineOrder - b.lineOrder ||
+    Number(b.successive) - Number(a.successive) || a.first - b.first ||
     b.probability - a.probability || a.adviceRank - b.adviceRank || a.slip.id.localeCompare(b.slip.id);
 }
 

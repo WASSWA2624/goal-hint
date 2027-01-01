@@ -7,6 +7,7 @@ import { slipsMessages } from "../../../../i18n/messages/slips.ts";
 import { manageBetCodesBookmakers } from "../../../../server/slips/manage-bet-codes.ts";
 import { getRuntimePolicy } from "../../../../server/config/runtime-policy.ts";
 import { memberCountry } from "../../../../server/members/payment-markets.ts";
+import { adminBookingTargets } from "../../../../server/slips/admin-booking.ts";
 import { canCopySlipForAiEditor } from "../../../../server/members/member-admin.ts";
 
 export async function GET(request: Request) {
@@ -25,7 +26,7 @@ export async function GET(request: Request) {
         }))) return json({ message: "You can copy only your own slips." }, 403);
       }
       const items = await createBookmakerRegistry(database).manageBetCodesOptions(search, memberCountry(member.phone));
-      return json({ items, country: memberCountry(member.phone), apiCatalog: true, generationEnabled: !!getRuntimePolicy().secrets.manageBetCodesApiKey });
+      return json({ items, country: memberCountry(member.phone), apiCatalog: true, generationEnabled: false });
     }
     if (query.has("purpose")) return json({ message: "Invalid bookmaker purpose." }, 400);
     const [local, catalog] = await Promise.all([
@@ -38,8 +39,10 @@ export async function GET(request: Request) {
       }),
       manageBetCodesBookmakers().catch(() => null),
     ]);
-    if (!catalog) return json({ items: local.items, apiCatalog: false, generationEnabled: false });
-    const generationEnabled = !!getRuntimePolicy().secrets.manageBetCodesApiKey;
+    const administrator = canCopySlipForAiEditor(member);
+    if (!catalog) return json({ items: local.items, apiCatalog: false, administrator, generationEnabled: false });
+    const eligible = administrator && getRuntimePolicy().secrets.manageBetCodesApiKey
+      ? await adminBookingTargets(getDatabase(), memberCountry(member.phone), catalog).catch(() => []) : [];
     const key = search.trim().toLocaleLowerCase("en");
     const byKey = new Map(local.mapped.map(item => [item.manageBetCodesKey, item]));
     const apiItems = catalog.filter(item => !key || [item.key, item.name, ...item.aliases].some(value => value.toLocaleLowerCase("en").includes(key)))
@@ -50,6 +53,6 @@ export async function GET(request: Request) {
           logoKey: null, manageBetCodesKey: item.key })), countries: item.countries, global: item.global, supportsBook: item.supportsBook }];
       });
     const unique = new Map([...local.items, ...apiItems].map(item => [item.id, item]));
-    return json({ items: [...unique.values()].sort((left, right) => left.name.localeCompare(right.name, "en")), apiCatalog: true, generationEnabled });
+    return json({ items: [...unique.values()].sort((left, right) => left.name.localeCompare(right.name, "en")), apiCatalog: true, administrator, eligible: eligible.map(t => t.providerKey), generationEnabled: eligible.length > 0 });
   } catch { return json({ message: "Bookmakers are temporarily unavailable." }, 503); }
 }

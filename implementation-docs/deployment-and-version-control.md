@@ -1,5 +1,11 @@
 # Deployment and version control
 
+## Pending fixture union release
+
+The fixture migration explicitly uses InnoDB and requires online DML during the nullable ID change. The session allows up to 15 seconds for a metadata lock. Apply it on staging first and verify the database ledger and column grants before production promotion. The runtime settings contract recognizes all seven new rollout keys and the sample configuration leaves them disabled.
+
+The [implementation report](../next-js/docs/reports/fixture-union-2027-01-01.md) records the local rehearsal, grants, flags, blockers and rollback. Apply the nullable fixture ID migration and [role grants](../next-js/docs/deployment/fixture-union-grants.sql) before starting compatible web, football, forecast and publisher processes. Drain earlier booking writers first. Keep optional switches off until staging role, access, capability and commercial checks pass. Once a source-only number can be null, retain compatible readers even on rollback. This entry records source work only.
+
 ## 31 December Tipster slip action outlines
 
 Staging and production activated web commit `aae7c1d1086001c923d1e9c4e5a6b9f495f067b2`, Next build `SqgqA9A7JEynskJpvYTia`, from the same 57,576,434-byte archive with SHA-256 `b7be5558cd5582507793d709ea35d178fb584b0f965e28bf16d2a726d1d02fe8`. Both verified the unchanged 120-migration ledger. Production's hosted Chrome gate loaded 52 Matches and four Slips, continued Matches to 54 rows, and reported zero page errors.

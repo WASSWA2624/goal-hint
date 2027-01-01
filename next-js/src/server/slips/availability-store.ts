@@ -10,7 +10,7 @@ import { evidenceFingerprint } from "../evidence/evidence-input.ts";
 import { Prisma, type BookmakerAvailability } from "../generated/prisma/client.ts";
 import { activeTargetSql, bookingTargetOptions, currentTarget } from "./bookmaker-targets.ts";
 import { bookmakerLogoUrl } from "./manage-bet-codes.ts";
-import { discoverBatch, discoveryKey, unknownFinding, type DiscoveryFixture } from "./bookmaker-discovery.ts";
+import { type Finding, discoverBatch, discoveryKey, unknownFinding, type DiscoveryFixture } from "./bookmaker-discovery.ts";
 import { ProviderStop, type ProviderCall } from "./automatic-provider.ts";
 
 type Occurrence = { fixtureId: string; kickoffAt: number | null };
@@ -107,6 +107,20 @@ export function exactBookingQuote(row: BookmakerAvailability): BookingQuote | un
   return result.data;
 }
 
+/** A definite price or eligibility rejection only invalidates the exact working evidence sent.
+ * A concurrently refreshed offer and the append-only observation history must survive. */
+export async function invalidateRejectedOffers(tx: Prisma.TransactionClient, targetId: number,
+  submitted: readonly { fixtureId: string; kickoffAt: number; bookingQuote?: Pick<BookingQuote, "eventKey" | "outcomeKey" | "price"> }[],
+  through: number) {
+  const legs = submitted.flatMap(({ fixtureId, kickoffAt, bookingQuote: q }) => q ? [Prisma.sql`
+    (${fixtureId},${new Date(kickoffAt)},${q.eventKey},${q.outcomeKey},${q.price})`] : []);
+  if (!legs.length) return;
+  await tx.$executeRaw(Prisma.sql`UPDATE BookmakerAvailability SET expiresAt=UTC_TIMESTAMP(3)
+    WHERE targetId=${targetId} AND version=3 AND status='supported' AND checkedAt<=${new Date(through)}
+      AND expiresAt>UTC_TIMESTAMP(3) AND checkedAt<=UTC_TIMESTAMP(3)
+      AND (fixtureId,kickoff,eventKey,outcomeKey,price) IN (${Prisma.join(legs)})`);
+}
+
 export async function confirmAvailability(tx: Prisma.TransactionClient, target: BookingTarget, picks: readonly SlipSelection[], at: number) {
   if (!await currentTarget(tx, target)) return false;
   const rows = await tx.$queryRaw<BookmakerAvailability[]>(Prisma.sql`SELECT * FROM BookmakerAvailability
@@ -123,7 +137,7 @@ export async function confirmAvailability(tx: Prisma.TransactionClient, target: 
 
 export async function checkpointDiscovery(database: DatabaseRuntime, day: string, target: BookingTarget, fixtures: readonly DiscoveryFixture[],
   call: ProviderCall, supportsResolve: boolean, now = Date.now, searchOnly = false,
-  options: { runId?: string; refresh?: boolean } = {}) {
+  options: { runId?: string; refresh?: boolean; observations?: Map<string, Map<string, Finding>>; observedAt?: number } = {}) {
   let phase = "lease";
   try {
     return await discoverAndStore(database, day, target, fixtures, call, supportsResolve, now, searchOnly, options, next => { phase = next; });
@@ -136,7 +150,7 @@ export async function checkpointDiscovery(database: DatabaseRuntime, day: string
 
 async function discoverAndStore(database: DatabaseRuntime, day: string, target: BookingTarget, fixtures: readonly DiscoveryFixture[],
   call: ProviderCall, supportsResolve: boolean, now = Date.now, searchOnly = false,
-  options: { runId?: string; refresh?: boolean } = {}, progress: (phase: string) => void = () => {}) {
+  options: { runId?: string; refresh?: boolean; observations?: Map<string, Map<string, Finding>>; observedAt?: number } = {}, progress: (phase: string) => void = () => {}) {
   const owner = randomUUID(), version = activeMappingVersion(), footballDay = new Date(day);
   const ids = new Map(fixtures.map(({ fixtureId, kickoffAt }) => [fixtureId, evidenceFingerprint({ day, targetId: target.id, version, fixtureId, kickoffAt })]));
   const batch = await database.transaction(async tx => {
@@ -161,18 +175,20 @@ async function discoverAndStore(database: DatabaseRuntime, day: string, target: 
   try {
     if (!batch.length) return 0;
     progress("search");
-    const { results: findings, fallbackStop } = await discoverBatch(call, target.providerKey, batch, supportsResolve, searchOnly)
+    const { results: findings, fallbackStop } = options.observations
+      ? { results: options.observations, fallbackStop: undefined }
+      : await discoverBatch(call, target.providerKey, batch, supportsResolve, searchOnly)
       .catch((error: unknown) => {
         if (!(error instanceof ProviderStop) || !["timeout", "inconclusive"].includes(error.reason)) throw error;
         return { fallbackStop: error, results: new Map(batch.map(fixture => [fixture.fixtureId,
           new Map(fixture.keys.map(key => [key, unknownFinding(error.reason)]))])) };
       });
     progress("store");
-    const checkedAt = new Date(now());
+    const checkedAt = new Date(options.observedAt ?? now());
     await database.transaction(async tx => {
       if (!await currentTarget(tx, target)) return;
       const held = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM BookmakerDiscoveryLease
-        WHERE id IN (${Prisma.join(batch.map(f => ids.get(f.fixtureId)!))}) AND owner=${owner} AND expiresAt>${checkedAt} FOR UPDATE`);
+        WHERE id IN (${Prisma.join(batch.map(f => ids.get(f.fixtureId)!))}) AND owner=${owner} AND expiresAt>UTC_TIMESTAMP(3) FOR UPDATE`);
       if (held.length !== batch.length) throw new ProviderStop("inconclusive");
       if (version === 3) {
         const observations = batch.map(fixture => Prisma.sql`(${target.id},${target.country},${target.providerKey},${version},
@@ -186,18 +202,25 @@ async function discoverAndStore(database: DatabaseRuntime, day: string, target: 
       }
       // Partial reads never erase valid observations. Legacy observations stay frozen.
       await tx.bookmakerAvailability.deleteMany({ where: { targetId: target.id, footballDay, version,
-        fixtureId: { in: batch.map(fixture => fixture.fixtureId) }, status: "unverified", expiresAt: { lte: checkedAt } } });
+        fixtureId: { in: batch.map(fixture => fixture.fixtureId) }, expiresAt: { lte: checkedAt } } });
       // Replace only definitive observations under the occurrence lease. Both
       // operations commit together and require no UPDATE rights on identity columns.
+      const existing = version === 3 ? await availabilityRows(tx, batch, target.id, +checkedAt, target.selectedAt) : [];
+      const previous = new Map(existing.map(row => [quoteKey(row.fixtureId, discoveryKey(row)), row]));
       const replace: Prisma.Sql[] = [];
       const values = batch.flatMap(fixture => [...findings.get(fixture.fixtureId)!].map(([key, value]) => {
         const { marketKey, pickKey } = outcomeByKey.get(key)!;
+        const old = previous.get(quoteKey(fixture.fixtureId, key));
+        // A gap query for another line must never advance this quote's clock.
+        if (old && (value.status === "unverified" || old.status === value.status && old.price === value.price &&
+          old.eventKey === value.eventKey && old.outcomeKey === value.outcomeKey)) return null;
         if (version === 3 && value.status !== "unverified")
           replace.push(Prisma.sql`(${fixture.fixtureId},${new Date(fixture.kickoffAt)},${marketKey},${pickKey})`);
-        const expiresAt = new Date(Math.min(fixture.kickoffAt, value.status === "unverified" ? +checkedAt + 300_000 : Infinity));
+        const expiresAt = new Date(Math.min(fixture.kickoffAt, value.status === "unverified" ? +checkedAt + 300_000 :
+          version === 3 && value.status === "unsupported" ? +checkedAt + 3_600_000 : Infinity));
         return Prisma.sql`(${footballDay},${target.id},${fixture.fixtureId},${new Date(fixture.kickoffAt)},${version},${marketKey},${pickKey},
           ${value.status},${value.reason},${value.eventKey},${value.outcomeKey},${value.price},${checkedAt},${expiresAt})`;
-      }));
+      })).filter(value => value !== null);
       if (replace.length) await tx.$executeRaw(Prisma.sql`DELETE FROM BookmakerAvailability
         WHERE targetId=${target.id} AND version=${version} AND footballDay=${footballDay} AND checkedAt<=${checkedAt}
           AND (fixtureId,kickoff,marketKey,pickKey) IN (${Prisma.join(replace)})`);

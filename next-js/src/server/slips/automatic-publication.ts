@@ -10,7 +10,8 @@ import { auditRisk, readRiskPolicy, scheduledRisk, type SlipRisk } from "../risk
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { automaticBestSlipBandLimit, automaticBestSlipOddsBands, type BestSlipOddsBand } from "../../domain/best-slip-odds-bands.ts";
-import { bestSlipFixtureWindow, bestSlipGenerationOpen, bestSlipPublicationOpen, bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipFixtureWindow, bestSlipGenerationOpen, hasAutomaticLead, bestSlipGenerationWindow, bestSlipPublicationHour } from "../../domain/best-slip-publication-hour.ts";
+import { publicationAuthorized, rollingCadence } from "./publication-window.ts";
 import { automaticSelectionPrice, automaticSlipSelectionsEligible, bestSlipCombinationIdentity } from "../../domain/best-slips.ts";
 import { compareAutomaticPickPriority, selectAutomaticSlip } from "../../domain/automatic-slip-selector.ts";
 import { targetSchema } from "../../domain/bookmaker-availability.ts";
@@ -72,7 +73,7 @@ export async function readPools(database: DatabaseRuntime, plan: { runId: string
 export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: number, pool: TargetPool,
   excluded: ReadonlySet<string>, hasTime: () => boolean, limit = automaticBestSlipBandLimit, retrySearch = false, risk?: SlipRisk, options: AutomaticSearchOptions = {}) {
   const { startInclusive, endExclusive } = bestSlipFixtureWindow(day);
-  const eligible = pool.selections.filter(pick => pick.bookingQuote?.targetId === pool.target.id &&
+  const eligible = pool.selections.filter(pick => hasAutomaticLead([pick], at) && pick.bookingQuote?.targetId === pool.target.id &&
     pick.bookingQuote.version === activeMappingVersion() && pick.bookmaker?.name === pool.target.name && automaticSelectionPrice(pick, at, startInclusive, endExclusive) !== null)
     .sort(compareAutomaticPickPriority);
   const capacity = Math.min(limit, eligible.length, options.band ? options.band.cap ?? Infinity : automaticBestSlipBandLimit);
@@ -127,7 +128,7 @@ export function automaticChunk(day: ReportingDate, band: BestSlipOddsBand, at: n
 
 async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestSlipOddsBand, readRecovery = true) {
   const { day, database, runId } = context;
-  const scope: BookingScope = { day, target: pool.target, band, runId, staged: !!context.staged };
+  const scope: BookingScope = { ...(context.rollingSlot !== undefined && { rollingSlot: context.rollingSlot }), day, target: pool.target, band, runId, staged: !!context.staged };
   const where = { footballDay: new Date(day), country: pool.target.country, oddsBand: band };
   const [prior, bookings] = await database.query(tx => Promise.all([
     tx.automaticPickClaim.findMany({ where: { footballDay: { gte: new Date(addReportingDays(day, -1)), lte: new Date(addReportingDays(day, 1)) },
@@ -149,7 +150,7 @@ async function queueFor(context: AutomaticContext, pool: TargetPool, band: BestS
   const recovery = bookings.filter(row => row.state !== "failed").flatMap(row => {
     if (row.seal !== evidenceFingerprint({ id: row.id, proposal: row.proposal })) throw new Error("Invalid booking proposal.");
     const saved = row.proposal && proposalSchema.safeParse(JSON.parse(row.proposal)).data;
-    if (!saved || !!context.staged !== saved.scope.staged || context.staged && runId !== saved.scope.runId ||
+    if (!saved || saved.scope.rollingSlot !== context.rollingSlot || !!context.staged !== saved.scope.staged || context.staged && runId !== saved.scope.runId ||
       saved.scope.day !== day || saved.scope.band !== band || saved.scope.target.id !== pool.target.id) return [];
     const slip = saved.slip as BuiltSlip;
     if (slip.selections.some(pick => pick.bookingQuote?.version !== activeMappingVersion())) return [];
@@ -174,7 +175,7 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
   const assessedAt = now();
   const risk = await database.query(tx => scheduledRisk(tx, policy, assessedAt, pools.flatMap(pool => pool.selections)));
   const slot = bestSlipPublicationHour(now());
-  const hasTime = () => !context.signal?.aborted && now() < deadline && (draft !== undefined || bestSlipPublicationOpen(day, now())) && verifyPublicOdds();
+  const hasTime = () => !context.signal?.aborted && now() < deadline && (draft !== undefined || publicationAuthorized(day, now(), context.rollingSlot)) && verifyPublicOdds();
   const client = preview ? null : automaticProvider(database, day, runId, deadline, { now, signal: context.signal });
   const queues: Awaited<ReturnType<typeof queueFor>>[] = [];
   const capacity = new Map<BestSlipOddsBand, number>(), unavailable = new Set<BestSlipOddsBand>();
@@ -247,7 +248,8 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
             try {
               const ai = await database.query(tx => aiRevision(tx));
               const resolved = effectiveAi(ai.settings, target.country);
-              if (resolved.enabled) {
+              if (resolved.enabled && (resolved.mode === "shadow" ? process.env.GOAL_HINT_SLIP_AI_SHADOW === "true"
+                : process.env.GOAL_HINT_SLIP_AI_ASSIST === "true")) {
                 const audit: ReviewAudit = { country: target.country, band: stats.band, revision: ai.revision, model: resolved.model,
                   mode: resolved.mode, prompt: evidenceFingerprint([instructions,resolved.prompt]), reviewMs: 0, trace: [], receipts: [], source: "local-fallback",
                   reason: resolved.processing === "batch" ? "batch-deadline" : !(resolved.review || resolved.propose) ? "stages-off" : "unavailable" };
@@ -347,7 +349,8 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
             continue;
           }
           const record = reviewAudit.get(queue);
-          const receipt = { slip: evidenceFingerprint(slip.id), source: saved ? "recovery" : review ? "ai-assisted" : "local", status: "attempt" };
+          const times = slip.selections.map(p => p.kickoffAt);
+          const receipt = { slip: evidenceFingerprint(slip.id), legs: times.length, spanMinutes: (Math.max(...times) - Math.min(...times)) / 60_000, source: saved ? "recovery" : review ? "ai-assisted" : "local", status: "attempt" };
           record?.receipts.push(receipt);
           const result = await book(database, scope, slip, client.forTarget(target, callDeadline), deadline, !!saved, review ? review.revision : undefined);
           receipt.status = result.status;
@@ -368,10 +371,14 @@ export async function publishVerified(context: AutomaticContext, pools: TargetPo
             }
             const written = await append({ ...(review && { aiRevision: review.revision }), day, oddsBand: stats.band, hourAt: bestSlipPublicationHour(now()).hourAt, slip,
               verifyPublicOdds, searchLimited: stats.searchLimited, partialCoverage: pool.partialCoverage, commitBefore: deadline,
-              booking: { ...(scope.settings && { settings: scope.settings }), target, requestId: result.id, runId: scope.runId, staged: scope.staged, verifiedAt: +row.verifiedAt } });
+              booking: { ...(scope.rollingSlot !== undefined && { rollingSlot: scope.rollingSlot }), ...(scope.settings && { settings: scope.settings }), target, requestId: result.id, runId: scope.runId, staged: scope.staged, verifiedAt: +row.verifiedAt } });
             receipt.status = written.status;
             stats.published += written.appended;
-            if (written.appended) capacity.set(stats.band, remaining - written.appended);
+            if (written.appended) {
+              capacity.set(stats.band, remaining - written.appended);
+              console.info(JSON.stringify({ event: "automatic-append", day, runId, country: target.country, band: stats.band,
+                ...receipt, policyRevision: revision, elapsedMs: now() - assessedAt }));
+            }
             if (written.status === "already-published") publishedBefore.add(stats.band);
             else if (!written.appended && written.status !== "full") {
               stats.failures++;
@@ -441,11 +448,18 @@ export async function publishStoredSlot(options: Pick<AutomaticContext, "databas
   requestedHour?: number): Promise<DailySlipPublicationResult> {
   const [clock] = await options.database.query(tx => tx.$queryRaw<{ at: Date }[]>`SELECT UTC_TIMESTAMP(3) AS at`);
   const at = +clock!.at, slot = bestSlipPublicationHour(at), start = performance.now();
-  if (!bestSlipGenerationOpen(slot.day, at) || requestedHour !== undefined && slot.hourAt !== requestedHour)
+  const rolling = publicationAuthorized(slot.day, at, slot.hourAt);
+  if (!rolling && !bestSlipGenerationOpen(slot.day, at) || requestedHour !== undefined && slot.hourAt !== requestedHour)
     return { day: slot.day, status: "unavailable", unavailableReason: "outside-window" };
   if (!options.verifyPublicOdds()) return { day: slot.day, status: "odds-unavailable" };
-  const context = { ...options, runId: (await options.database.query(tx => activeWorkerSettings(tx))) ?
+  const context = { ...options, ...(rolling && { rollingSlot: slot.hourAt }), runId: (await options.database.query(tx => activeWorkerSettings(tx))) ?
     evidenceFingerprint({ kind: "automatic-slot", day: slot.day, hour: slot.hourAt }) : randomUUID(), deadline: slot.nextAt, day: slot.day,
     now: () => at + Math.floor(performance.now() - start), staged: false };
-  return publishVerified(context, await discoverPools(context));
+  const pools = await discoverPools(context);
+  if (!rolling) return publishVerified(context, pools);
+  const previous = Math.max(bestSlipGenerationWindow(slot.day).endExclusive, slot.hourAt - rollingCadence() * 3_600_000);
+  const changed = pools.filter(pool => pool.selections.some(pick => pick.bookingQuote && pick.forecast &&
+    Math.max(pick.bookingQuote.checkedAt, pick.forecast.publishedAt) >= previous && hasAutomaticLead([pick], context.now())));
+  if (!changed.length) return { day: slot.day, status: "unavailable", unavailableReason: "no-delta" };
+  return publishVerified(context, changed);
 }

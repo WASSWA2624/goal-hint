@@ -1,8 +1,9 @@
 import "server-only";
+import { recordRegionalPicks } from "../matches/regional-best-pick.ts";
 import { activeMappingVersion, contextMode, countryPricingEnabled } from "../risk/rollout.ts";
 import { readRiskPolicy } from "../risk/risk-service.ts";
 import { assessPick } from "../../domain/selection-risk.ts";
-import { bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
+import { bestSlipFixtureInterval, bestSlipFixtureWindow, automaticKickoffLeadMs } from "../../domain/best-slip-publication-hour.ts";
 import { automaticSlipMinimumProbability } from "../../domain/best-slips.ts";
 import { outcomeByKey, type BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { getPublicationDeadline, utcInstantFromEpochMilliseconds, type ReportingDate } from "../../domain/calendar.ts";
@@ -94,7 +95,7 @@ async function forecastFixtures(tx: Prisma.TransactionClient, records: readonly 
 }
 
 export type AutomaticContext = { database: DatabaseRuntime; competitionIds: readonly number[]; verifyPublicOdds(): boolean;
-  day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean; storedOnly?: boolean; targetId?: number;
+  rollingSlot?: number; day: ReportingDate; runId: string; deadline: number; now: () => number; staged?: boolean; storedOnly?: boolean; targetId?: number;
   signal?: AbortSignal | undefined; checkpoint?: () => Promise<void>; retrySearch?: boolean };
 
 /** Search each scheduled occurrence once before forecasts finish. No booking or
@@ -121,7 +122,7 @@ export async function warmBookmakerDiscovery(context: AutomaticContext) {
         WHERE cp.competitionId=c.id AND cp.provider='api-football' AND cp.externalId IN (${Prisma.join(context.competitionIds)}))
         ${countryPricingEnabled() ? Prisma.empty : Prisma.sql`AND EXISTS (SELECT 1 FROM RunFixture r
           WHERE r.runId=${runId} AND r.fixtureId=f.id AND f.activeCycleId=r.cycleId AND f.kickoff=r.kickoffAt)`}
-        AND f.status='scheduled' AND f.kickoff>=${new Date(Math.max(window.startInclusive,now()+bestSlipKickoffBufferMs))}
+        AND f.status='scheduled' AND f.kickoff>=${new Date(Math.max(window.startInclusive,now()+automaticKickoffLeadMs))}
         AND f.kickoff<${new Date(window.endExclusive)} AND h.name<>'' AND a.name<>'' AND c.name<>''
         AND NOT EXISTS (SELECT 1 FROM BookmakerAvailability av WHERE av.targetId=${target.id}
           AND av.fixtureId=f.id AND av.kickoff=f.kickoff AND av.version=${activeMappingVersion()}
@@ -180,7 +181,7 @@ export async function discoverPools(context: AutomaticContext, rejected?: Map<st
   while (hasTime() && pools.length) {
     await context.checkpoint?.();
     const page = await read(query, { featured: true, catalogue: true, independentBands: true,
-      automaticPage: { day, ...(after && { after }) }, minimumKickoffLeadMs: bestSlipKickoffBufferMs,
+      automaticPage: { day, ...(after && { after }) }, minimumKickoffLeadMs: automaticKickoffLeadMs,
       ...(context.staged && { currentForecastsOnly: true, forecastRunId: runId, acceptedBatchOnly: true }) }, { now: () => asOf });
     if (page.asOf !== asOf || page.today !== day || page.range.startInclusive !== window.startInclusive ||
       page.range.endExclusive !== window.endExclusive) throw new Error("Unbound automatic cohort.");
@@ -225,6 +226,13 @@ export async function discoverPools(context: AutomaticContext, rejected?: Map<st
         const candidate = fixture.alternatives.get(key);
         if (quote && candidate) pool.selections.push({ ...candidate, bookingQuote: quote, odds: quote.price, oddsBasis: "bookmaker",
           bookmaker: { id: pool.target.id, name: pool.target.name } });
+      }
+    }
+    if (!context.storedOnly && hasTime() && process.env.GOAL_HINT_FIXTURE_UNION === "true") {
+      const ids = page.records.flatMap(r => r.forecast ? [r.forecast.revisionId] : []);
+      for (let i = 0; i < ids.length && hasTime(); i += 50) {
+        await context.checkpoint?.();
+        await database.transaction(tx => recordRegionalPicks(tx, ids.slice(i, i + 50), now()), { isolationLevel: "RepeatableRead" });
       }
     }
     if (!page.searchLimited) break;

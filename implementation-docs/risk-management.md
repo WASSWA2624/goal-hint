@@ -1,5 +1,7 @@
 # Risk management
 
+**Scheduled selection in source.** Keep the 80% raw floor and active calibrated, conservative, stressed and context requirements. [Positive tolerance](../next-js/src/domain/automatic-slip-selector.ts) is anchored to the best product found. Mean confidence, leg count, kickoff span and largest gap precede preference votes and line ordering within that set. Zero tolerance keeps strict risk ranking. New automatic publication requires a 60-minute lead. Limits and published identities are unchanged.
+
 The owner controls selection limits in **Admin → Settings → Risk management**.
 The same policy screens new [official Best Picks](prediction-engine.md#official-best-pick-for-complete-profile-revisions),
 [scheduled Goal Hint slips](automatic-slips.md#generation-and-eligibility) and

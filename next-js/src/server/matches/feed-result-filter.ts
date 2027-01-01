@@ -1,4 +1,5 @@
 import "server-only";
+import { regionalPicks } from "./regional-best-pick.ts";
 
 import { playedFinalFixtureStatuses, type SettlementStatus } from "../../domain/market-settlement.ts";
 import { bestSlipKickoffBufferMs } from "../../domain/best-slip-publication-hour.ts";
@@ -180,6 +181,9 @@ async function readFeaturedMembership(tx: Prisma.TransactionClient, sql: ReturnT
     }
     if (rows.length < batchSize) break;
     after = rows.at(-1)!;
+  }
+  if (oddsPermitted) for (const [id, choice] of await regionalPicks(tx, sql.viewerCountry, asOf, locale, sql)) {
+    if (!picks.has(id)) picks.set(id, choice);
   }
   return picks;
 }

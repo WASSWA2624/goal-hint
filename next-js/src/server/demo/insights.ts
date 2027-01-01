@@ -127,5 +127,5 @@ export async function readDemoCurrentAvailability(tx: Prisma.TransactionClient, 
   const binding = await tx.footballFixture.findUnique({ where: { id: insights.fixtureId },
     select: { provider: true, externalId: true, homeTeamId: true, awayTeamId: true,
       facts: { select: { providerFixtureId: true, venueName: true, venueCity: true, infoRetrievedAt: true } } } });
-  return binding ? projectDemoCurrentAvailability(insights, binding, asOf) : insights;
+  return binding?.externalId != null ? projectDemoCurrentAvailability(insights, { ...binding, externalId: binding.externalId }, asOf) : insights;
 }

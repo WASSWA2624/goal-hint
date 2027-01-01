@@ -375,7 +375,7 @@ function candidateWithQuote(pick: UnpricedPick, { quote, scaled }: QuotedPrice):
   return { key, scaledOdds: scaled, selection: { ...pick, odds: quote.price, oddsBasis: quote.basis,
     ...(quote.bookmaker ? { bookmaker: quote.bookmaker } : {}) } };
 }
-function totalText(product: bigint, denominator: bigint): string {
+export function totalText(product: bigint, denominator: bigint): string {
   const hundredths = (product * 200n + denominator) / (denominator * 2n);
   return `${hundredths / 100n}.${(hundredths % 100n).toString().padStart(2, "0")}`;
 }

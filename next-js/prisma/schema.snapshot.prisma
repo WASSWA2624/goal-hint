@@ -194,6 +194,7 @@ model FootballSeason {
 }
 
 model FootballFixture {
+  bookmakerLinks        BookmakerFixtureLink[]
   novemberReplayRevisions  NovemberReplayRevision[]
   novemberReplayProjection NovemberReplayProjection?
   intelligenceShadow    IntelligenceShadowState?
@@ -208,7 +209,7 @@ model FootballFixture {
   resultObservations    ResultProviderObservation[]
   settlementBatches     SettlementBatch[]
   provider              String                        @db.VarChar(32)
-  externalId            BigInt                        @db.UnsignedBigInt
+  externalId            BigInt?                        @db.UnsignedBigInt
   homeTeamId            String                        @db.Char(36)
   awayTeamId            String                        @db.Char(36)
   seasonId              String                        @db.Char(36)
@@ -3456,4 +3457,76 @@ model SelectionRiskAudit {
   details        Json
 
   @@index([referenceId, kind], map: "SelectionRiskAudit_reference_idx")
+}
+
+// A target event can become a canonical fixture only after exact identity review.
+model BookmakerEvent {
+  targetId   Int      @db.UnsignedInt
+  eventKey   String   @db.VarChar(160)
+  kickoff    DateTime @db.DateTime(3)
+  scope      String   @db.Char(64)
+  receipt    String   @db.Char(64)
+  observedAt DateTime @db.DateTime(3)
+  expiresAt  DateTime @db.DateTime(3)
+  body       Json?
+  reason     String   @db.VarChar(48)
+
+  @@id([targetId, eventKey, kickoff])
+  @@index([scope, kickoff])
+  @@index([expiresAt])
+}
+
+model BookmakerFixtureLink {
+  targetId  Int      @db.UnsignedInt
+  eventKey  String   @db.VarChar(160)
+  kickoff   DateTime @db.DateTime(3)
+  fixtureId String   @db.Char(36)
+  scope     String   @db.Char(64)
+  receipt   String   @db.Char(64)
+  linkedAt  DateTime @db.DateTime(3)
+  fixture   FootballFixture @relation(fields: [fixtureId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([targetId, eventKey, kickoff])
+  @@unique([fixtureId, kickoff, targetId])
+  @@index([scope, kickoff])
+}
+
+model BookmakerCollection {
+  id          String    @id @db.Char(64)
+  targetId    Int       @db.UnsignedInt
+  footballDay DateTime  @db.Date
+  runId       String    @db.VarChar(64)
+  startedAt   DateTime  @db.DateTime(3)
+  finishedAt  DateTime? @db.DateTime(3)
+  state       String    @db.VarChar(32)
+  metrics     Json
+
+  @@index([targetId, footballDay, startedAt])
+}
+
+model AdminBookingIntent {
+  proposal    Json
+  id          String    @id @db.Char(64)
+  seal        String    @db.Char(64)
+  targetId    Int       @db.UnsignedInt
+  state       String    @db.VarChar(16)
+  createdAt   DateTime  @db.DateTime(3)
+  verifiedAt  DateTime? @db.DateTime(3)
+  code        String?   @db.VarChar(128)
+  totalOdds   String    @db.VarChar(16)
+  operationId String?   @db.VarChar(128)
+
+  @@index([state, createdAt])
+}
+
+model RegionalBestPick {
+  id         String   @id @db.Char(64)
+  revisionId String   @db.Char(36)
+  targetId   Int      @db.UnsignedInt
+  scope      String   @db.Char(64)
+  kickoff    DateTime @db.DateTime(3)
+  decidedAt  DateTime @db.DateTime(3)
+  decision   Json
+
+  @@index([revisionId, targetId, decidedAt])
 }

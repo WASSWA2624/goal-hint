@@ -116,10 +116,10 @@ export async function getMemberServices({ freshSettings = false }: { freshSettin
 
 export type MemberContext = Readonly<{ request: Request; services: MemberServices; member: MemberIdentity | null }>;
 /** "account" is "member" without the closed-sales refusal, for account settings a member must be able to change at any time. */
-type MemberRouteOptions = Readonly<{ services?: MemberServicesSource; access: "sign-in" | "member" | "account" | "sign-out" }>;
+type MemberRouteOptions = Readonly<{ anonymousStatus?: (request: Request) => Promise<401 | 403>; services?: MemberServicesSource; access: "sign-in" | "member" | "account" | "sign-out" }>;
 
 /** One same-origin and mode guard for member writes; sign-out can always clear the browser cookie. */
-export function memberRoute(handler: (context: MemberContext) => Promise<Response>, { services = getMemberServices, access }: MemberRouteOptions) {
+export function memberRoute(handler: (context: MemberContext) => Promise<Response>, { services = getMemberServices, access, anonymousStatus }: MemberRouteOptions) {
   const closed = () => json({ error: "closed", message: "Subscriptions are not open yet." }, 403);
   return async (request: Request): Promise<Response> => {
     if (!isSameOrigin(request)) return json({ error: "forbidden", message: memberRefusal }, 403);
@@ -130,7 +130,7 @@ export function memberRoute(handler: (context: MemberContext) => Promise<Respons
         ? closed() : json({ error: "unavailable", message: "Member access is unavailable. Try again later." }, 503);
       const member = access === "sign-in" ? null : await resolved.sessions.verify(readCookie(request, memberCookieName(resolved.config.production)));
       if (access === "member" && effectivePaywallMode(resolved.settings.settings.paywallMode, member?.paidAccessOverride) === "off") return closed();
-      if (access !== "sign-in" && !member) return json({ error: "forbidden", message: memberRefusal }, 403);
+      if (access !== "sign-in" && !member) return json({ error: "forbidden", message: memberRefusal }, anonymousStatus ? await anonymousStatus(request) : 403);
       return await handler({ request, services: resolved, member });
     } catch { return json({ error: "unavailable", message: "Member access is unavailable. Try again later." }, 503); }
   };

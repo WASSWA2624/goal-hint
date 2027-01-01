@@ -311,12 +311,12 @@ export function useTipsterDraft(locale: string, initialPicks: BuilderPick[], ini
     try { await navigator.clipboard.writeText(url); setNotice("Slip link copied."); } catch { setNotice(url); }
   }
 
-  async function generateBookingCode(bookmaker: import("@/domain/bookmaker-codes").BookmakerOption, requestId: string) {
+  async function generateBookingCode(bookmaker: import("@/domain/bookmaker-codes").BookmakerOption, requestId: string, verifyIntent?: string) {
     if (submitting.current) throw new Error("The slip is busy. Try again shortly.");
     submitting.current = true;
     setBusy(true);
     try {
-      const result = await post({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId,
+      const result = await post({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId, verifyIntent,
         ...(account.role === "private" && draftId ? { privateSlipId: draftId }
           : { picks: picks.map(({ fixtureId, marketFamily, outcome }) => ({ fixtureId, marketFamily, outcome })) }) });
       return result as unknown as GeneratedBookingCode;

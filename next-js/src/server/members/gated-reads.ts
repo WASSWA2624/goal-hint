@@ -47,11 +47,11 @@ export function createGatedReads({ resolveAccess = resolveViewerAccess, readFeed
       ...(initial.tier === "free" ? { providerOdds: true } : {}), asOf: at });
     if (initial.tier === "free" && usesPremiumFeedOracle(query)) throw new MatchFeedError("subscription-required");
     const completedOnly = restrictToPublicFeedPrices(query, initial);
-    const result = await read({ ...context, ...(query.availability && { viewerCountry: initial.country ?? null }), completedOnly, wonFirst: prefersWonFirst(initial) }, clock ?? { now: () => at });
+    const result = await read({ ...context, ...((query.availability || process.env.GOAL_HINT_FIXTURE_UNION === "true") && { viewerCountry: initial.country ?? null }), completedOnly, wonFirst: prefersWonFirst(initial) }, clock ?? { now: () => at });
     const access = await contentAccess(recheckAccess);
     if (access.tier === "free" && usesPremiumFeedOracle(query)) throw new MatchFeedError("subscription-required");
     if (completedOnly !== restrictToPublicFeedPrices(query, access) ||
-        query.availability && initial.country !== access.country || prefersWonFirst(initial) !== prefersWonFirst(access)) throw new MatchFeedError("unavailable");
+        (query.availability || process.env.GOAL_HINT_FIXTURE_UNION === "true") && initial.country !== access.country || prefersWonFirst(initial) !== prefersWonFirst(access)) throw new MatchFeedError("unavailable");
     return { result, access };
   }
   function projectFeed(response: StoredMatchFeedResponse, access: ViewerAccess) {
@@ -74,7 +74,11 @@ export function createGatedReads({ resolveAccess = resolveViewerAccess, readFeed
       return "pages" in result ? { pages: result.pages.map(page => projectFeed(page, access)) } : { page: projectFeed(result.page, access) };
     },
     async detail(...args: Parameters<typeof readPublicMatchDetail>) {
-      const response = await readDetail(...args), access = await contentAccess(recheckAccess), result = gateDetailResponse(response, access);
+      const initial = process.env.GOAL_HINT_FIXTURE_UNION === "true" ? await contentAccess(resolveAccess) : null;
+      const response = initial ? await readDetail(args[0], args[1], args[2], initial.country ?? null) : await readDetail(...args);
+      const access = await contentAccess(recheckAccess);
+      if (initial && initial.country !== access.country) throw new MatchFeedError("not-found");
+      const result = gateDetailResponse(response, access);
       try { return access.tier === "free" ? matchDetailResponseSchema.parse(result) : result; }
       catch { throw new MatchFeedError("unavailable"); }
     },

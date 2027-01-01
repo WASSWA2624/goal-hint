@@ -139,6 +139,7 @@ export function createPreMatchBatchWork(options: Readonly<{
     catch {
       await context.checkpoint();
       options.reportCollectionFailure?.(phase);
+      return false;
     }
   }
   return {
@@ -147,6 +148,15 @@ export function createPreMatchBatchWork(options: Readonly<{
       if (!fixturesPrepared && !await options.prepareFixtures(window, context)) return retry;
       const through = Math.min(segmentEndAt, context.deadlineAt);
       while (through - now() > minute) {
+        if (window.mode === "daily" && process.env.GOAL_HINT_EARLY_PREPARATION === "true") {
+          const [odds] = await Promise.all([collect("odds", options.collectOdds, window, context),
+            options.collectDiscovery && collect("discovery", options.collectDiscovery, window, context)]);
+          const history = through - now() > minute && await collect("history", options.collectHistory, window, context);
+          await context.checkpoint();
+          // Forecast jobs are themselves fenced by this successful preparation receipt.
+          const run = await options.inspectRun(window);
+          return run && odds !== false && history !== false ? complete : retry;
+        }
         await collect("odds", options.collectOdds, window, context);
         if (options.collectDiscovery && window.mode === "daily" && through - now() > minute &&
           (countryPricingEnabled() || window.prepareDeadlineAt - now() <= 30 * minute)) {

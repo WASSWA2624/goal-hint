@@ -55,8 +55,10 @@ import { lockMemberAccount } from "../members/access-codes.ts";
 import { forecastEmbargoRunIds } from "../matches/forecast-embargo.ts";
 import { storedRevisions } from "../predictions/history-read.ts";
 import { isMarketFamily } from "../../domain/markets.ts";
-import { manageBetCodesBookmakers, bookManageBetCode, type ManageBetCodesPick } from "../slips/manage-bet-codes.ts";
-import { appendWalletEntry, spendableCredit, InsufficientCredit } from "../members/wallet.ts";
+import { type ManageBetCodesPick } from "../slips/manage-bet-codes.ts";
+import { canCopySlipForAiEditor } from "../members/member-admin.ts";
+import { ProviderStop } from "../slips/automatic-provider.ts";
+import { generateAdminBooking } from "../slips/admin-booking.ts";
 import { slipSnapshotSchema } from "../../domain/slip-snapshot.ts";
 import { assertHistorySeal, historyJson } from "../predictions/history-read.ts";
 
@@ -254,7 +256,7 @@ type FixtureForPick = {
 
 async function fixturesForDraft(tx: Tx, draft: TipsterDraft, now: Date, forPublication: boolean, viewerCountry?: string | null) {
   const ids = draft.selections.map(({ fixtureId }) => fixtureId);
-  const fixtures = await tx.footballFixture.findMany({ where: { id: { in: ids } }, select: {
+  const fixtures = await tx.footballFixture.findMany({ where: { provider: "api-football", id: { in: ids } }, select: {
     id: true, kickoff: true, status: true, regulationHome: true, regulationAway: true, regulationVerifiedAt: true,
     homeTeam: { select: { name: true } }, awayTeam: { select: { name: true } },
     season: { select: { competition: { select: { name: true, country: true } } } },
@@ -627,7 +629,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     return database.query(async (tx) => {
       const at = new Date(now());
       const fixtures = await tx.footballFixture.findMany({ where: {
-        status: "scheduled", kickoff: { gt: at },
+        provider: "api-football", status: "scheduled", kickoff: { gt: at },
         ...(fixtureId ? { id: fixtureId } : { OR: [{ homeTeam: { nameSearch: { contains: term.toLocaleLowerCase("en") } } },
           { awayTeam: { nameSearch: { contains: term.toLocaleLowerCase("en") } } },
           { season: { competition: { nameSearch: { contains: term.toLocaleLowerCase("en") } } } }] }),
@@ -886,116 +888,89 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "ReadCommitted" });
   }
 
-  async function generateBookingCode(member: MemberIdentity, input: unknown, administrator = false) {
+  async function generateBookingCode(member: MemberIdentity, input: unknown, verifySession?: () => Promise<boolean>) {
+    const administrator = canCopySlipForAiEditor(member);
+    if (!administrator || !verifySession || !await verifySession())
+      throw new TipsterError("not-approved", "Automatic code generation is available to administrators only.");
     const parsed = bookingCodeGenerationSchema.safeParse(input);
     if (!parsed.success) throw new TipsterError("invalid-draft", "Review the bookmaker and original slip selections.");
     if (!manageBetCodesApiKey) throw new TipsterError("unavailable", "Booking code generation is not configured.");
-    const bookmaker = (await manageBetCodesBookmakers()).find(item => item.key === parsed.data.bookmakerKey);
-    if (!bookmaker?.supportsBook) throw new TipsterError("invalid-draft", "This bookmaker cannot create booking codes.");
     if (parsed.data.goalHintSlipId || parsed.data.slipCode || parsed.data.draftId)
       await database.query(tx => approvedProfile(tx, member.accountId, false, administrator));
 
-    let picks: Array<Omit<ManageBetCodesPick, "oddsDecimal"> & { oddsDecimal: string | null }>;
-    if (parsed.data.goalHintSlipId) {
-      if (!administrator) throw new TipsterError("not-found", "Slip not found.");
-      const slip = await database.query(async tx => {
-        const [row] = await tx.$queryRaw<{ snapshotJson: unknown; validIntegrity: unknown }[]>`
-          SELECT snapshotJson, integrity=SHA2(CAST(snapshotJson AS CHAR),256) AS validIntegrity
-          FROM PublishedSlip WHERE id=${parsed.data.goalHintSlipId} LIMIT 1`;
-        if (!row) throw new TipsterError("not-found", "Slip not found.");
-        try {
-          assertHistorySeal(row.validIntegrity);
-          return slipSnapshotSchema.parse(historyJson(row.snapshotJson));
-        } catch { throw new TipsterError("unavailable", "The published slip is unavailable."); }
-      });
-      picks = slip.selections.map(selection => ({ fixtureId: selection.fixtureId, kickoffAt: new Date(selection.kickoffAt).toISOString(),
-        homeTeam: selection.homeTeam.name ?? "", awayTeam: selection.awayTeam.name ?? "", competition: selection.competition.name ?? "",
-        marketFamily: selection.family, outcome: selection.selection, line: null, oddsDecimal: selection.odds }));
-    } else if (parsed.data.privateSlipId) {
-      picks = await database.query(async tx => {
-        const slip = await tx.memberPrivateSlip.findFirst({ where: { id: parsed.data.privateSlipId!, accountId: member.accountId },
-          select: { draftJson: true } });
-        const inputDraft = slip && tipsterDraftSchema.safeParse(slip.draftJson);
-        if (!inputDraft || !inputDraft.success) throw new TipsterError("not-found", "Private slip not found.");
-        const { selections } = await fixturesForDraft(tx, inputDraft.data, await atFromDatabase(tx), false);
-        return selections.map(selection => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() }));
-      });
-    } else if (parsed.data.slipCode) {
-      const slip = await database.query(tx => tx.tipsterSlip.findUnique({ where: { code: parsed.data.slipCode! }, select: {
-        status: true, profile: { select: { accountId: true } },
-        publication: { select: { selections: { orderBy: { position: "asc" }, select: {
-          fixtureId: true, kickoffAt: true, homeTeam: true, awayTeam: true, competition: true,
-          marketFamily: true, outcome: true, line: true, oddsDecimal: true,
-        } } } },
-      } }));
-      if (!slip?.publication || slip.status !== "published" || !administrator && slip.profile.accountId !== member.accountId)
-        throw new TipsterError("not-found", "Slip not found.");
-      picks = slip.publication.selections.map(selection => ({ fixtureId: selection.fixtureId, kickoffAt: selection.kickoffAt.toISOString(),
-        homeTeam: selection.homeTeam, awayTeam: selection.awayTeam, competition: selection.competition,
-        marketFamily: selection.marketFamily, outcome: selection.outcome, line: selection.line === null ? null : Number(selection.line),
-        oddsDecimal: selection.oddsDecimal?.toString() ?? "" }));
-    } else if (parsed.data.draftId) {
-      const draftId = parsed.data.draftId!;
-      picks = await database.query(async tx => {
-        const draft = await tx.tipsterSlip.findFirst({ where: { id: draftId, status: "draft", profile: { accountId: member.accountId } },
-          select: { draftJson: true } });
-        if (!draft || !record(draft.draftJson)) throw new TipsterError("not-found", "Draft not found.");
-        const inputDraft = tipsterDraftSchema.safeParse(draft.draftJson);
-        if (!inputDraft.success) throw new TipsterError("invalid-draft", "Review the original slip selections before generating a code.");
-        const { selections } = await fixturesForDraft(tx, inputDraft.data, await atFromDatabase(tx), false);
-        return selections.map(selection => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() }));
-      });
-    } else {
-      const submitted = parsed.data.picks ?? [];
-      const draft = tipsterDraftSchema.safeParse({ priceUgx: 0, selections: submitted.map(({ fixtureId, marketFamily, outcome }) => ({ fixtureId, marketFamily, outcome })) });
-      if (!draft.success) throw new TipsterError("invalid-draft", "Review the original slip selections before generating a code.");
-      picks = await database.query(async tx => {
-        const { selections } = await fixturesForDraft(tx, draft.data, await atFromDatabase(tx), false);
-        return selections.map(selection => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() }));
-      });
-    }
-    if (!picks.length || picks.length > 30 || picks.some(item => !item.oddsDecimal || !item.homeTeam.trim() || !item.awayTeam.trim() || !item.competition.trim()))
-      throw new TipsterError("invalid-draft", "Every original selection needs match details and a saved decimal price before code generation.");
-    const bookablePicks: ManageBetCodesPick[] = picks.map(item => ({ ...item, oddsDecimal: item.oddsDecimal! }));
-
-    const idempotencyKey = `mbc:${createHash("sha256").update(member.accountId).update(":").update(parsed.data.requestId).digest("hex")}`;
-    let charged = false;
-    if (!administrator) {
-      try {
-        await database.transaction(async tx => {
-          const previous = await tx.walletEntry.findUnique({ where: { requestKey: idempotencyKey }, select: { amountUgx: true } });
-          if (previous) {
-            const refunded = await tx.walletEntry.findUnique({ where: { requestKey: `${idempotencyKey}:refund` }, select: { id: true } });
-            if (refunded || previous.amountUgx !== -1_500) throw new TipsterError("invalid-transition", "Start a new generation request.");
-            return;
-          }
-          const available = await spendableCredit(tx, member.accountId);
-          if (available === null) throw new TipsterError("unavailable", "Wallet credit is unavailable.");
-          if (available < 1_500) throw new InsufficientCredit(available);
-          const at = await atFromDatabase(tx);
-          await appendWalletEntry(tx, member.accountId, { kind: "purchase", amountUgx: -1_500, actor: "member", at,
-            requestKey: idempotencyKey, note: "Manage Bet Codes booking code" });
-        }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
-        charged = true;
-      } catch (error) {
-        if (error instanceof InsufficientCredit) throw new TipsterError("insufficient-credit", "Add UGX 1,500 to your wallet to generate this code.");
-        throw error;
+    const readPicks = async () => {
+      let picks: Array<Omit<ManageBetCodesPick, "oddsDecimal"> & { oddsDecimal: string | null }>;
+      if (parsed.data.goalHintSlipId) {
+        if (!administrator) throw new TipsterError("not-found", "Slip not found.");
+        const slip = await database.query(async tx => {
+          const [row] = await tx.$queryRaw<{ snapshotJson: unknown; validIntegrity: unknown }[]>`
+            SELECT snapshotJson, integrity=SHA2(CAST(snapshotJson AS CHAR),256) AS validIntegrity
+            FROM PublishedSlip WHERE id=${parsed.data.goalHintSlipId} LIMIT 1`;
+          if (!row) throw new TipsterError("not-found", "Slip not found.");
+          try {
+            assertHistorySeal(row.validIntegrity);
+            return slipSnapshotSchema.parse(historyJson(row.snapshotJson));
+          } catch { throw new TipsterError("unavailable", "The published slip is unavailable."); }
+        });
+        picks = slip.selections.map(selection => ({ fixtureId: selection.fixtureId, kickoffAt: new Date(selection.kickoffAt).toISOString(),
+          homeTeam: selection.homeTeam.name ?? "", awayTeam: selection.awayTeam.name ?? "", competition: selection.competition.name ?? "",
+          marketFamily: selection.family, outcome: selection.selection, line: null, oddsDecimal: selection.odds }));
+      } else if (parsed.data.privateSlipId) {
+        picks = await database.query(async tx => {
+          const slip = await tx.memberPrivateSlip.findFirst({ where: { id: parsed.data.privateSlipId!, accountId: member.accountId },
+            select: { draftJson: true } });
+          const inputDraft = slip && tipsterDraftSchema.safeParse(slip.draftJson);
+          if (!inputDraft || !inputDraft.success) throw new TipsterError("not-found", "Private slip not found.");
+          const { selections } = await fixturesForDraft(tx, inputDraft.data, await atFromDatabase(tx), false);
+          return selections.map(selection => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() }));
+        });
+      } else if (parsed.data.slipCode) {
+        const slip = await database.query(tx => tx.tipsterSlip.findUnique({ where: { code: parsed.data.slipCode! }, select: {
+          status: true, profile: { select: { accountId: true } },
+          publication: { select: { selections: { orderBy: { position: "asc" }, select: {
+            fixtureId: true, kickoffAt: true, homeTeam: true, awayTeam: true, competition: true,
+            marketFamily: true, outcome: true, line: true, oddsDecimal: true,
+          } } } },
+        } }));
+        if (!slip?.publication || slip.status !== "published" || !administrator && slip.profile.accountId !== member.accountId)
+          throw new TipsterError("not-found", "Slip not found.");
+        picks = slip.publication.selections.map(selection => ({ fixtureId: selection.fixtureId, kickoffAt: selection.kickoffAt.toISOString(),
+          homeTeam: selection.homeTeam, awayTeam: selection.awayTeam, competition: selection.competition,
+          marketFamily: selection.marketFamily, outcome: selection.outcome, line: selection.line === null ? null : Number(selection.line),
+          oddsDecimal: selection.oddsDecimal?.toString() ?? "" }));
+      } else if (parsed.data.draftId) {
+        const draftId = parsed.data.draftId!;
+        picks = await database.query(async tx => {
+          const draft = await tx.tipsterSlip.findFirst({ where: { id: draftId, status: "draft", profile: { accountId: member.accountId } },
+            select: { draftJson: true } });
+          if (!draft || !record(draft.draftJson)) throw new TipsterError("not-found", "Draft not found.");
+          const inputDraft = tipsterDraftSchema.safeParse(draft.draftJson);
+          if (!inputDraft.success) throw new TipsterError("invalid-draft", "Review the original slip selections before generating a code.");
+          const { selections } = await fixturesForDraft(tx, inputDraft.data, await atFromDatabase(tx), false);
+          return selections.map(selection => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() }));
+        });
+      } else {
+        const submitted = parsed.data.picks ?? [];
+        const draft = tipsterDraftSchema.safeParse({ priceUgx: 0, selections: submitted.map(({ fixtureId, marketFamily, outcome }) => ({ fixtureId, marketFamily, outcome })) });
+        if (!draft.success) throw new TipsterError("invalid-draft", "Review the original slip selections before generating a code.");
+        picks = await database.query(async tx => {
+          const { selections } = await fixturesForDraft(tx, draft.data, await atFromDatabase(tx), false);
+          return selections.map(selection => ({ ...selection, kickoffAt: selection.kickoffAt.toISOString() }));
+        });
       }
-    }
-
+      return picks;
+    };
     try {
-      const booking = await bookManageBetCode({ apiKey: manageBetCodesApiKey, bookmaker, picks: bookablePicks, idempotencyKey });
-      return { ...booking, chargeUgx: administrator ? 0 : 1_500 };
+      return await generateAdminBooking(database, member, parsed.data, readPicks, verifySession);
     } catch (error) {
-      if (charged) await database.transaction(async tx => {
-        const refundKey = `${idempotencyKey}:refund`;
-        if (await tx.walletEntry.findUnique({ where: { requestKey: refundKey }, select: { id: true } })) return;
-        const at = await atFromDatabase(tx);
-        await appendWalletEntry(tx, member.accountId, { kind: "reversal", amountUgx: 1_500, actor: "system", at,
-          requestKey: refundKey, note: "Refunded failed booking code generation" });
-      }, { isolationLevel: "ReadCommitted", timeout: 10_000 });
       if (TipsterError.is(error)) throw error;
-      throw new TipsterError("booking-failed", error instanceof Error ? error.message : "Booking code generation failed.");
+      if (error instanceof ProviderStop) {
+        if (error.reason === "odds_changed" || error.reason === "games_not_bookable")
+          throw new TipsterError("booking-failed", "The bookmaker changed a price or withdrew a selection. Review the full slip.");
+        if (error.reason === "timeout" || error.reason === "inconclusive")
+          throw new TipsterError("booking-failed", "Booking confirmation is pending. No code has been added.");
+      }
+      throw new TipsterError("booking-failed", "The complete code could not be verified. Check bookmaker availability before trying again.");
     }
   }
 

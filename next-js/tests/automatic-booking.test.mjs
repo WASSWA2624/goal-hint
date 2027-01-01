@@ -168,10 +168,11 @@ test("a booking rejects two outcomes from the same fixture", () => {
   assert.notEqual(claimIdentity(pick(1)), claimIdentity(pick(1, "2.00", "draw")));
 });
 
-test("one booking identity, immutable claims and repriced codes require the same supported sections", async () => {
+test("one booking identity, immutable claims and exact returned prices are mandatory", async () => {
   const s = slip([pick(1), pick(2)]), request = bookingRequest(scope, s);
   assert.equal(request.body.strict, true);
-  assert.equal(request.body.accept_odds_change, true);
+  assert.equal(request.body.accept_odds_change, false);
+  assert.equal(bookingRequest(scope, s, true).body.accept_odds_change, true);
   assert.equal(bookingRequest(scope, slip([pick(2), pick(1)])).id, request.id);
   assert.notEqual(bookingRequest(scope, slip([pick(1, "2.01"), pick(2)])).id, request.id);
   assert.equal(claimIdentity(pick(1)), claimIdentity(pick(1, "2.05")));
@@ -194,7 +195,7 @@ test("one booking identity, immutable claims and repriced codes require the same
   assert.equal(verifiedCode(live, request, s), success.code);
   const repriced = { ...live, total_odds: "3.36", picks: live.picks.map(pick => ({ ...pick,
     outcome: { ...pick.outcome, odds: "1.64" } })) };
-  assert.equal(verifiedCode(repriced, request, s), success.code);
+  assert.equal(verifiedCode(repriced, request, s), null);
   const direct = { ...live, target: { key: "betpawa" }, picks: live.picks.map(p => ({ ...p,
     event: { id: p.event.id, home: "", away: "", league: "", kickoff: "" } })) };
   assert.equal(verifiedCode(direct, request, s), success.code);
@@ -203,13 +204,13 @@ test("one booking identity, immutable claims and repriced codes require the same
     ? { items: [{ status: "succeeded", target: success.bookmaker, destination_code: success.code }], total: 1 }
     : action === "history" ? { items: [{ ...success, picks_count: 2 }] }
     : { ...success, original_count: null, dropped: [], total_odds: "3.80", selections: [{ ...a, odds: "1.90" }, b] }, request, s);
-  assert.equal(restored, success.code);
+  assert.equal(restored, null);
   assert.equal(verifiedCode({ ...live, target: "different" }, request, s), null);
   assert.equal(verifiedCode({ ...live, selections_count: 1 }, request, s), null);
   const right = live.picks[1];
   const relabelled = { ...right, event: { ...right.event, home: right.event.home + " FC", league: "Other",
     kickoff: new Date(kickoffAt + 60_000).toISOString() } };
-  assert.equal(verifiedCode({ ...live, picks: [live.picks[0], relabelled] }, request, s), success.code);
+  assert.equal(verifiedCode({ ...live, picks: [live.picks[0], relabelled] }, request, s), null);
   for (const replacement of [{ ...right, event: { ...right.event, home: "Wrong team" } },
     { ...right, market: { ...right.market, subject: "away" } },
     { ...right, outcome: { canonical: "away", odds: right.outcome.odds } }])
@@ -229,10 +230,10 @@ test("one booking identity, immutable claims and repriced codes require the same
   const recovered = await reconcile(async (action, path) => {
     calls.push(action);
     return path.startsWith("/operations") ? { operations: [{ status: "succeeded", target: success.bookmaker,
-      destination_code: success.code }] } : { books: [success] };
+      destination_code: success.code }] } : action === "readback" ? { ...success, selections: [b, a] } : { books: [success] };
   }, request, s);
   assert.equal(recovered, success.code);
-  assert.deepEqual(calls, ["history", "history"]);
+  assert.deepEqual(calls, ["history", "history", "readback"]);
   await assert.rejects(reconcile(async () => ({ operations: [{ status: "outcome_unknown", target: success.bookmaker }] }), request, s), ProviderStop);
 });
 
@@ -556,7 +557,9 @@ test("the last minute admits staged reservation checks and the cutoff rejects th
   };
   const database = { transaction: op => op(tx) };
   const book = () => bookCandidate(database, scope, candidate, () => assert.fail("No paid provider call"), window.deadlineAt);
-  assert.equal((await book()).status, "stale", "the missing current target is evaluated at 02:29:59.999");
+  assert.equal((await book()).status, "closed", "a 03:00 kickoff has insufficient lead");
+  candidate.selections = [{ ...selection, kickoffAt: window.deadlineAt + 3_600_000 }];
+  assert.equal((await book()).status, "stale", "a later kickoff reaches target validation at 02:29:59.999");
   clock++;
   assert.equal((await book()).status, "closed");
 });

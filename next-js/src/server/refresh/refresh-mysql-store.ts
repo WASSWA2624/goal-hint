@@ -1,4 +1,8 @@
 import "server-only";
+import { occurrenceCoverage } from "../results/occurrence-coverage.ts";
+import { buildFixtureModelEvidence } from "../evidence/fixture-model-evidence.ts";
+import { readLiveLocalGoalHistory } from "../intelligence/live-local-history.ts";
+import { estimateLocalGoals } from "../intelligence/local-goals-model.ts";
 import { predictionRunOrder } from "../../domain/prediction-run-order.ts";
 
 import { createPredictionWindow, getReportingDate, isInWindow, predictionWindowDays, utcInstantFromEpochMilliseconds } from "../../domain/calendar.ts";
@@ -110,6 +114,24 @@ export function createMysqlRefreshStore(database: DatabaseRuntime, queue: JobQue
       !isInWindow(cycle.kickoffAt, createPredictionWindow(getReportingDate(now), predictionWindowDays(window)))) return refreshFail("ineligible", "outside-window");
     const latest = await tx.predictionSet.findFirst({ where: { fixtureId: fixture.id }, orderBy: { fixtureRevision: "desc" }, select: { runSequence: true } });
     if (latest && predictionRunOrder(latest.runSequence) >= predictionRunOrder(row.run.sequence)) return refreshFail("ineligible", "older-run");
+    if (fixture.externalId === null || fixture.provider !== "api-football") {
+      if (fixture.provider !== "mbc" || fixture.externalId !== null ||
+        process.env.GOAL_HINT_FIXTURE_UNION !== "true") return refreshFail("ineligible", "source-unavailable");
+      const cutoffAt = manifest.preMatchBatch ? Math.min(now, manifest.preMatchBatch.window.prepareDeadlineAt) : now;
+      const target = { fixtureId: fixture.id, homeTeamId: fixture.homeTeamId, awayTeamId: fixture.awayTeamId, kickoffAt: cycle.kickoffAt };
+      const coverage = occurrenceCoverage(target, now);
+      const history = await readLiveLocalGoalHistory(tx, null, cutoffAt, { ...target, externalFixtureId: null });
+      const competitionId = history[0]?.competitionId;
+      const evidence = competitionId && buildFixtureModelEvidence({
+        fixture: { ...target, competitionId, forecastAt: cutoffAt }, history,
+      });
+      const forecast = evidence && estimateLocalGoals({ fixture: evidence.fixture,
+        history: evidence.history.map(({ halfTime, ...score }) => { void halfTime; return score; }) });
+      // The event feed has no authorized early-play or regulation-score authority.
+      // Persist a terminal abstention through the leased refresh outcome, never an API-Football observation.
+      return refreshFail("ineligible", forecast && forecast.expectedGoals
+        ? coverage.reason : "mbc-insufficient-history");
+    }
     const external = (team: typeof fixture.homeTeam) => Number(team.providers.find((item) => item.provider === "api-football")?.externalId);
     const cutoffAt = manifest.preMatchBatch ? Math.min(now, manifest.preMatchBatch.window.prepareDeadlineAt) : now;
     const context = parseEvidenceContext({ ...identity, fixtureVersion: fixture.dataVersion, provider: "api-football", externalFixtureId: Number(fixture.externalId),

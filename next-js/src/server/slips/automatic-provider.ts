@@ -1,4 +1,5 @@
 import "server-only";
+import { readLimitedBody } from "../http/private-http.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
@@ -6,11 +7,11 @@ import type { BookingTarget } from "../../domain/bookmaker-availability.ts";
 import { getRuntimePolicy } from "../config/runtime-policy.ts";
 import { DatabaseBusinessError, type DatabaseRuntime } from "../database/client.ts";
 import { apiOrigin } from "./manage-bet-codes.ts";
-import { currentTarget } from "./bookmaker-targets.ts";
+import { currentTarget, verifiedRegionalTargets } from "./bookmaker-targets.ts";
 
 export class ProviderStop extends DatabaseBusinessError {
   readonly reason: "budget" | "disabled" | "configuration" | "quota" | "rate-limit" | "timeout" | "inconclusive"
-    | "odds_changed" | "games_not_bookable" | "book_failed" | "deadline";
+    | "odds_changed" | "games_not_bookable" | "book_failed" | "page_expired" | "deadline";
 
   constructor(reason: ProviderStop["reason"]) {
     super(reason);
@@ -19,7 +20,7 @@ export class ProviderStop extends DatabaseBusinessError {
 }
 
 type Action = "discovery" | "markets" | "resolve" | "book" | "readback" | "history";
-export type ProviderCall = (action: Action, path: string, units: number, body?: unknown, key?: string) => Promise<unknown>;
+export type ProviderCall = (action: Action, path: string, units: number, body?: unknown, key?: string, authorize?: () => Promise<boolean>) => Promise<unknown>;
 const metadata = z.object({
   billing: z.object({ price: z.number().nonnegative().optional(), units: z.number().int().nonnegative().optional() }).optional(),
   error: z.object({ code: z.string() }).optional(),
@@ -34,7 +35,8 @@ const usage = z.object({
 export function meteredUnits(units: number, result: unknown) {
   if (!units || !result || typeof result !== "object") return units;
   const rows = (event: { markets?: unknown }) => Array.isArray(event?.markets) ? event.markets.length : 0;
-  const data = result as { results?: { events?: { markets?: unknown }[] }[]; markets?: unknown };
+  const data = result as { events?: { markets?: unknown }[]; results?: { events?: { markets?: unknown }[] }[]; markets?: unknown };
+  if (Array.isArray(data.events)) return Math.max(units, Math.ceil(data.events.reduce((sum, e) => sum + rows(e), 0) / 200));
   if (!Array.isArray(data.results)) return Math.max(units, Math.ceil(rows(data) / 200));
   return Math.max(units, data.results.reduce((sum, page) => sum + Math.max(1, Math.ceil(
     (Array.isArray(page?.events) ? page.events.reduce((count, event) => count + rows(event), 0) : 0) / 200)), 0));
@@ -49,8 +51,8 @@ export function retryDelay(headers: Headers, at: number, retry: number) {
 /** Serialize admission, never network I/O. Count in fiftieths of a credit. A
  * timeout retains its reservation until there is affirmative billing evidence. */
 export function automaticProvider(database: DatabaseRuntime, day: string, runId: string, deadline: number,
-  { policy = getRuntimePolicy(), request = fetch, now = Date.now, signal }: {
-    policy?: ReturnType<typeof getRuntimePolicy>; request?: typeof fetch; now?: () => number; signal?: AbortSignal | undefined;
+  { policy = getRuntimePolicy(), request = fetch, now = Date.now, signal, admin = false }: {
+    admin?: boolean; policy?: ReturnType<typeof getRuntimePolicy>; request?: typeof fetch; now?: () => number; signal?: AbortSignal | undefined;
   } = {}) {
   const apiKey = policy.secrets.manageBetCodesApiKey?.read();
   const budget = policy.choices.bookingBudget, month = day.slice(0, 7), footballDay = new Date(day);
@@ -61,9 +63,10 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
     if (ms >= remaining(through)) throw new ProviderStop("deadline");
     if (ms > 0) await sleep(ms, undefined, { signal }).catch(() => { throw new ProviderStop("deadline"); });
   }
-  async function send(through: number, path: string, body?: unknown, key?: string) {
+  async function send(through: number, path: string, body?: unknown, key?: string, authorize?: () => Promise<boolean>) {
     if (!apiKey) throw new ProviderStop("configuration");
     await wait(Math.max(0, nextAt - now()), through);
+    if (authorize && !await authorize()) throw new ProviderStop("disabled");
     const timeLeft = remaining(through);
     if (timeLeft <= 0) throw new ProviderStop("deadline");
     try {
@@ -76,10 +79,15 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
       nextAt = now() + Math.ceil(60_000 / limit);
       if (response.headers.get("x-ratelimit-remaining") === "0")
         nextAt = Math.max(nextAt, Number(response.headers.get("x-ratelimit-reset")) * 1000 || 0);
-      return { response, result: await response.json() as unknown };
-    } catch { throw new ProviderStop(signal?.aborted ? "inconclusive" : "timeout"); }
+      const bytes = await readLimitedBody(response, 8 * 1024 * 1024);
+      if (!bytes?.length) throw new ProviderStop("inconclusive");
+      return { response, result: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown };
+    } catch (error) {
+      if (error instanceof ProviderStop) throw error;
+      throw new ProviderStop(signal?.aborted || error instanceof SyntaxError ? "inconclusive" : "timeout");
+    }
   }
-  const forTarget = (target: BookingTarget, through = deadline): ProviderCall => async (action, path, units, body, key) => {
+  const forTarget = (target: BookingTarget, through = deadline): ProviderCall => async (action, path, units, body, key, authorize) => {
     if (!budget.daily || !budget.monthly) throw new ProviderStop("budget");
     if (!account) {
       const { response, result } = await send(through, "/usage");
@@ -96,7 +104,10 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
         throw new ProviderStop("quota");
       const id = randomUUID();
       await database.transaction(async tx => {
-        if (!await currentTarget(tx, target)) throw new ProviderStop("disabled");
+        const enabled = admin ? (await verifiedRegionalTargets(tx, target.country)).some(t => t.id === target.id &&
+          t.providerKey === target.providerKey && t.selectedAt === target.selectedAt && t.evidence === target.evidence && t.legLimit === target.legLimit)
+          : await currentTarget(tx, target);
+        if (!enabled) throw new ProviderStop("disabled");
         await tx.$executeRaw`INSERT IGNORE INTO AutomaticBudget (month) VALUES (${month})`;
         const [gate] = await tx.$queryRaw<{ pauseUntil: Date | null }[]>`SELECT pauseUntil FROM AutomaticBudget WHERE month=${month} FOR UPDATE`;
         if (gate?.pauseUntil && +gate.pauseUntil > now()) throw new ProviderStop("rate-limit");
@@ -109,7 +120,7 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
           category: action, units, cost, reconciled: false } });
       }, { isolationLevel: "ReadCommitted" });
       let reply;
-      try { reply = await send(through, path, body, key); }
+      try { reply = await send(through, path, body, key, authorize); }
       catch (error) {
         if (action === "book" || signal?.aborted || attempt >= 2) throw error;
         await wait(retryDelay(new Headers(), now(), attempt), through);
@@ -133,6 +144,8 @@ export function automaticProvider(database: DatabaseRuntime, day: string, runId:
         });
       });
       if (response.ok) return result;
+      if (response.status === 409 && error?.code === "page_expired") throw new ProviderStop("page_expired");
+      if (action === "book" && response.status >= 500) throw new ProviderStop("inconclusive");
       if (quota) throw new ProviderStop("quota");
       if (error?.code === "odds_changed" || error?.code === "games_not_bookable" || error?.code === "book_failed")
         throw new ProviderStop(error.code);

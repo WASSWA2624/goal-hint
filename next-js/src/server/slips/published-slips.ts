@@ -5,6 +5,7 @@ import { activeWorkerSettings, allocationAllowed, lockAllocation } from "./worke
 import { workerSettingsEnabled } from "../risk/rollout.ts";
 import { readRiskPolicy, scheduledRisk, auditRisk } from "../risk/risk-service.ts";
 import { visibleBookingScope } from "../../domain/bookmaker-availability.ts";
+import { publicationAuthorized } from "./publication-window.ts";
 import { attachBooking, bookingProof, bookingRequest, type BookingProof } from "./automatic-booking.ts";
 
 import { compareSlipProgress, earliestSlipKickoff, firstKickoffInWindow, isPostponedOrDelayedOnlyPendingSlip, slipKickoffPriority, type SlipKickoffRank } from "../../domain/slip-kickoff-order.ts";
@@ -21,7 +22,7 @@ import { bestSlipBandRank, bestSlipOddsBands, bestSlipBandLimit, bestSlipOddsBan
 import { bestSlipsQueryRules, matchesBestSlipsRanges, matchesBestSlipsStatus, parseBestSlipsCursor, parseBestSlipsQuery, parseBestSlipsWindow,
   resolveBestSlipsDates, serializeBestSlipsQuery, type BestSlipsQuery, type BestSlipsWindow } from "../../domain/best-slips-query.ts";
 import type { ReportingDate } from "../../domain/calendar.ts";
-import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipPublicationOpen, bestSlipKickoffBufferMs,
+import { bestSlipActivePublicationDays, bestSlipAppendBatchSize, bestSlipFixtureInterval, bestSlipFixtureWindow, bestSlipPublicationOpen, bestSlipKickoffBufferMs, hasAutomaticLead, rollingPublicationOpen,
   bestSlipPublicationHour, bestSlipPublicationIntervalMs, rollingStagedSlipKickoffAnchor, rollingStagedSlipPlanVersion,
   scheduledBestSlipDays, stagedBestSlipBandCapacity } from "../../domain/best-slip-publication-hour.ts";
 import { publicPolicy } from "../../domain/public-policy.ts";
@@ -127,7 +128,9 @@ async function readAppendBatches(tx: Prisma.TransactionClient, parents: Readonly
       || (row.chunkId ?? "") !== (batch.booking?.requestId ?? "") || batch.booking && (batch.count !== 1 || !batch.scheduledVersion || batch.booking.verifiedAt > batch.publishedAt)
       || row.hourAt.getTime() !== batch.hourAt || row.publishedAt.getTime() !== batch.publishedAt
       || Number(row.firstRank) !== batch.firstRank || Number(row.count) !== batch.count
-      || (batch.scheduledVersion ? !bestSlipPublicationOpen(parseReportingDate(parent.day), batch.publishedAt)
+      || (batch.booking?.rollingSlot !== undefined ? batch.booking.staged || batch.hourAt !== batch.booking.rollingSlot ||
+          !rollingPublicationOpen(parseReportingDate(parent.day), batch.publishedAt, batch.booking.rollingSlot)
+        : batch.scheduledVersion ? !bestSlipPublicationOpen(parseReportingDate(parent.day), batch.publishedAt)
         : batch.version === 3 ? !scheduledBestSlipDays(batch.hourAt).includes(parseReportingDate(parent.day))
         : batch.version === 1 ? parent.version >= 5 || getReportingDate(utcInstantFromEpochMilliseconds(batch.publishedAt)) !== parent.day
         : !bestSlipActivePublicationDays(batch.hourAt).includes(parseReportingDate(parent.day)))
@@ -379,7 +382,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
       slip: BuiltSlip; searchLimited: boolean; partialCoverage: boolean; verifyPublicOdds: () => boolean; commitBefore: number }>) {
       const { booking, day, hourAt: slotAt, commitBefore } = input;
       const oddsBand = oddsBandSchema.parse(input.oddsBand);
-      if (!bookingProof.safeParse(booking).success || !bestSlipPublicationOpen(day, slotAt)
+      if (!bookingProof.safeParse(booking).success || !publicationAuthorized(day, slotAt, booking.rollingSlot) || booking.rollingSlot !== undefined && booking.staged
         || bestSlipPublicationHour(slotAt).hourAt !== slotAt || !Number.isSafeInteger(commitBefore) || commitBefore <= slotAt)
         return fail("invalid-input");
       const window = bestSlipFixtureWindow(day), interval = bestSlipFixtureInterval(day);
@@ -396,7 +399,7 @@ export function createPublishedSlips(database: DatabaseRuntime, {
         || bookingRequest({ ...booking, day, band: oddsBand }, proposed).id !== booking.requestId) return fail("invalid-input");
       const authorized = (at: number) => {
         if (!provenTrue(input.verifyPublicOdds)) fail("unauthorized");
-        return bestSlipPublicationHour(at).hourAt === input.hourAt && bestSlipPublicationOpen(input.day, at)
+        return bestSlipPublicationHour(at).hourAt === input.hourAt && publicationAuthorized(input.day, at, booking.rollingSlot) && hasAutomaticLead(proposed.selections, at)
           && (input.commitBefore === undefined || at < input.commitBefore);
       };
       // Return a retry status after throwing through the transaction boundary so every provisional row rolls back.
@@ -1038,7 +1041,8 @@ async function readAuditedPublicationSnapshots(tx: Prisma.TransactionClient, par
     const proof = membership.appendBatch?.booking;
     if (proof) {
       if (!membership.parent.oddsBand || bookingRequest({ ...proof, day: parseReportingDate(membership.parent.day),
-        band: membership.parent.oddsBand }, snapshot.slip, true).id !== proof.requestId) fail("unavailable");
+        band: membership.parent.oddsBand }, snapshot.slip, true).id !== proof.requestId &&
+          bookingRequest({ ...proof, day: parseReportingDate(membership.parent.day), band: membership.parent.oddsBand }, snapshot.slip, "strict-archive").id !== proof.requestId) fail("unavailable");
     } else if (snapshot.slip.selections.some(pick => pick.bookingQuote)) fail("unavailable");
     if ((snapshot.estimatedProbability === undefined) !== Boolean(membership.appendBatch)) fail("unavailable");
     if (membership.appendBatch && membership.appendBatch.version >= 2) {

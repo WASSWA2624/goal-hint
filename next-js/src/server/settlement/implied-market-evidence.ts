@@ -99,7 +99,7 @@ export async function appendImpliedResultEvidence(tx: Tx, input: unknown, record
   const state = await tx.fixtureResultState.findUnique({ where: { fixtureId: value.fixtureId } });
   const issue = (await tx.fixtureLifecycleState.findUnique({ where: { fixtureId: value.fixtureId } }))?.issue ?? null;
   const result = state?.resultId === value.resultId ? await storedFixtureResult(tx, value.fixtureId, value.resultId) : null;
-  if (fixture.provider !== value.provider || fixture.externalId.toString() !== value.externalFixtureId ||
+  if (fixture.provider !== value.provider || fixture.externalId?.toString() !== value.externalFixtureId ||
       fixture.homeTeamId !== value.homeTeamId || fixture.awayTeamId !== value.awayTeamId || !fixture.kickoff ||
       !result?.regulation.verified || !isPlayedFinalStatus(result.status) ||
       !fixtureResultMatchesCanonical(fixture, result, issue) || result.observedAt > recordedAt ||

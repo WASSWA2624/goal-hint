@@ -10,7 +10,7 @@ import { localGoalDefaults } from "./local-goals-model.ts";
 
 export type LocalGoalHistoryReader = { $queryRaw<T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> };
 
-export type LocalGoalTarget = Readonly<{ fixtureId: string; externalFixtureId: number; homeTeamId: string; awayTeamId: string; kickoffAt: number }>;
+export type LocalGoalTarget = Readonly<{ fixtureId: string; externalFixtureId: number | null; homeTeamId: string; awayTeamId: string; kickoffAt: number }>;
 
 /** The hourly scan and the local forecast use the same bounded, sealed regulation result corpus. */
 export async function readLiveLocalGoalHistory(tx: LocalGoalHistoryReader, competitionId: string | null, cutoffAt: number,
@@ -21,8 +21,9 @@ export async function readLiveLocalGoalHistory(tx: LocalGoalHistoryReader, compe
     : Prisma.sql`s.competitionId=COALESCE(${competitionId}, (
       SELECT ts.competitionId FROM FootballFixture target
       JOIN FootballSeason ts ON ts.id=target.seasonId
-      WHERE target.id=${targetId} AND target.provider='api-football'
-        AND target.externalId=${target ? BigInt(target.externalFixtureId) : null}
+      WHERE target.id=${targetId} AND ${target?.externalFixtureId === null
+        ? Prisma.sql`target.provider='mbc' AND target.externalId IS NULL`
+        : Prisma.sql`target.provider='api-football' AND target.externalId=${target ? BigInt(target.externalFixtureId!) : null}`}
         AND target.homeTeamId=${target?.homeTeamId ?? null} AND target.awayTeamId=${target?.awayTeamId ?? null}
         AND target.kickoff=${target ? new Date(target.kickoffAt) : null}
     ))`;

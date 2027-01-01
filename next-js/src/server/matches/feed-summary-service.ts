@@ -48,7 +48,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const asOf = clock.now(), reportingToday = getReportingDate(asOf);
     const forecastVisibility = forecastVisibilityPhase(asOf);
     const inputQuery = performanceFeedQuery(parseMatchFeedQuery(input, reportingToday, { ...context, providerOdds, asOf }), context.browseFixtures);
-    const query = inputQuery.availability ? { ...inputQuery, viewerCountry: context.viewerCountry ?? null } : inputQuery;
+    const query = inputQuery.availability || providerOdds && process.env.GOAL_HINT_FIXTURE_UNION === "true" ? { ...inputQuery, viewerCountry: context.viewerCountry ?? null } : inputQuery;
     const browseFixtures = context.browseFixtures === true && publishedForecasts && !publishedOnly && query.picks === "all";
     const exactForecast = (context.browseFixtures === true || !!query.availability) && publishedForecasts && selectsIndependentFeedOutcome(query);
     const exactBest = exactForecast && query.picks === "best";
@@ -59,7 +59,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
     const today = getFeedToday(query, asOf), { range } = resolveMatchFeedCohort(query, today, asOf);
     const requestedManual = requestedFeedManualQuotes(officialOnly ? cohortQuery : query, providerOdds,
       !context.completedOnly && range.window.endExclusive > asOf, exactForecast);
-    const cohortCache = query.availability || requestedManual.length || range.overnight ? undefined : cache;
+    const cohortCache = query.viewerCountry || query.availability || requestedManual.length || range.overnight ? undefined : cache;
     const historyBefore = publishedOnly ? historicalFeedCutoff(query, range, today) : null;
     const sourceRange = validateReportingDateRange(getReportingDate(range.window.startInclusive),
       getReportingDate(utcInstantFromEpochMilliseconds(range.window.endExclusive - 1)), feedQueryRules.maximumDays + 2);
@@ -67,7 +67,7 @@ export function createMatchFeedSummaryService(options: Readonly<{ database: Data
       await prepareDemoRange(database, sourceRange, asOf);
       if (query.search) await createMysqlPublicSearchLimiter(database).consume();
       const read = () => timedRequestPhase("summary-transaction", () => database.transaction(async (tx) => {
-        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly, officialOnly || exactBest),
+        const [search, embargoRunIds] = await Promise.all([storedFeedSearch(tx, query.search, range, competitionIds, query.locale, context.completedOnly, officialOnly || exactBest, query.viewerCountry),
           forecastEmbargoRunIds(tx, asOf)]);
         const officialQuery = exactBest ? officialFixtureFeedQuery(query) : officialOnly ? cohortQuery : null;
         const officialScope = officialQuery ? { query: officialQuery, range, competitionIds, search, completedOnly: context.completedOnly, embargoRunIds } : undefined;

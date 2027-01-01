@@ -326,7 +326,7 @@ type ReplayDiff = Readonly<{ revisionId: string; fixtureId: string | null; sourc
   previousSelection?: NovemberReplayRecord["selected"] }>;
 
 async function verifiedSource(tx: Tx, record: NovemberReplayRecord, cycle: StoredCycle,
-  fixture: { externalId: bigint; homeTeamId: string; awayTeamId: string }) {
+  fixture: { externalId: bigint | null; homeTeamId: string; awayTeamId: string }) {
   const { fixtureId, sourceRevisionId, cycleId, kickoffAt, evidenceCutoffAt } = record;
   if (!sourceRevisionId || !cycleId || evidenceCutoffAt === null) return false;
   const source = await storedRevision(tx, sourceRevisionId);
@@ -382,6 +382,7 @@ async function activationRejection(tx: Tx, record: NovemberReplayRecord, at: num
   if (cycle && (cycle.state !== "closed" || cycle.lockedSetId !== sourceRevisionId || cycle.closedAt === null || cycle.closedAt < decisionAt))
     return "missing-locked-source";
   if (record.engineVersion !== localGoalModelVersion()) return "evidence-changed";
+  if (fixture.externalId === null) return "occurrence-changed";
   const occurrence = { fixtureId, externalId: fixture.externalId,
     kickoffAt, fixtureVersion: fixture.dataVersion, competitionId: fixture.season.competitionId, competitionName: fixture.season.competition.name,
     homeTeamId: fixture.homeTeamId, homeTeamName: fixture.homeTeam.name, awayTeamId: fixture.awayTeamId, awayTeamName: fixture.awayTeam.name,
