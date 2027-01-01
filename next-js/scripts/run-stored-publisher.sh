@@ -14,7 +14,7 @@ fail() {
 
 mode=${1:-slot}
 case "$mode" in
-  slot|--once|--daily-window|--audit-window) [[ $# -le 1 ]] || exit 64 ;;
+  slot|--once|--daily-window|--rolling-slot|--audit-window) [[ $# -le 1 ]] || exit 64 ;;
   --check) [[ $# -eq 1 || ( $# -eq 2 && $2 =~ $revision_pattern ) ]] || exit 64 ;;
   --recover-day)
     if [[ ! ${2:-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ||
@@ -93,7 +93,9 @@ sys.exit(0 if outcome in ("published", "already-published", "no-qualifying") els
 PY
 fi
 
-if [[ "$mode" != --check ]] && ((seconds_since_midnight >= 150 * 60)); then
+if [[ "$mode" == --rolling-slot ]]; then
+  ((seconds_since_midnight >= 180 * 60 && seconds_since_midnight % 3600 < 1800)) || exit 0
+elif [[ "$mode" != --check ]] && ((seconds_since_midnight >= 150 * 60)); then
   [[ "$mode" != --recover-day ]] || fail 'Same-day recovery closes at 02:30 Kampala.'
   exit 0
 fi
@@ -166,6 +168,17 @@ cd -- "$publisher_release"
 export NODE_ENV=production GOAL_HINT_PRE_MATCH_BATCH_ENABLED="$batch"
 worker=("$node" --conditions=react-server "--env-file=$compatible_web_profile" "--env-file=$profile"
         src/workers/slips.ts --stored)
+
+if [[ "$mode" == --rolling-slot ]]; then
+  if /usr/bin/flock -n -E 75 "$private/publisher.lock" /usr/bin/timeout \
+    --signal=TERM --kill-after=15s "$((1800 - seconds_since_midnight % 3600))s" "${worker[@]}" --rolling-slot --once; then
+    exit 0
+  else
+    status=$?
+    [[ $status == 75 || $status == 124 ]] && exit 0
+    exit "$status"
+  fi
+fi
 
 if [[ "$mode" == --recover-day ]]; then
   /usr/bin/flock -w 120 -E 75 "$private/publisher.lock" /usr/bin/timeout \

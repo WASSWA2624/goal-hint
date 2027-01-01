@@ -9,6 +9,7 @@ import { createDatabase, DatabaseRuntime } from "../database/client.ts";
 import { loadOwnerApprovals, ownerEvidenceVerifier } from "../live/live-approvals.ts";
 import { approvedOddsDisplay } from "../odds/public-odds-policy.ts";
 import { createDailySlipPublisher, runDailySlipPublisher } from "./daily-slip-publication.ts";
+import { rollingCadence } from "./publication-window.ts";
 import { SlipPublicationError } from "./published-slips.ts";
 import { recoverBestSlips } from "./recover-best-slips.ts";
 import { createBestSlipPlanActivator, runPreMatchSlipPublisher } from "./staged-best-slip-plan.ts";
@@ -38,16 +39,18 @@ async function externalSlipPublicationBinding(path: string, policy: RuntimePolic
 
 export async function runSlipPublicationCommand(args: readonly string[], signal: AbortSignal) {
   const once = args.at(-1) === "--once", options = once ? args.slice(0, -1) : args;
+  const rolling = once && options.length === 2 && options[0] === "--stored" && options[1] === "--rolling-slot";
   const recovering = options[0] === "--stored" && options[1] === "--recover-day";
   const approvedPlanHash = options[3] === "--apply-plan" && /^[a-f0-9]{64}$/u.test(options[4] ?? "") ? options[4] : undefined;
   if (recovering && (once || options.length !== 3 && (options.length !== 5 || approvedPlanHash === undefined)))
     throw new SlipPublicationError("invalid-input");
   const recoveryDate = recovering ? parseReportingDate(options[2]!) : undefined;
-  const stored = options[0] === "--stored" && (options.length === 1 || recovering);
+  const stored = options[0] === "--stored" && (options.length === 1 || recovering || rolling);
   const path = options.length === 2 && options[0] === "--binding" ? options[1] : undefined;
   if (!stored && (!path || !isAbsolute(path) || !/\.(?:mjs|ts)$/u.test(path))) throw new SlipPublicationError("invalid-input");
 
   const policy = getRuntimePolicy();
+  if (rolling && !rollingCadence()) return;
   const binding = stored ? storedSlipPublicationBinding(policy, signal) : await externalSlipPublicationBinding(path!, policy);
   if (!binding || typeof binding.authorizeWorker !== "function" || typeof binding.verifyEvidence !== "function" ||
     typeof binding.createPublisher !== "function") throw new SlipPublicationError("unauthorized");
@@ -65,7 +68,7 @@ export async function runSlipPublicationCommand(args: readonly string[], signal:
     if (await database.readiness() !== "ready") throw new SlipPublicationError("unavailable");
     const onResult = (result: unknown) => process.stdout.write(JSON.stringify(result) + "\n");
     const batch = policy.choices.preMatchBatch;
-    if (stored && batch.enabled) {
+    if (stored && batch.enabled && !rolling) {
       const exceptionDate = batch.exceptionDate == null ? undefined : parseReportingDate(String(batch.exceptionDate));
       const verifyPublicOdds = () => approvedOddsDisplay(policy.choices.odds.rightsRef, binding.verifyEvidence);
       if (recoveryDate !== undefined) {

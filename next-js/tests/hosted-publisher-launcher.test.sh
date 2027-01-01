@@ -67,6 +67,9 @@ expect 0 "football $football, publisher $publisher" --check
 expect 78 "No reviewed publisher pair for football release $candidate" --check "$candidate"
 expect 0 "" slot
 TEST_HMS="00 00 00" expect 78 "private publisher runtime or profiles are unavailable" slot
+TEST_HMS="02 59 59" expect 0 "" --rolling-slot
+TEST_HMS="03 00 00" expect 78 "private publisher runtime or profiles are unavailable" --rolling-slot
+TEST_HMS="03 30 00" expect 0 "" --rolling-slot
 expect 78 "Same-day recovery closes" --recover-day 2026-12-07
 TEST_HMS="02 29 59" expect 78 "private publisher runtime or profiles are unavailable" --recover-day 2026-12-07
 expect 64 "" --recover-day 2026-12-07 --apply-plan invalid

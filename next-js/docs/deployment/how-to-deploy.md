@@ -743,6 +743,16 @@ Retain the existing half-hour and 01:45 publisher invocations. Add the separate
 36 23 * * * /home/ghprod/goal-hint-slip-publisher/private/run-stored-publisher.sh --audit-window >>/home/ghprod/goal-hint-slip-publisher/private/publisher.log 2>&1
 ```
 
+For an approved daytime rollout, use a separate hourly launcher entry and set
+`GOAL_HINT_ROLLING_PUBLICATION_HOURS` to 1 or 3 on the paired runtime profiles.
+The launcher checks the Kampala time before starting the process. The publisher
+checks the configured cadence, rights and database time before selecting a
+slip. Both paths use the existing publisher lock.
+
+```cron
+0 0-20 * * * /home/ghprod/goal-hint-slip-publisher/private/run-stored-publisher.sh --rolling-slot >>/home/ghprod/goal-hint-slip-publisher/private/publisher.log 2>&1
+```
+
 The audit reads the recent private publisher log and records a
 `best-slips-window-audit` event. A completed publication or a legitimate
 zero-candidate result succeeds. A missed window or missing terminal result
