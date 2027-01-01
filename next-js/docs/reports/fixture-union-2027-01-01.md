@@ -10,7 +10,15 @@ Production selected the matching football and publisher packages. The football w
 
 The pinned full Node run on the released commit counted 4,119 tests with 4,062 passes, 56 failures and one skip in 566.592 seconds. All failures matched names in the original baseline inventory. The Python suite ran 242 tests with three baseline failures. All 82 targeted release tests and the Linux publisher launcher test passed.
 
-The optional settings remain off. Bookmaker catalogue rights, bookmaker-only result authority, paid admin generation, early preparation, daytime publication and AI require their activation checks. The production site enforces the administrator and strict verification guards.
+The optional settings were off at release. The production site enforces the administrator and strict verification guards.
+
+## 2 January production discovery and activation checks
+
+The production football and publisher packages both match the discovery and catalogue source on GitHub at `5eafe249`. Their pair check passed. The production catalogue flag is off and there are zero catalogue collections and fixture links. Manage Bet Codes name search is still the active discovery path for the Uganda BetPawa default. Catalogue activation requires a reviewed country, provider and season scope with applicable rights and retention evidence.
+
+A read-only database check at 02:50 Kampala counted 315 API-Football fixtures in the 2 January 03:00 to 3 January 03:00 window, of which 314 were scheduled. There were 1,686 current exact BetPawa quotes across 48 upcoming fixtures. The remaining 266 scheduled fixtures had unresolved event matches. Another 1,290 outcomes had incomplete markets across the 48 fixtures with at least one verified quote. These counts measure stored availability, leaving the number of fixtures actually offered by BetPawa unverified. The publisher's overnight attempts encountered discovery deadlines and published no new slips in that window.
+
+An isolated queue check using the staging profile verified that early preparation becomes eligible at midnight Kampala, pending and failed preparation block processing, a successful receipt permits processing, reconciliation avoids duplicate jobs and exception windows retain their fence. Production activated the early preparation flag at 02:47 and resumed worker polling at 02:48 after a graceful restart. The first ordinary overnight run with the flag has yet to execute. Administrator generation still awaits real staging booking and load-back verification. AI shadow still awaits approved staging credentials and configuration. Regional catalogue intake and daytime publication remain off in production.
 
 ## Before implementation
 
