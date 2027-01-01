@@ -72,7 +72,7 @@ export function GoalHintCodeAction({ id, locale, admin, compact = false, copyLab
       setCodes(null); requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
     }} {...(onPartial && { onPartial })}
       {...(admin && { onGenerate: async (bookmaker: BookmakerOption, requestId: string, verifyIntent?: string): Promise<GeneratedBookingCode> => {
-        const response = await fetch("/api/members/tipsters", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
+        const response = await fetch("/api/account/tipster", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
           body: JSON.stringify({ action: "generate-booking-code", bookmakerKey: bookmaker.manageBetCodesKey, requestId, verifyIntent, goalHintSlipId: id }) });
         const result = await response.json() as GeneratedBookingCode & { message?: string };
         if (!response.ok) throw new Error(result.message ?? "Booking code generation failed.");
