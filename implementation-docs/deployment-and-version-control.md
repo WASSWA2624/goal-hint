@@ -1,10 +1,10 @@
 # Deployment and version control
 
-## Pending fixture union release
+## 1 January fixture union and strict booking release
 
-The fixture migration explicitly uses InnoDB and requires online DML during the nullable ID change. The session allows up to 15 seconds for a metadata lock. Apply it on staging first and verify the database ledger and column grants before production promotion. The runtime settings contract recognizes all seven new rollout keys and the sample configuration leaves them disabled.
+Staging and production activated commit `5eafe249aea62ff67222048c6a55101aed057a50` and build `QhaIMk4IyGwpfVDqu_JPV` from the same archive with SHA-256 `4653fe58c31b94fc2f9c25b2c2679c618c844961b1e562c738d75f17f526afaa`. Both verified migration 121 and the scoped application grants. The fixture migration used InnoDB, online DML and a 15-second metadata lock wait.
 
-The [implementation report](../next-js/docs/reports/fixture-union-2027-01-01.md) records the local rehearsal, grants, flags, blockers and rollback. Apply the nullable fixture ID migration and [role grants](../next-js/docs/deployment/fixture-union-grants.sql) before starting compatible web, football, forecast and publisher processes. Drain earlier booking writers first. Keep optional switches off until staging role, access, capability and commercial checks pass. Once a source-only number can be null, retain compatible readers even on rollback. This entry records source work only.
+Both Chrome gates passed with zero page errors. Production continued Matches to 104 rows and displayed five archived slips. The Matches, Slips, Builder and guest session endpoints returned 200 on both hosts. The signed-out Generate action returned 401. Optional rollout switches remain off. Retain schema-compatible readers and workers during rollback. [Implementation report](../next-js/docs/reports/fixture-union-2027-01-01.md) and [scoped grants](../next-js/docs/deployment/fixture-union-grants.sql).
 
 ## 31 December Tipster slip action outlines
 

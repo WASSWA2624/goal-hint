@@ -1,6 +1,8 @@
 # Server management and worker optimization
 
-## Optional 1 January worker changes
+## 1 January paired worker release
+
+Production selected football and publisher revision `5eafe249aea62ff67222048c6a55101aed057a50`. The football worker became ready at 19:01:28 UTC and completed a result poll 7 seconds later. The publisher passed the pair and production TLS schema checks. The ordinary schedule continued with rolling publication disabled.
 
 The [release checklist](../next-js/docs/reports/fixture-union-2027-01-01.md) covers an approved pre-manifest catalogue pass, early preparation and rolling publication. `GOAL_HINT_EARLY_PREPARATION=true` allows a fresh daily job to overlap odds and discovery after fixture preparation and complete once history and run checks succeed. The process still requires its preparation receipt. The ordinary forecast, publication and audit deadlines remain 02:25, 02:30 and 02:36 Kampala. Dated exceptions retain their original fences.
 

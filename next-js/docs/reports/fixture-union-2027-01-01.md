@@ -1,5 +1,17 @@
 # Fixture union and booking safety, 1 January 2027
 
+## Hosted release verification
+
+Staging and production activated commit `5eafe249aea62ff67222048c6a55101aed057a50` and Next build `QhaIMk4IyGwpfVDqu_JPV`. Both verified archive SHA-256 `4653fe58c31b94fc2f9c25b2c2679c618c844961b1e562c738d75f17f526afaa` and all 121 MariaDB migrations. The nullable ID change succeeded online. The new tables are InnoDB and the staged and production web roles read the schema over TLS. [Deployment record](../../../implementation-docs/deployment-and-version-control.md#1-january-fixture-union-and-strict-booking-release).
+
+Production Chrome loaded 104 Matches through pagination and five archived Slips. Both hosted browser checks reported zero page errors. Matches, Slips, Builder and guest sessions returned HTTP 200. The signed-out booking action returned HTTP 401. The initial staging pass exposed a retired URL in the Goal Hint booking dialog. The final build calls the active account route and passed a second staging check before production.
+
+Production selected the matching football and publisher packages. The football worker reported ready at 19:01:28 UTC and logged a result poll at 19:01:35 UTC. The publisher passed the pair check and read the new schema over its production TLS connection. An overnight run has yet to execute on this pair.
+
+The pinned full Node run on the released commit counted 4,119 tests with 4,062 passes, 56 failures and one skip in 566.592 seconds. All failures matched names in the original baseline inventory. The Python suite ran 242 tests with three baseline failures. All 82 targeted release tests and the Linux publisher launcher test passed.
+
+The optional settings remain off. Bookmaker catalogue rights, bookmaker-only result authority, paid admin generation, early preparation, daytime publication and AI require their activation checks. The production site enforces the administrator and strict verification guards.
+
 ## Before implementation
 
 Development started clean at `39038aab5c01e7a2039867f1a3ae56457962831d`. The installed Node 24.22.0 and npm 11.19.1 differ from the 24.18.1 and 11.16.0 pins. Using installed dependencies throughout. The 22 focused suites from prompt section 15.2 plus ranking and staged cases passed 384/384 in 62.053 s. Full baseline started separately with npm test and failures are tracked by name below. Development disables football and odds import. Read-only local MySQL 8.4.11 returned 2,074 fixtures but denied BookmakerDefault and BookmakerVerification to the web account. Test URLs were empty. Rehearse on a separate loopback MySQL data directory. No hosted state inferred. The December 31 deployment record distinguishes web aae7c1d1 from paired 4c76e79f workers.
@@ -15,7 +27,7 @@ The [live OpenAPI](https://api.managebetcodes.app/v1/openapi.json) was retrieved
 
 ## Decision and scope
 
-**Development only. Hold hosted rollout.** No live booking, paid provider lookup, AI call, hosted migration, hosted permission change, purchase, automatic staking or deployment was made. The public [bookmaker catalogue](https://api.managebetcodes.app/v1/bookmakers) and [capabilities](https://api.managebetcodes.app/v1/capabilities) reported BetPawa with an empty country list, upcoming/search/resolve/markets/book and Results Check support, and no native tracking. That listing does not establish Ugandan inventory, rights or a usable score feed. Both public reads returned validators. No private plan, charge, rate or account entitlement was verified. Existing database seed rows alone are insufficient evidence.
+The initial development review used public provider data. No live booking, paid provider lookup or AI call was made for qualification. BetPawa reported an empty country list, upcoming/search/resolve/markets/book and Results Check support. Both public reads returned validators. Ugandan inventory, rights and a usable native score feed still require separate verification. [Bookmaker catalogue](https://api.managebetcodes.app/v1/bookmakers) and [capabilities](https://api.managebetcodes.app/v1/capabilities).
 
 The web, live worker and publisher must be upgraded together. Existing API-Football source ingestion, quotas, first-receipt references and historical price snapshots remain in their own stores. The changes add optional working inventory and decision paths. They do not extend provider permissions or prove improved forecasting performance.
 
@@ -151,7 +163,7 @@ Stop on ambiguous joins being promoted, country leakage, grant failures, missing
 - No hosted data sample or authorized paid provider account was used. The catalogue collector uses a bounded horizon, strict known-season roster, stored receipts and a single collection per target/time bucket. Interrupted scans restart on a later eligible collection. They do not resume at every saved remote offset. A global index, unqualified region or ambiguous roster requires further review. There is no guaranteed real catalogue completeness.
 - Raw event bodies expire logically and subsequent collection clears expired bodies in bounded batches. A continuously scheduled approved purge after switch-off and provider-specific retention validation are outstanding. The live feed, licensed score adapter and correction workflow for unlinked occurrences are unqualified. The synthetic adapter does not enable live result writes.
 - No authorized end-to-end benchmark covers all union forecasts, card/filter parity, regional decision yield, charged operations or first publish. Current rolling eligibility uses recent forecast or quote timestamps and shared claims. It is not a durable per-outcome change cursor. A later pass may revisit a recent change or defer work across a missed slot. Per-account pacing across independent processes, failover after every paid transition and confirmed-failure reattempt policy need staging proof. Failed admin identities stay closed. Historical reversal is an operator helper, not an automatic ledger sweep.
-- Production deployment, automated B-only publication, broader retention and real performance claims remain blocked. The scheduled forecast engine, historical controls and old manual codes are preserved.
+- Automated publication of bookmaker-only fixtures, broader retention and measured end-to-end performance remain pending their evidence gates.
 
 ## Baseline failure inventory
 

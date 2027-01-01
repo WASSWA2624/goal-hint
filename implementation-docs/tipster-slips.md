@@ -384,7 +384,7 @@ The [account handler](../next-js/src/server/tipsters/tipster-http.ts) rejects an
 
 [Admin booking](../next-js/src/server/slips/admin-booking.ts) freezes the ordered proposal before claiming it, disables price changes and uses the scheduled publisher’s exact verification and readback checks. Missing, partial, repriced or substituted legs cannot produce a generated result. A pending attempt can use operation history and load-back under its original identity. When the administrator chooses Done, the client sends the original intent ID through the guarded action for a read-only check before normal save. Manual edits remain manual and never alter the sealed source picks.
 
-The previous bookmaker registry migration shipped separately. The new [rollout gates](../next-js/docs/reports/fixture-union-2027-01-01.md) remain unverified on hosted systems. Keep Generate off until the server key, country and target permissions, [provider agreement](https://managebetcodes.app/docs/authentication), allowance and recovery tests are confirmed.
+The signed-out Generate route returned 401 on staging and production after the Goal Hint dialog switched to the active account endpoint. Hosted administrator generation remains off pending confirmed target permissions, an authorized allowance and provider recovery tests. [Release verification](../next-js/docs/reports/fixture-union-2027-01-01.md) and [provider agreement](https://managebetcodes.app/docs/authentication).
 
 Administrators can copy Goal Hint and Tipster slips from `/en/slips`, Auto
 Build, Manual Build, and their saved private slips. The searchable dialog lists
