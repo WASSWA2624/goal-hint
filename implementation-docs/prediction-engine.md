@@ -2,7 +2,9 @@
 
 ## Forecast-time context
 
-The [Local Engine](../next-js/src/server/intelligence/live-local-engine.ts) can attach versioned score histograms and its home and away win estimates to new history-backed forecasts. This optional provenance is tied to the evidence cutoff and validated when read. The original model probabilities remain available. The [risk screen](risk-management.md) uses this evidence to rank and reject new picks in enforcement mode. Historical official picks are retained. This feature defaults to off. The independent [slip review](../next-js/docs/slip-ai.md) can rank local candidates but cannot supply a forecast, lift an abstention or replace the configured primary predictor.
+When `GOAL_HINT_CONTEXT_RISK` is `shadow` or `enforce`, the [Local Engine](../next-js/src/server/intelligence/live-local-engine.ts) attaches versioned score histories and model home and away win estimates to history-backed forecasts. The [risk service](../next-js/src/server/risk/risk-service.ts) reads the stored match-result provenance for the same revision. It does not rebuild past form with today's results. Sparse-prior forecasts lack this context. A forecast can therefore publish and fail [enforced selection](risk-management.md#optional-match-context-and-margin) later. The default is `off`.
+
+The model's probabilities stay intact. The separate [slip review](../next-js/docs/slip-ai.md) can help rank qualified combinations. It cannot supply a forecast, reverse an abstention or replace the primary predictor.
 
 ## Purpose and scope
 
@@ -38,13 +40,21 @@ recalculate an older forecast from newer data.
 | 9. Result and settlement | [Result sync](../next-js/src/server/results/result-sync-service.ts), [settlement service](../next-js/src/server/settlement/settlement-service.ts), [market settlement](../next-js/src/domain/market-settlement.ts) | A verified final result is matched to the locked occurrence. Settlement grades only the frozen revision, appends correction revisions when evidence changes, and keeps headline and extended-market records separate. |
 | 10. Public read | [Public feed](../next-js/src/server/matches/public-feed.ts), [detail service](../next-js/src/server/matches/detail-service.ts), [Performance](../next-js/src/server/performance/performance-service.ts), [slip recommendations](../next-js/src/server/slips/best-slip-recommendations.ts) | The web applies viewer access and odds rights to stored projections. A separate [read-time baseline](#matches-baseline-forecasts) can fill a gap in Matches without publishing a revision. |
 
-The worker's durable job ledger coordinates these stages. `PredictionRefreshIntent`
-stores the sealed plan and model pin, `PredictionRefreshStage` records
-checkpointed phases, `PredictionRefreshOutcome` records the terminal result,
-and `PredictionSet`/`PredictionCycle` preserve accepted forecasts and their
-cutoff state. Fenced leases prevent a stale worker from completing another
-worker's job; replay finds the existing receipt before repeating an ambiguous
-publication.
+### Tracing a forecast in the database
+
+Start from the [selected occurrence](fixtures-and-live-data.md#from-a-provider-date-to-a-stored-fixture) and use `runId`, `fixtureId`, `cycleId` and the linked job ID together. A later schedule can reuse the fixture ID.
+
+| Question | Record and check |
+| --- | --- |
+| Did the worker attempt the refresh? | `PredictionRefreshIntent` pins the plan and model. `PredictionRefreshStage` holds checkpoints and `PredictionRefreshOutcome` records the terminal job result. Check the lease, deadline and [readiness gate](../next-js/src/server/live/pre-match-forecast-readiness.ts) if there is no intent |
+| Did this attempt publish? | Inspect `PredictionRefreshResult.outcome`, `reason` and `revisionId`. Only `published` establishes a new `PredictionSet`. `retained-previous` can point to an earlier revision with its original clocks. `unavailable` and `skipped` supply no new estimate |
+| Where are the individual estimates? | `FixturePickPrediction.refreshResultId` links to the result. On the current regulation profile an accepted revision has 62 indexed estimates across 26 market keys. Use `marketKey` and `pickKey` together. An indexed abstention can have rows with null revision and an unavailable reason. A skipped refresh has no new indexed picks |
+| Which revision is usable? | For the open cycle compare `PredictionCycle.currentSetId`, the schedule and actual publication time. At close follow `lockedSetId`. For a scheduled slip retain the accepted run and the leg's original revision |
+| Did a Best Pick qualify? | Join `OfficialBestPickRevision.revisionId` to the accepted set. Inspect the [trigger and risk audit](#decision-triggers-and-abstentions) independently of the forecast's own recommendation |
+
+The [publication transaction](../next-js/src/server/predictions/publication-service.ts) writes the accepted forecast, refresh receipt, [indexed picks](../next-js/src/server/predictions/fixture-pick-store.ts), configured official decision and change event together. A retry checks the existing receipt before repeating an ambiguous write.
+
+### Forecast history and retention
 
 The current production profile uses the complete Local Engine-first cascade.
 It does not dispatch provider prediction requests. With
@@ -54,8 +64,9 @@ enabled detail polling continue. The 730-day model lookback is relative to each
 forecast cutoff. The separate legacy retention worker failed startup checks on
 20 December. Its replacement in source is inspection-only. A synthetic regression
 checks the exact ingestion and forecast boundary and shows why older replays
-can require additional history. No model parameters, input readers or forecast
-settings changed. Production accuracy was not remeasured.
+can require additional history. The 20 December retention work left the model
+parameters, input readers and forecast settings unchanged. That rehearsal did
+not remeasure production accuracy.
 
 The [20 December rehearsal](database-optimization-progress.md#prediction-and-app-checks)
 reproduced the saved Dixon–Coles replay, including both fingerprints. A
@@ -181,12 +192,24 @@ The [official selector](../next-js/src/domain/official-best-pick.ts) produces `l
 
 1. Require the matching fixture and cycle, an estimated Local Engine row, model version, confidence and all five settlement probabilities. The selector's base floor is 50% outright-win probability. A new v11 outcome must **also** pass the [stricter risk policy](risk-management.md#how-a-pick-qualifies). The default selector confidence floor is 50. Raising either confidence floor can exclude a candidate.
 2. Require permission to use odds, an exact binding and a verified pre-match quote for that occurrence. Exclude duplicate bookmaker IDs. Choose the highest qualifying exact price per outcome, breaking price ties by lower bookmaker ID. Prices start at 1.01. The modeled net return must be calculable and can be negative.
-3. Keep the highest **conservative** probability among comparable candidates. Within that set, take the highest unrounded raw win probability. Exact ties use higher confidence, higher price, more supporting bookmakers, then ascending market and selection keys. The sealed `probability` and `highestEligibleProbability` are raw probabilities within this final risk tier. `eligibleOutcomes` counts the tier before raw-probability tie-breaking.
+3. Keep the highest **conservative** probability among comparable candidates. Within that set, take the highest unrounded raw win probability. Exact ties use higher confidence, [goal-line order](../next-js/src/domain/goal-market-lines.ts), higher price, more supporting bookmakers, then ascending market and selection keys. For binary goal totals the line score is `line − 3.5` for Over and `3.5 − line` for Under. Lower scores come first. Other markets score zero. The sealed `probability` and `highestEligibleProbability` are raw probabilities within this final risk tier. `eligibleOutcomes` counts the tier before raw-probability tie-breaking.
 4. Store either a priced decision with the winning quote and model evidence or `NO_ELIGIBLE_BEST_PICK` with a reason. The revision and trigger key identify a repeat attempt. A revision predating exact pick storage can have no official decision at all.
 
 The [v11 selector test](../next-js/tests/official-best-pick.test.mjs#L52-L62) gives Over 1.5 goals a raw probability of 97% and a conservative estimate of 81%. Both teams to score has 93% raw and 90% conservative. V11 chooses Both teams to score and records **93%**. Removing both qualifying assessments produces an abstention even though the prices are still available.
 
 `GOAL_HINT_OFFICIAL_MIN_CONFIDENCE` accepts 0–100. `GOAL_HINT_OFFICIAL_ODDS_FRESH_MINUTES` accepts 1–10,080 and defaults to 10,080 (seven days). V10 and v11 use zero probability tolerance. V10 ranked raw probability first across all qualifying prices. V7–v9 retain their original price and probability rules. [Runtime settings](../next-js/src/server/config/runtime-policy.ts) · [Decimal validation](../next-js/src/domain/odds.ts) · [Versioned selector tests](../next-js/tests/official-best-pick.test.mjs)
+
+#### Decision triggers and abstentions
+
+The [decision store](../next-js/src/server/matches/official-best-pick-store.ts) checks for an existing sealed decision by revision and trigger before writing another. The initial `triggerKey` is the `PredictionRefreshResult.id`. A new [odds snapshot](odds-and-market-updates.md#from-an-odds-request-to-a-database-row) can supply a page receipt ID as a later trigger on an open rolling forecast. The fixture must still be scheduled on the matching cycle and kickoff, with a current revision before cutoff. The [batch runtime](../next-js/src/server/live/live-runtime.ts) only forwards these updates after release for kickoffs from the next football day.
+
+| Finding | Next check |
+| --- | --- |
+| No decision row | Verify publication, indexed registry and revision. A historical revision can predate exact pick storage |
+| `no-local-forecast` or `below-evidence-floor` | Check Local Engine source, complete grade probabilities, model version and evidence confidence |
+| `below-win-probability-floor` | Inspect `SelectionRiskAudit` where `kind = prediction` and `referenceId` is the decision ID. An empty safety map can produce this reason even when raw probabilities exceed 50% |
+| `odds-not-permitted` or `no-verified-odds` | Check permission and quote scope. For a rolling read the latest priced decision can also display as abstained when its quote expires. This read leaves the saved decision intact |
+| `no-comparable-quote` or `unusable-modeled-outcome` | Check the exact binding, unique bookmaker IDs, original quote clocks and whether the grade distribution permits a return calculation |
 
 For a daily batch, forecast acceptance appends `OfficialBestPickRevision` in the same transaction as the forecast and its publication receipt. The accepted run, original kickoff, revision and receipt identify that decision for Matches, linked Match Details, Slips and Performance. The fixture cutoff preserves the accepted decision and its recorded pre-match quote or abstention when odds later change. An original void revision can display the exact accepted pick under its archive access rules. Forecast and slip writes already have earlier batch deadlines. At 03:00 Kampala time the previous kickoff set closes, and verified results can still settle or correct its picks. Earlier workflows with no scoped batch retain their historical cutoff rule, which evaluates point-in-time quotes at effective close minus one millisecond. [Accepted pick](../next-js/src/server/matches/batch-official-picks.ts), [Audit store](../next-js/src/server/matches/official-best-pick-store.ts), [Cutoff decision](../next-js/src/server/predictions/cutoff-featured.ts), [Frozen read](../next-js/src/server/matches/frozen-featured-picks.ts).
 
@@ -196,7 +219,7 @@ Best Picks mode applies the requested market, outcome, probability and price lim
 
 For legacy or missing decisions without a v11 risk abstention, wider Matches scopes and Match Details can show a fallback from an eligible stored Local Engine forecast. It requires a verified pre-match quote for the fixture occurrence and exact outcome. Completed and locked fixtures use the original close and retained point-in-time receipts. Legacy receipts retain their point-in-time reconfirmation rules. Newly frozen observations keep their original clocks. Those prices can age out of the evidence store. Matches marks the fallback with a dot on the prediction method icon. Match Details can show the text label. [Fallback projection](../next-js/src/server/matches/priced-forecast-fallback.ts), [archived quote evidence](odds-and-market-updates.md#delivery-to-matches-match-details-and-slips), [Match card display](markets-and-display.md#shared-markets-dialog-and-matches-criteria).
 
-The priced fallback orders verified Local Engine outcomes by unrounded win probability, descending evidence confidence and ascending market and pick IDs. For the same outcome it uses the highest eligible stored exact offer and then the lowest bookmaker ID. It keeps the existing quote and settlement eligibility checks. **Any available pick** can include the fallback in Matches. The official performance cards and automatic slip publication use official priced decisions. [Fallback ranking](../next-js/src/domain/priced-forecast-fallback.ts), [Matches membership](../next-js/src/server/matches/feed-result-filter.ts), [official aggregation](../next-js/src/server/matches/official-performance.ts).
+The priced fallback orders verified Local Engine outcomes by unrounded win probability, descending evidence confidence and ascending market and pick IDs. For the same outcome it uses the highest eligible stored exact offer and then the lowest bookmaker ID. It keeps the existing quote and settlement eligibility checks. **Any available pick** can include the fallback in Matches. Performance follows the official decision. [Scheduled generation](automatic-slips.md#which-outcomes-can-become-legs) assesses stored outcomes separately and never consumes a display fallback. [Fallback ranking](../next-js/src/domain/priced-forecast-fallback.ts), [Matches membership](../next-js/src/server/matches/feed-result-filter.ts), [official aggregation](../next-js/src/server/matches/official-performance.ts).
 
 The supported regulation profile indexes 62 outcomes across 26 market keys independently of bookmaker prices. The database stores probability as a unit fraction for calculation and displays it as a percentage. Confidence is a 0–100 measure of supporting data, including recency and the weaker team sample. Unavailable estimates keep their reasons and nullable values. No new model was fitted. See the [point-in-time evaluation](../next-js/docs/daily-slip-publications.md#27-december-forecast-evaluation) for observed calibration and selection bias.
 
@@ -260,7 +283,7 @@ The web display formats the eligible saved selection from its exact market and s
 | --- | --- |
 | Matches and Match Details | All Matches includes fixtures without a priced decision. Best Picks mode requires an official priced pick. Match Details can open before any forecast exists and can show unpriced outcomes, original revisions and retrospective projections. [Public feed](../next-js/src/server/matches/public-feed.ts) · [Official membership](../next-js/src/server/matches/feed-result-filter.ts) · [Detail service](../next-js/src/server/matches/detail-service.ts) |
 | Auto Build | Uses stored eligible forecasts and prices for the user's criteria. The [request service](../next-js/src/server/slips/slip-service.ts) checks the exact Local Engine outcome and applies the shared selection and slip limits. An outcome can qualify independently of the fixture's official pick. Manual Build follows its own [picker and draft rules](slip-builder.md#manual-tipster-build). |
-| Scheduled Best Slips | The accepted batch revision needs a priced official decision. Each proposed leg can be a different qualifying outcome on that revision, with its own exact source price and target support. The [selector](../next-js/src/domain/automatic-slip-selector.ts) ranks by the product of conservative estimates under the [slip limits](risk-management.md#how-a-slip-qualifies). The [publisher](automatic-slips.md#combination-search-and-publication) requires a verified booking before append. |
+| Scheduled Best Slips | The [cohort](../next-js/src/server/slips/automatic-cohort.ts) evaluates the accepted batch revision and exact target quote for each proposed leg. Regional pricing can admit a qualifying leg after an official abstention. Legacy pricing also requires a priced decision on that revision and an exact source offer for the leg. The [selector](../next-js/src/domain/automatic-slip-selector.ts) ranks by the product of conservative estimates under the [slip limits](risk-management.md#how-a-slip-qualifies). The [publisher](automatic-slips.md#combination-search-and-publication) requires a verified booking before append. |
 
 `/api/matches` and its summary, markets, detail and insights routes read the stored projections, as do `/api/performance` and `/api/best-slips`. Viewer access can withhold ongoing selections, actionable filters, odds and history. Eligible completed picks and public fixture or slip previews use their applicable policy. Access and odds rights are distinct. [Public match handlers](../next-js/src/server/matches/public-http.ts), [gated reads](../next-js/src/server/members/gated-reads.ts), [slip preview](../next-js/src/server/slips/slip-preview.ts), [performance](../next-js/docs/public-performance-dashboard.md).
 

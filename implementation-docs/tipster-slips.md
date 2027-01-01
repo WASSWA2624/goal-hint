@@ -191,43 +191,36 @@ account API and publication rules. [Builder](slip-builder.md).
 
 ## Discovery, privacy and settlement
 
-`/en/slips` combines Goal Hint and Tipster publications in one feed. Existing
-`source` query values no longer select a separate view. Tipster parameters such
-as `slip` and `tipster` still target the corresponding shared card. The common
-calendar filters both feeds by fixture kickoff; Tipster performance remains a
-separate rolling 30-day measure.
-The public API accepts inclusive `from` and `to` reporting dates up to 366 days.
-Omitting dates selects Today. The combined feed's default sends an inclusive
-today-through-365-days range so it includes today's and upcoming fixtures.
-Explicit `period=all` includes all dates. Saved
-Tipster links can restore search, sort, status, dates and validated filters. A
-direct slip link overrides conflicting criteria. Tipster cards in the combined
-list still return published metadata only.
-`GET /api/tipster-slips/{code}` returns selections only for the creator, a
-confirmed buyer account, a free slip allowed by policy, or a signed-in member
-under the default free audience. Otherwise the response contains
-`selections: null`; metadata does not include fixture names or picks. API
-responses are private no-store. A copied URL never grants paid access. All six
-totals use the full filtered cohort before status selection and pagination. For
-the default sort the server applies viewer status priority, then Tipster rating
-and win rate before returning each page. Goal Hint publications use the same
-viewer status priority in the combined list.
+The [combined feed](automatic-slips.md#unified-slips-feed) merges Goal Hint and Tipster publications at `/en/slips`. Legacy `source` parameters open the same list. A direct `slip` link takes precedence over conflicting criteria. A `tipster` parameter can scope discovery to one creator.
 
-In the current UI, locked slip details show the shared slip summary, public
-metadata, a neutral locked state and purchase controls. The client renders the
-selection list only when the authenticated detail response is unlocked. The
-detail service checks ownership, confirmed purchase and free-access policy
-before it queries selection snapshots and fixture media. The locked metadata
-query selects only the publication summary, and locked DTOs contain
-`selections: null`; fixture IDs and selection fields do not reach the public
-detail response. Paid and accessible free details render `SlipCardSummary`
-with the shared `DesktopSlipRow` or `CleanLedgerSelection` numbered row
-template. They retain immutable selections, quoted odds and available pick
-probabilities. Team and league copy actions are independent of link sharing.
-Visible published cards offer Share to every viewer. The recipient must
-independently qualify to view selections. The detail service adds current
-fixture status, available live or verified regulation scores and crest metadata
-only to authorised selections.
+### Which dates are searched?
+
+| Request | Selection rule |
+| --- | --- |
+| Combined feed, Today | The [client](../next-js/src/components/slips/tipster-slips.tsx) sends the active Kampala kickoff interval, 03:00 through 02:59 the next day. The previous football day continues through civil midnight. Both sources use first kickoff |
+| Explicit `start` and `end` | The [service](../next-js/src/server/tipsters/tipster-service.ts) requires both bounds. They take precedence over date-only fields. Include the start and the entire last minute, up to 366 days |
+| Date-only `from` and `to` | Use inclusive Kampala calendar dates up to 366 days. The end boundary is the following midnight |
+| Direct [feed API](../next-js/src/server/tipsters/tipster-http.ts) without dates | The [legacy Today rule](../next-js/src/domain/slip-status.ts) includes slips created during the civil day and earlier pending slips. `period=all` removes this default restriction |
+
+The first known kickoff determines membership regardless of leg order. The reader uses the current fixture kickoff when available and otherwise the stored leg kickoff. The registration filter applies to the creator's profile. Tipster performance uses a separate rolling 30-day sample.
+
+### What can a viewer discover?
+
+The public list requires a published slip, a publication time no later than the read, an approved profile with publishing enabled and a public identity. It returns card metadata. Country, league and team filters must match the same accessible leg. Bookmaker filters inspect accessible saved codes. A bookmaker's stored support for an outcome does not establish a code on the publication.
+
+The service applies the search and filters before counting all six totals, then applies the status selection and pagination. The `before` cursor includes the final code and a digest of the ordered result, viewer and query. When that version changes, restart at the first page. [Ordering and controls](#canonical-feed-management-and-bookmaker-codes)
+
+| Public slip state | Who can read selections in `GET /api/tipster-slips/{code}` |
+| --- | --- |
+| Settled | Any viewer, including a guest |
+| Pending and paid | Creator, authorized administrator or the account with a confirmed purchase. A pending payment, subscription or copied link alone does not unlock it |
+| Pending and free | Creator, authorized administrator and viewers allowed by the free-access policy. The default requires sign-in |
+
+The [detail service](../next-js/src/server/tipsters/tipster-service.ts) checks public status, access and settlement before returning picks or codes. A locked response carries `selections: null` and omits fixture IDs and pick details. Responses are private and uncached. An unpublished slip leaves public discovery. Its creator, authorized administrators and confirmed buyers can still open the full detail under the existing access rules.
+
+Visible cards offer Share. The recipient qualifies independently. Unlocked details retain the published selections, odds and available probabilities alongside current fixture status, crest metadata and available live or verified regulation scores. [Access predicate](../next-js/src/domain/tipster-slips.ts) · [Service tests](../next-js/tests/tipster-slips.test.mjs)
+
+### Settlement
 
 [Tipster settlement](../next-js/src/domain/tipster-slips.ts) uses the immutable published selections. A missing,
 unavailable or pending result keeps the slip
@@ -369,7 +362,11 @@ while its picks scroll. [Release evidence](deployment-and-version-control.md#24-
 
 ## Canonical feed, management and bookmaker codes
 
-The current combined feed defaults to All status, status and tipster rank order, and first kickoffs in the active Kampala day from 03:00 inclusive to the next 03:00 exclusive. It rolls on open tabs and resume, including on devices outside EAT. Joined since defaults to 1 November 2026 at 00:00 Kampala and applies inclusively to Tipster registration timestamps. In the standalone Tipster API, omitting `from` and `to` selects Today. In the default All status view, a pending slip is omitted only when at least one leg is settled and all remaining legs are postponed or delayed. The explicit Pending filter includes it without changing its status. Settled public slips are freely accessible, including their selection details; unsettled paid slips retain existing access checks. Viewers without an active subscription see all wins before other outcomes, preserving the selected sort and its tie-breakers in each group. Tipster approval, ownership and purchases do not determine ordering. A date-and-time range selects a slip when its earliest known kickoff is at or after the start and before the minute after the end. Existing date-only ranges retain Kampala midnight boundaries. Current fixture kickoffs take precedence over the stored kickoff when available; leg order does not affect the result. All authorised legs remain visible. The server checks publication time, moderation and the tipster’s profile before projection. Its statistics count the filtered cohort before the outcome drilldown and pagination. Results arrive in batches of 20 through a cursor bound to the viewer, filters, sort and result version. Live fixtures sort by earliest live kickoff, upcoming fixtures by next kickoff, other unresolved slips by available future time and settled slips by latest available result time. A confirmed loss takes precedence over live legs. Stable slip codes break ties. The previous four explicit sorts remain available. Visible lists and expanded details refresh quietly each minute. The feed accepts `limit` from 1 to 120 for refreshing loaded pages. The menu and filters distinguish missing metrics and validate lower and upper bounds. Match and bookmaker filters use only rows the viewer is authorised to inspect. The feed supplies searchable countries and leagues from these accessible selections. Changing countries clears incompatible leagues. Country, league and team constraints must match the same leg. The filter payload accepts `countries` and `leagues` arrays and retains the earlier `league` text field for existing clients. Search includes the slip code, tipster, displayed total, status and accessible team, competition and country names.
+The combined feed defaults to All status, status and Tipster rank order, and the [active kickoff day](#which-dates-are-searched). The day advances on open tabs and resume, including on devices outside EAT. Joined since defaults to 1 November 2026 at 00:00 Kampala. In All, a pending slip with at least one settled leg and only postponed or delayed legs outstanding stays available through the Pending filter. Its settlement status stays pending.
+
+[Viewer status priority](automatic-slips.md#filters-order-and-layout) places wins first for viewers without an active subscription. Approval, ownership and purchase do not determine ordering. Within the applicable group the default sort uses Tipster rating, win rate and match progress. Publication time and slip code break remaining ties. Batches default to 20. The feed accepts `limit` from 1 to 120 for refreshing loaded pages. Visible lists and expanded details refresh quietly each minute.
+
+Search includes the slip code, Tipster, displayed total, status and accessible team, competition and country names. The feed supplies searchable countries and leagues from accessible selections. Changing countries clears incompatible leagues. The filter payload accepts `countries` and `leagues` arrays and retains the earlier `league` text field. With worker settings enabled, the Tipster service checks the resolved total against the selected enabled ranges. All bands includes gaps. [Filter service](../next-js/src/server/tipsters/tipster-service.ts)
 
 For all viewers, the slip summary uses won plus lost as the denominator for Won and Lost and the full filtered cohort for the other outcomes; zero denominators show 0%. The mobile feed places the sort control before the date and keeps the tipster identity, status and disclosure together for all viewers. Selection rows retain their inline copy icons but omit the separate Copy selection action. The filter dialog uses shorter visible field labels and retains descriptive accessible names. Detail uses verified regulation scores for finals. A live score requires both reported goals from a sealed current result matching the fixture. The same observation supplies the live badge minute and added time using the compact Matches badge format on slips at both widths. Breaks and interruptions show the phase alone. Upcoming matches and missing scores stay blank. System-generated cards show the adaptive Goal Hint app mark beside the Goal Hint tipster name.
 

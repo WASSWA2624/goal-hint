@@ -1,19 +1,37 @@
 # Risk management
 
-## Optional match context and margin
-
-`GOAL_HINT_CONTEXT_RISK` accepts `off` (default), `shadow` and `enforce`. Shadow records contextual assessments while keeping baseline eligibility. Enforce requires valid evidence on the forecast. Older forecasts without this evidence fail with `missing-context` until replaced normally. No policy revision is seeded or reset. Staging and production enabled enforcement with `1a18941a`. Production retained saved risk revision 4. [Rollout evidence](deployment-and-version-control.md#30-december-contextual-risk-and-worker-settings-release)
-
-[History aggregation](../next-js/src/server/risk/match-context.ts) uses distinct completed scores available by the forecast cutoff in the same competition, excluding the subject fixture. The Local Engine lookback and decay weight recent games more heavily. Reverse-venue observations get half weight. Direct meetings form a separate group. [Outcome scoring](../next-js/src/domain/match-context.ts) settles each score in the current teams' orientation, so an Over or Under tests the exact threshold against both scoring and conceding histories. The favourite's own attacking record gets more weight for its team-goal line, using the model's home and away win probabilities. Each frequency shrinks toward the calibrated probability by the model's six-match prior.
-
-In enforcement the conservative score becomes the minimum of baseline q, blended form and direct-meeting score. A missing direct sample is neutral. A pick must still clear the strictest probability, vote and failure floor after subtracting one sample standard error, `sqrt(q × (1 − q) / n)`, using adjusted q and the smaller of the validation cell count and effective fixture sample for n. Equality fails the pick margin. Both the ordinary and stressed products must satisfy the whole-slip limit. Additional rejection reasons include `form`, `head-to-head`, `safety-margin` and `slip-safety-margin`. This sensitivity test is a design choice and has no prospective calibration claim. [Shadow evidence](../next-js/docs/goalhint-improvement.md)
-
 The owner controls selection limits in **Admin → Settings → Risk management**.
 The same policy screens new [official Best Picks](prediction-engine.md#official-best-pick-for-complete-profile-revisions),
 [scheduled Goal Hint slips](automatic-slips.md#generation-and-eligibility) and
 [Auto Build](slip-builder.md#build-flow-and-result-handling). The forecast still
 records its original probabilities. An excluded market can still be browsed in
 Match Details or selected manually under the applicable access and pricing rules.
+
+## Which probability limit applies?
+
+| Decision | Selection requirements | How the assessment is used |
+| --- | --- | --- |
+| [Official v11](../next-js/src/domain/official-best-pick.ts) | A Local Engine outcome needs at least 50% raw win probability, sufficient confidence and a complete grade distribution to compete | The highest conservative estimate among outcomes with comparable source offers wins the first comparison |
+| [Scheduled v4 leg](../next-js/src/server/slips/automatic-cohort.ts) | A separate [80% raw floor](../next-js/src/domain/slip-probability.ts) applies even when the owner sets a lower calibrated floor | The exact target quote, combination limits, reservation and verified booking still matter |
+| [Auto Build](../next-js/src/domain/slip-builder.ts) | A member chooses raw probability bounds within 50–100%, default 80–100%. The server checks the stored Local Engine estimate for the same revision and outcome | The slip must fit the user's criteria and the shared limits. Repetition counts apply within that build |
+
+The owner can lower `minimumProbability` to 50%. A minimum vote of 8 still requires a conservative estimate of at least 0.80, and a maximum failure of 20% independently sets the same floor. Since the conservative estimate cannot exceed the raw probability, a 75% estimate cannot qualify under those settings.
+
+## Optional match context and margin
+
+| `GOAL_HINT_CONTEXT_RISK` | Evidence and decision |
+| --- | --- |
+| `off` (default) | Use the baseline conservative estimate. No context is required |
+| `shadow` | Record available context and the reason it would reject a pick. Baseline eligibility, vote and slip products stay in use |
+| `enforce` | Require usable context with cutoff no later than forecast publication. Apply the lower adjusted estimate and the safety margin. Earlier baseline rejection reasons still take precedence |
+
+[History aggregation](../next-js/src/server/risk/match-context.ts) takes distinct completed scores available at the forecast cutoff in the same competition, excluding the subject fixture. It uses the Local Engine's 730-day window and 180-day half-life, halves reverse-venue weights and treats direct meetings separately. The [context scorer](../next-js/src/domain/match-context.ts) grades the exact selection against each score in today's team order. Each side needs some own or direct history. Missing direct history alone is neutral.
+
+Each group's score is `(weighted wins + 6 × calibrated) / (weight + 6)`. Form normally averages the two team scores. Team-goal lines can give the favourite's own attack more weight using the difference between the model's home and away win probabilities. The adjusted estimate is the minimum of baseline, form and direct score.
+
+In enforcement, the stressed estimate must **exceed** the largest of the calibrated floor, global and market vote floors divided by ten, and `1 − maximumFailure / 100`. Subtract `sqrt(adjusted × (1 − adjusted) / n)` from the adjusted estimate, flooring the result at zero. Here `n` is the smaller of the validation cell count and the fixture sample, with a minimum of one. Equality fails this pick check. This margin is a sensitivity test. [Context tests](../next-js/tests/worker-management.test.mjs)
+
+The [30 December 2026 rollout](deployment-and-version-control.md#30-december-contextual-risk-and-worker-settings-release) enabled context enforcement in production while retaining risk revision 4. Staging used the code defaults for the risk policy.
 
 Optional [AI review](../next-js/docs/slip-ai.md) receives only qualifying picks and cannot revise q, alter the safety margin or relax any configured ceiling. Only the AI copy is rounded. Comparison audits bind the policy revision and both search outcomes to the same pre-kickoff evidence. The historical calibration and feature-size checks are documented in [the comparison protocol](../next-js/docs/slip-ai.md#comparison-and-rollout).
 
@@ -71,31 +89,44 @@ does not rewrite existing forecasts, official decisions or published slips.
    separate from the fixture's effective sample. A missing cell rejects the
    selection even if the model probability is high.
 3. For a cell with `w` wins in `n` observations, the calibrated estimate is
-   `min(p, w / n)`. The conservative estimate `q` is the smaller of `p` and
+   `min(p, w / n)`. The baseline conservative estimate `q` is the smaller of `p` and
    the lower [Wilson bound](../next-js/src/domain/selective-prediction.ts) for
    that cell with `z = 1.96`. Require the calibrated floor, a vote of `10 × q`
    at or above the applicable floor and `1 − q` within the individual limit.
-   The audit's pick-level `failure` field is **1 − calibrated**. Use
-   **1 − conservative** when checking why the failure limit rejected a pick.
+   The audit's pick-level `failure` field is **1 − calibrated**. The baseline
+   failure gate uses **1 − baseline q**. In enforcement the returned
+   `conservative` and `vote` reflect the adjusted score.
 4. The [assessor](../next-js/src/domain/selection-risk.ts) returns the first
-   failed check in order. Reasons include `incomplete`, `stale`, `competition`,
-   `excluded`, `confidence`, `sample`, `no-validation`, `probability`, `vote`
-   and `failure`. A passing assessment has a null reason. Price, forecast
-   qualification and booking checks remain separate.
+   rejection in order. Check `incomplete`, `stale`, `competition`, `excluded`,
+   `confidence`, `sample`, `no-validation`, `probability`, `vote` and `failure`
+   before the enforcement checks. A context failure can report `missing-context`,
+   `form`, `head-to-head` or `safety-margin`. A passing pick has a null
+   `reason`. In shadow mode a separate `contextReason` can still be present.
 
 ## How a slip qualifies
 
-Each leg must pass. Within a slip, the assessor rejects duplicate fixtures,
-missing or repeated team identities and repeated competitions. The
-[search](../next-js/src/domain/slip-risk-search.ts) also checks for duplicate
-bookmaker events. It uses the product of the legs' conservative estimates as
-an independence approximation. At the default 50% ceiling, three legs with
-`q = 0.80` give 51.2% and clear the cumulative check. Four give 40.96% and
-fail it. A qualifying price product still has to fit the requested range.
+Each leg must pass. Within a slip the assessor rejects an empty or oversized
+slip (`length`), repeated fixtures (`duplicate`), and missing or repeated team
+or competition identities (`dependence`). The [search](../next-js/src/domain/slip-risk-search.ts)
+also excludes duplicate bookmaker events. Fixture repetition across slips
+and [worker allocation limits](automatic-slips.md#combination-search-and-publication)
+are separate checks.
 
-[Shared ranking](../next-js/src/server/risk/risk-service.ts) prefers the higher
-conservative product, then higher mean confidence, fewer legs and more preferred
-legs. The displayed average uses the original leg probabilities. The compact
+Multiply the conservative estimates and separately multiply the stressed
+estimates. Each product must be **at least** `1 − maximumSlipRisk / 100`.
+The first shortfall gives `cumulative`. If only the stressed product falls
+short, the reason is `slip-safety-margin`. The slip audit's `failure` is one
+minus the conservative product for a fully evaluated combination.
+
+For example, at a 19% slip risk limit two conservative estimates of 0.90
+give 0.81 and meet the limit exactly. Two stressed estimates of 0.89 give
+0.7921, so the combination fails. [Worked test](../next-js/tests/worker-management.test.mjs)
+
+[Shared ranking](../next-js/src/server/risk/risk-service.ts) prefers a higher
+conservative product, then higher mean confidence, fewer legs, more preferred
+legs and goal-line order. Scheduled search can treat products within its
+[configured tolerance](automatic-slips.md#combination-search-and-publication)
+as peers after both risk checks. The displayed average uses raw probabilities. The compact
 card's **Higher risk** label starts at total odds 20 and **Speculative** at 50.
 These labels come from [total odds](../next-js/src/components/slips/compact-slip/compact-slip.tsx).
 Neither the mean nor the labels express a validated whole-slip win probability.
@@ -114,9 +145,18 @@ previously selected proposal from being booked or appended.
 | [publication](../next-js/src/server/slips/published-slips.ts) | Booking request ID | Proposed slip and leg assessments at the append check. Confirm publication separately from the booking and append records |
 | [auto-build](../next-js/src/server/slips/slip-service.ts) | Generated request UUID | Rejection counts and assessments for returned combinations, with fingerprinted slip IDs. Saving a draft is a separate action |
 
-Search counts describe assessed candidates and combinations. Earlier filters
-can remove rows before assessment. Counts cannot reconstruct total fixture
-coverage. The [migration](../next-js/prisma/migrations/20261229160000_selection_risk/migration.sql)
+For a prediction, find the decision ID by revision and trigger. In the audit
+envelope, inspect `details.picks` by `marketKey/pickKey`. Compare the recorded
+`policyRevision` with `RiskPolicyRevision`, using code defaults for revision
+zero. On a slip, trace the run and booking separately. The [reservation](../next-js/src/server/slips/automatic-booking.ts)
+checks other claims for each fixture. The [append](../next-js/src/server/slips/published-slips.ts)
+checks again including its own claims. A booking can pass selection and
+still fail the later policy, availability or capacity check.
+
+Search rejections count assessments. Missing prices, unsupported bindings
+or stale cycles can remove rows before assessment. Compare these counts
+with [discovery results](automatic-slips.md#reading-discovery-results).
+The [migration](../next-js/prisma/migrations/20261229160000_selection_risk/migration.sql)
 and [worker grants](../next-js/docs/deployment/selection-risk-grants.sql) are
 covered by the [29 December deployment record](deployment-and-version-control.md#29-december-selection-risk-and-slip-settlement).
 That check verified revision-zero reads and anonymous rejection. Hosted
@@ -131,7 +171,7 @@ It cannot establish a future win rate. The vote cannot account for unobserved
 injuries, lineup changes or all dependence between fixtures.
 
 From `next-js/`, run
-`node --conditions=react-server --test tests/selection-risk.test.mjs tests/official-best-pick.test.mjs`
+`node --conditions=react-server --test tests/worker-management.test.mjs tests/selection-risk.test.mjs tests/official-best-pick.test.mjs`
 to check the catalogue, limits, dependency checks and v11 ordering. These tests
 use local fixtures. The [offline replay](../next-js/scripts/risk-replay.mjs)
 requires separate fixture and slip exports and writes the holdout report.
