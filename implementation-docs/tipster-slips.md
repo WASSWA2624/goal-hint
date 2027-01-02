@@ -1,5 +1,9 @@
 # Tipster Slips
 
+## Administrator Builder access
+
+When a verified administrator first opens Manual Build, the server provisions the administrator's Tipster application, profile and public identity in a transaction. The application event uses the database-supported `approved` action with an administrator-specific reason; the separate audit records administrator provisioning. Repeated access reuses the existing profile. A rolled-back production-role rehearsal verified the corrected path without persisting an account change; deployment of that correction is tracked separately.
+
 ## Shared filter dialog
 
 [Slips filters](../next-js/src/components/slips/tipster-feed-filters.tsx) stage changes until Apply. Cancel discards them and Reset changes the draft. Kickoff inputs use the first kickoff and the Kampala day through its last included minute. Joined dates start at 1 November 2026 and end at the current time by default. The optional upper joined bound is checked server-side. When worker settings are active the enabled ranges from `GET /api/slips/bands` drive the odds choices. All odds includes gaps. Tipster activity does not consume automatic capacity. [Testing notes](../next-js/docs/goalhint-improvement.md)
@@ -206,7 +210,7 @@ The first known kickoff determines membership regardless of leg order. The reade
 
 ### What can a viewer discover?
 
-The public list requires a published slip, a publication time no later than the read, an approved profile with publishing enabled and a public identity. It returns card metadata. Country, league and team filters must match the same accessible leg. Bookmaker filters inspect accessible saved codes. A bookmaker's stored support for an outcome does not establish a code on the publication.
+The public list requires a published slip, a publication time no later than the read, an approved profile with publishing enabled and a public identity. It returns card metadata including the published aggregate total odds and average pick probability; probability values are read only to calculate that average. Country, league and team filters must match the same accessible leg. Bookmaker filters inspect accessible saved codes. A bookmaker's stored support for an outcome does not establish a code on the publication.
 
 The service applies the search and filters before counting all six totals, then applies the status selection and pagination. The `before` cursor includes the final code and a digest of the ordered result, viewer and query. When that version changes, restart at the first page. [Ordering and controls](#canonical-feed-management-and-bookmaker-codes)
 
@@ -214,7 +218,7 @@ The service applies the search and filters before counting all six totals, then 
 | --- | --- |
 | Any settlement state, free or paid | Creator, authorized administrator, a full-access member or the account with a confirmed individual purchase. A pending payment or copied link alone does not unlock it |
 
-The [detail service](../next-js/src/server/tipsters/tipster-service.ts) checks public status and access before returning picks, probabilities or codes. Settlement never bypasses access. A locked response carries `selections: null` and omits fixture IDs and pick details. Responses are private and uncached. Free picks no longer have a signed-in or public exception: **Admin → Settings → Access** supplies the full-access decision for paid periods, active trials, administrator-granted periods and administrator sessions. An unpublished slip leaves public discovery. Its creator, administrators and confirmed buyers can still open the full detail under the existing access rules.
+The [detail service](../next-js/src/server/tipsters/tipster-service.ts) checks public status and access before returning picks, individual probabilities or codes. Settlement never bypasses access. A locked response carries `selections: null` and omits fixture IDs and pick details, while retaining aggregate total odds and average pick probability in the public summary. Responses are private and uncached. Free picks no longer have a signed-in or public exception: **Admin → Settings → Access** supplies the full-access decision for paid periods, active trials, administrator-granted periods and administrator sessions. An unpublished slip leaves public discovery. Its creator, administrators and confirmed buyers can still open the full detail under the existing access rules.
 
 Visible cards offer Share. The recipient qualifies independently. Unlocked details retain the published selections, odds and available probabilities alongside current fixture status, crest metadata and available live or verified regulation scores. [Access predicate](../next-js/src/domain/tipster-slips.ts) · [Service tests](../next-js/tests/tipster-slips.test.mjs)
 

@@ -6,6 +6,36 @@ import { createTipsterService } from '../src/server/tipsters/tipster-service.ts'
 import { canTransitionTipsterPayout, eligiblePrice, projectTipsterSlip, settleTipsterSlip, tipsterSaleShares,
   tipsterSlipVisible, tipsterWinRate, totalTipsterOdds } from '../src/domain/tipster-slips.ts';
 
+test('administrator Builder access provisions a valid approval event once', async () => {
+  const migration = await readFile(new URL('../prisma/migrations/20261216150000_tipster_slips/migration.sql', import.meta.url), 'utf8');
+  const allowed = migration.match(/TipsterApplicationEvent_action_check CHECK \(action IN \(([^)]+)\)\)/u)?.[1];
+  assert.ok(allowed);
+  let application = null, profile = null;
+  const events = [], audits = [];
+  const tx = {
+    $queryRaw: async strings => {
+      const statement = strings.join('?');
+      if (statement.includes('UTC_TIMESTAMP')) return [{ at: new Date('2027-01-02T05:00:00Z') }];
+      if (statement.includes('COUNT(*)')) return [{ count: 0n }];
+      return [{ id: 1 }];
+    },
+    tipsterSettings: { findUnique: async () => ({ dailyPublishLimit: 3, minimumPriceUgx: 0, maximumPriceUgx: 100000, priceIncrementUgx: 500 }) },
+    tipsterApplication: { findUnique: async () => application, create: async ({ data }) => (application = data) },
+    tipsterProfile: { findUnique: async () => profile, create: async ({ data }) => (profile = { ...data, publicIdentity: data.publicIdentity.create }) },
+    tipsterPublicIdentity: { findFirst: async () => null }, retiredTipsterIdentity: { findFirst: async () => null },
+    tipsterApplicationEvent: { create: async ({ data }) => { assert.ok(allowed.includes(`'${data.action}'`)); events.push(data); } },
+    tipsterAuditEvent: { create: async ({ data }) => audits.push(data) },
+  };
+  const service = createTipsterService({ transaction: async callback => callback(tx) });
+  const first = await service.builderAccess('administrator', true);
+  const second = await service.builderAccess('administrator', true);
+  assert.equal(first.role, 'publisher');
+  assert.deepEqual(second, first);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].action, 'approved');
+  assert.equal(audits.length, 1);
+});
+
 test('free and paid Tipster prices follow the configured UGX policy', () => {
   const policy = { minimumPriceUgx: 1000, maximumPriceUgx: 10000, priceIncrementUgx: 500 };
   assert.equal(eligiblePrice(0, policy), true);
@@ -49,6 +79,12 @@ test('locked detail resolves access before selecting private pick snapshots or m
   assert.doesNotMatch(readSlip.slice(0, selectionQuery), /publication\.selections|selections:\s*\{/u);
   assert.match(readSlip.slice(selectionQuery), /\}\) : \[\];[\s\S]*projectTipsterSlip\([\s\S]*selections\.map/u,
     'locked viewers project an empty selection list to null');
+  assert.match(readSlip, /totalOdds: odds\.total\(slip\.publication\.totalOdds/u,
+    'the public detail summary retains its stored aggregate odds while picks stay locked');
+  assert.match(readSlip, /averageProbability: averageTipsterProbability\(probabilities\.map/u,
+    'the public detail summary retains aggregate probability without returning individual pick probabilities');
+  assert.match(readSlip, /tx\.tipsterSlipSelection\.findMany\(\{ where: \{ slipId: slip\.id \}, select: \{ probability: true \} \}\)/u,
+    'locked details read only probability values needed for the aggregate summary');
   assert.doesNotMatch(readSlip, /settled\s*!==\s*"pending"/u, 'settlement does not bypass access');
   assert.match(readSlip.slice(selectionQuery), /homeTeamLogoUrl: fixture\.homeTeam\.logoUrl[\s\S]*selectionResult:/u,
     'fixture media and current selection status are part of the authorized projection only');
@@ -203,8 +239,8 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
   assert.equal(first.slips[0].locked, true);
   assert.equal(first.slips[0].shareable, true);
   assert.equal(first.slips[0].canManageCodes, false);
-  assert.equal(first.slips[0].totalOdds, null);
-  assert.equal(first.slips[0].averageProbability, null);
+  assert.equal(first.slips[0].totalOdds, 3);
+  assert.equal(first.slips[0].averageProbability, 0.72);
   assert.ok(!('selections' in first.slips[0]));
   const fullAccess = await service.publicFeed({ fullAccess: true, limit: 1 });
   assert.equal(fullAccess.slips[0].locked, false);

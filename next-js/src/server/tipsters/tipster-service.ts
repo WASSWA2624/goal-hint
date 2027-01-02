@@ -229,7 +229,7 @@ async function ensureAdministratorTipsterProfile(tx: Tx, accountId: string) {
 
   if (previousStatus !== "approved" || identityProvisioned) {
     await tx.tipsterApplicationEvent.create({ data: { id: randomUUID(), applicationId: application.id,
-      action: "administrator-access", actorId: accountId,
+      action: "approved", actorId: accountId,
       reason: "Default Tipster permissions assigned to administrator.", createdAt: at } });
     await audit(tx, accountId, accountId, "administrator-tipster-enabled", profile.id,
       { previousStatus, status: "approved", publicId: profile.publicIdentity?.publicId ?? null }, at);
@@ -1072,7 +1072,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         const accessible = batch.filter(({ visible }) => (!hasMatchFilters || visible) && (filters.access !== "unlocked" || visible));
         const entitledIds = accessible.filter(({ visible }) => visible).map(({ row }) => row.id);
         const [probabilityRows, matchRows, codeRows] = await Promise.all([
-          entitledIds.length ? tx.tipsterSlipSelection.findMany({ where: { slipId: { in: entitledIds } }, select: { slipId: true, probability: true } }) : [],
+          ids.length ? tx.tipsterSlipSelection.findMany({ where: { slipId: { in: ids } }, select: { slipId: true, probability: true } }) : [],
           entitledIds.length ? tx.tipsterSlipSelection.findMany({
             where: { slipId: { in: entitledIds } }, select: { slipId: true, competition: true, homeTeam: true, awayTeam: true,
               fixtureId: true, kickoffAt: true, marketFamily: true, outcome: true, oddsDecimal: true,
@@ -1135,7 +1135,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           if (status !== "all" && status !== outcome) continue;
           if (status === "all" && outcome === "pending" && isPostponedOrDelayedOnlyPendingSlip(settlement.get(row.id)!.fixtures, at)) continue;
           cards.push({ code: row.code, tipsterNickname, tipsterCode, joinedAt: row.profile.createdAt.toISOString(), publishedAt: pub.publishedAt.toISOString(), kickoffAt,
-            priceUgx: pub.priceUgx, totalOdds: visible ? totalOdds : null, averageProbability: visible ? averageProbability : null,
+            priceUgx: pub.priceUgx, totalOdds, averageProbability,
             selectionCount: pub.selectionCount, status: outcome, performance: person,
             locked: !visible, purchaseRequired: pub.priceUgx > 0 && !purchased && !own && !admin,
             paymentStatus, own, shareable: true, displayStatus: progress.status, canManageCodes: own || admin, codeCount: visible ? slipCodes.length : null });
@@ -1196,16 +1196,16 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const [performance, codes, probabilities, codeCount, liveResults] = await Promise.all([
         profilePerformance(tx, [slip.profileId], now()),
         visible && !summary ? slipBookmakerCodes(tx, { kind: "tipster", id: slip.id }) : null,
-        visible && !summary ? selections : visible ? tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, select: { probability: true } }) : [],
+        visible && !summary ? selections : tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, select: { probability: true } }),
         visible && summary ? tx.tipsterSlipBookmakerCode.count({ where: { slipId: slip.id } }) : null,
         readFixtureResults(tx, selections.flatMap(({ fixture }) => fixture.status === "live" && fixture.resultState?.resultId ? [fixture.resultState.resultId] : [])),
       ]);
       return projectTipsterSlip({ code: slip.code, tipsterNickname: slip.profile.application.nickname ?? "Tipster", tipsterCode: publicTipsterId(slip.profile.publicIdentity),
         status: settlement.get(slip.id)?.status ?? "pending", publishedAt: slip.publication.publishedAt.toISOString(), priceUgx: slip.publication.priceUgx,
-        totalOdds: visible ? odds.total(slip.publication.totalOdds, oddsRows, slip.publication.selectionCount) : null,
+        totalOdds: odds.total(slip.publication.totalOdds, oddsRows, slip.publication.selectionCount),
         selectionCount: slip.publication.selectionCount,
         joinedAt: slip.profile.createdAt.toISOString(), performance: performance.get(slip.profileId)!,
-        averageProbability: visible ? averageTipsterProbability(probabilities.map(({ probability }) => probability === null ? null : Number(probability))) : null,
+        averageProbability: averageTipsterProbability(probabilities.map(({ probability }) => probability === null ? null : Number(probability))),
         codes, codeCount: codeCount ?? codes?.length ?? null, own, shareable: publicSlip, kickoffAt: settlement.get(slip.id)?.kickoffAt ?? null, displayStatus: settlement.get(slip.id)?.progress.status, canManageCodes: own || admin,
         locked: !visible, purchaseRequired: publicSlip && slip.publication.priceUgx > 0 && !owned && !own && !admin,
         paymentStatus: owned ? "confirmed" : purchases.some(purchase => purchase.status === "pending") ? "pending" : null,
