@@ -1,5 +1,9 @@
 # Server management and worker optimization
 
+## 2 January worker handoff
+
+The production football worker and paired publisher run `3a3bb32d`. The previous worker process had remained on `c26a59dd` after the release selector changed. It drained before the replacement started. A later bounded catalogue collection held the football lock, then the worker restarted and attached its result and live-detail pollers. The 28-scope Uganda profile linked 97 events in that collection; unresolved identities remain deferred. [Deployment and collection evidence](deployment-and-version-control.md#2-january-catalogue-and-builder-follow-up).
+
 ## 1 January paired worker release
 
 Production selected football and publisher revision `5eafe249aea62ff67222048c6a55101aed057a50`. The football worker became ready at 19:01:28 UTC and completed a result poll 7 seconds later. The publisher passed the pair and production TLS schema checks. The ordinary schedule continued with rolling publication disabled.

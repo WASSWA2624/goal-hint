@@ -1,5 +1,9 @@
 # Automatic slips
 
+## 2 January catalogue rerun
+
+After the expanded Uganda collection linked 97 of 219 listed events, the owner-authorized 09:00 Kampala publisher run checked 293 fixtures. It reported 96 with supported prices and 168 eligible selections. Coverage was partial; four bands reached the search limit and no slips were published by that run. The run used the existing publisher lock, budget and publication guards. [Run evidence](../next-js/docs/reports/fixture-union-2027-01-01.md#expanded-uganda-discovery).
+
 ## 1 January source update
 
 The [catalogue collector](../next-js/src/server/slips/fixture-union.ts) can run after fixture import and before selection commits. Approved regional scopes list upcoming events first. Existing searches fill unresolved lines and events. Stored offer identity includes the verification, mapping, occurrence and canonical outcome. Explicit withdrawals invalidate working support. Missing rows in a partial list prove nothing. Bookmaker-only status and regulation scoring are unqualified, so these fixtures cannot supply an automatic leg.
