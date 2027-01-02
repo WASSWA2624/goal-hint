@@ -57,6 +57,29 @@ const selectIdentity = { id: true, seasonId: true, homeTeamId: true, awayTeamId:
 const eventId = (target: BookingTarget, event: NativeEvent) =>
   ({ targetId: target.id, kickoff: new Date(event.kickoff!), eventKey: event.event_id });
 
+export async function storeCataloguePage(tx: Prisma.TransactionClient, targetId: number, events: readonly NativeEvent[],
+  context: { scope: string; receipt: string; observedAt: Date; expiresAt: Date }) {
+  if (!events.length) return;
+  const { scope, receipt, observedAt, expiresAt } = context;
+  const rows = events.map(event => ({ eventKey: event.event_id, kickoff: new Date(event.kickoff!), body: JSON.stringify(event) }));
+  const values = rows.map(({ eventKey, kickoff, body }) => Prisma.sql`
+    (${targetId},${eventKey},${kickoff},${scope},${receipt},${observedAt},${expiresAt},${body},'unverified')`);
+  // MariaDB checks UPDATE privileges on identity columns for a duplicate-key upsert.
+  // Keep the identity immutable and update only the working fields in the same transaction.
+  await tx.$executeRaw(Prisma.sql`INSERT IGNORE INTO BookmakerEvent
+    (targetId,eventKey,kickoff,scope,receipt,observedAt,expiresAt,body,reason) VALUES ${Prisma.join(values)}`);
+  const page = JSON.stringify(rows.map(({ eventKey, kickoff, body }) => ({
+    eventKey, kickoff: kickoff.toISOString().slice(0, -1).replace("T", " "), body,
+  })));
+  await tx.$executeRaw(Prisma.sql`UPDATE BookmakerEvent e
+    JOIN JSON_TABLE(${page}, '$[*]' COLUMNS (
+      eventKey VARCHAR(160) PATH '$.eventKey', kickoff DATETIME(3) PATH '$.kickoff', body LONGTEXT PATH '$.body'
+    )) incoming ON CONVERT(incoming.eventKey USING utf8mb4) COLLATE utf8mb4_bin=e.eventKey AND incoming.kickoff=e.kickoff
+    SET e.body=incoming.body,e.scope=${scope},e.receipt=${receipt},e.expiresAt=${expiresAt},e.observedAt=${observedAt}
+    WHERE e.targetId=${targetId} AND e.observedAt<=${observedAt}
+      AND (e.observedAt<${observedAt} OR e.receipt<>${receipt})`);
+}
+
 /** Identities are resolved again under the same lock as source ingestion. No network calls under lock. */
 export async function linkOccurrence(database: DatabaseRuntime, target: BookingTarget, identity: UnionIdentity,
   event: NativeEvent, receipt: string, observedAt: Date, deadline: number) {
@@ -116,15 +139,7 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
       for (const event of events) { receipts.set(event.event_id, receipt); clocks.set(event.event_id, at); }
       await database.transaction(async tx => {
         if (!await currentTarget(tx, target)) throw new ProviderStop("disabled");
-        if (events.length) {
-          const values = events.map(event => Prisma.sql`(${target.id},${event.event_id},${new Date(event.kickoff!)},${scope},
-            ${receipt},${at},${expiry},${JSON.stringify(event)},'unverified')`);
-          await tx.$executeRaw(Prisma.sql`INSERT INTO BookmakerEvent
-            (targetId,eventKey,kickoff,scope,receipt,observedAt,expiresAt,body,reason) VALUES ${Prisma.join(values)}
-            ON DUPLICATE KEY UPDATE body=IF(observedAt<=VALUES(observedAt),VALUES(body),body),
-              scope=IF(observedAt<=VALUES(observedAt),VALUES(scope),scope),receipt=IF(observedAt<=VALUES(observedAt),VALUES(receipt),receipt),
-              expiresAt=IF(observedAt<=VALUES(observedAt),VALUES(expiresAt),expiresAt),observedAt=GREATEST(observedAt,VALUES(observedAt))`);
-        }
+        await storeCataloguePage(tx, target.id, events, { scope, receipt, observedAt: at, expiresAt: expiry });
         await tx.bookmakerCollection.update({ where: { id }, data: { metrics: { offset, receipt, received: events.length } } });
       });
     });

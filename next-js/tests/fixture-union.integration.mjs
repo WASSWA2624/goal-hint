@@ -4,7 +4,7 @@ import test from "node:test";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { PrismaClient } from "../src/server/generated/prisma/client.ts";
 import { bookingTargets } from "../src/server/slips/bookmaker-targets.ts";
-import { catalogueScope, linkOccurrence, regionalFixturePredicate } from "../src/server/slips/fixture-union.ts";
+import { catalogueScope, linkOccurrence, regionalFixturePredicate, storeCataloguePage } from "../src/server/slips/fixture-union.ts";
 import { invalidateRejectedOffers } from "../src/server/slips/availability-store.ts";
 
 const url = process.env.GOAL_HINT_UNION_TEST_DATABASE_URL;
@@ -35,8 +35,19 @@ test("isolated MySQL union admission, regional access, supersession and rollback
       const receipt = "d".repeat(64);
       const event = { event_id: randomUUID(), kickoff: kickoff.toISOString(), home: "A", away: "B",
         league: "Test League", live: false, bookable: true };
-      await tx.bookmakerEvent.create({ data: { targetId: target.id, eventKey: event.event_id, kickoff,
-        scope: catalogueScope(target), receipt, observedAt: at, expiresAt: kickoff, reason: "pending" } });
+      const page = { scope: catalogueScope(target), observedAt: at, expiresAt: kickoff };
+      const storedEvent = () => tx.bookmakerEvent.findUniqueOrThrow({ where: {
+        targetId_eventKey_kickoff: { targetId: target.id, eventKey: event.event_id, kickoff },
+      } });
+      await storeCataloguePage(tx, target.id, [{ ...event, bookable: false }], {
+        ...page, receipt: "a".repeat(64), observedAt: new Date(+at - 1000),
+      });
+      await storeCataloguePage(tx, target.id, [event], { ...page, receipt });
+      await storeCataloguePage(tx, target.id, [{ ...event, live: true }], {
+        ...page, receipt: "b".repeat(64), observedAt: new Date(+at - 2000),
+      });
+      assert.deepEqual((await storedEvent()).body, event);
+      assert.equal((await storedEvent()).receipt, receipt);
       const link = () => linkOccurrence({ transaction: fn => fn(tx) }, target,
         { seasonId, homeTeamId, awayTeamId, kickoff }, event, receipt, at, Date.now() + 5000);
       const row = await link();

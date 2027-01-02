@@ -20,6 +20,12 @@ A read-only database check at 02:50 Kampala counted 315 API-Football fixtures in
 
 An isolated queue check using the staging profile verified that early preparation becomes eligible at midnight Kampala, pending and failed preparation block processing, a successful receipt permits processing, reconciliation avoids duplicate jobs and exception windows retain their fence. Production activated the early preparation flag at 02:47 and resumed worker polling at 02:48 after a graceful restart. The first ordinary overnight run with the flag has yet to execute. Administrator generation still awaits real staging booking and load-back verification. AI shadow still awaits approved staging credentials and configuration. Regional catalogue intake and daytime publication remain off in production.
 
+### Uganda pilot and least-privilege write repair
+
+The owner confirmed BetPawa Uganda catalogue access, display and caching. A budgeted live sample returned 218 valid events on two pages. Exact ordered teams and kickoffs matched 18 source fixtures in nine reviewed league seasons. Each approved season had an occurrence independently anchored by an existing Uganda price receipt. The pilot uses 15-minute working bodies and an expiring Uganda-only approval.
+
+The first production collection attempt failed on MariaDB privilege error 1143 when the duplicate-key upsert requested UPDATE access to `targetId`. The repair inserts immutable occurrence keys and updates only working evidence fields. A rolled-back check with the hosted staging role verified insertion, refresh and stale-page protection using the existing grants. [Collection notes](../../../implementation-docs/fixtures-and-live-data.md).
+
 ## Before implementation
 
 Development started clean at `39038aab5c01e7a2039867f1a3ae56457962831d`. The installed Node 24.22.0 and npm 11.19.1 differ from the 24.18.1 and 11.16.0 pins. Using installed dependencies throughout. The 22 focused suites from prompt section 15.2 plus ranking and staged cases passed 384/384 in 62.053 s. Full baseline started separately with npm test and failures are tracked by name below. Development disables football and odds import. Read-only local MySQL 8.4.11 returned 2,074 fixtures but denied BookmakerDefault and BookmakerVerification to the web account. Test URLs were empty. Rehearse on a separate loopback MySQL data directory. No hosted state inferred. The December 31 deployment record distinguishes web aae7c1d1 from paired 4c76e79f workers.

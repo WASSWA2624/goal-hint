@@ -4,6 +4,8 @@
 
 An approved catalogue can add a scheduled occurrence to the same FootballFixture table with provider `mbc` and a null external ID. A reviewed league, country, season, two ordered roster identities, exact zoned kickoff and supported market are required. The catalogue lock serializes admission and later exact API-Football linkage on the original UUID. Native event IDs remain private. Unclear mappings, conflicting times and multiple candidates stay unresolved. See [intake](../next-js/src/server/slips/fixture-union.ts) and [selection](../next-js/src/server/selection/selection-mysql-store.ts).
 
+The collector stores each page and its receipt in the same transaction. It inserts new event identities and refreshes only the working fields of existing rows under the worker's current column grants. A replay with an older observation cannot replace the current body. [Rollout and evidence](../next-js/docs/reports/fixture-union-2027-01-01.md).
+
 Matches, search and detail require a server-resolved country with current default and verification evidence. API-Football result polling remains restricted to linked fixtures. An event listing does not prove pre-match status, live coverage, regulation results or a bookmaker verdict. Until those checks are qualified, bookmaker-only forecasts abstain and results remain unavailable. This path has no hosted activation evidence.
 
 The [football worker](../next-js/src/workers/live.ts) fetches schedules, results and match observations from API-Football. The [Matches feed](../next-js/src/server/matches/public-feed.ts) and [Match Details](../next-js/src/server/matches/public-detail.ts) read stored data. A browser refresh cannot start a provider import.

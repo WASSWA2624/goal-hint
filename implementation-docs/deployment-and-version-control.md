@@ -1,5 +1,7 @@
 # Deployment and version control
 
+For the Uganda catalogue pilot, validate page insertion and refresh with the hosted staging role before selecting the patched football release. Keep the existing identity column grants. Use the normal paired-worker preflight and apply the reviewed scope to the protected worker and web profiles. [Pilot evidence](../next-js/docs/reports/fixture-union-2027-01-01.md#uganda-pilot-and-least-privilege-write-repair).
+
 ## 1 January fixture union and strict booking release
 
 Staging and production activated commit `5eafe249aea62ff67222048c6a55101aed057a50` and build `QhaIMk4IyGwpfVDqu_JPV` from the same archive with SHA-256 `4653fe58c31b94fc2f9c25b2c2679c618c844961b1e562c738d75f17f526afaa`. Both verified migration 121 and the scoped application grants. The fixture migration used InnoDB, online DML and a 15-second metadata lock wait.
