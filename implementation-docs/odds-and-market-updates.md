@@ -6,6 +6,8 @@
 
 The [football worker](../next-js/src/server/live/live-runtime.ts) collects API-Football prices independently of page traffic. A second service, [Manage Bet Codes discovery](automatic-slips.md#bookmaker-discovery), checks whether a specific bookmaker offers a specific outcome. The services have separate credentials, budgets, receipts and expiry rules. Both start from the [stored fixture and kickoff](fixtures-and-live-data.md#from-a-provider-date-to-a-stored-fixture).
 
+For a Supported filter, the feed first narrows the fixture cohort to occurrences with at least one current supported availability row. The existing exact market, selection, target and clock checks still determine which fixtures qualify. This narrows the database work without treating an unrelated supported outcome as the displayed pick.
+
 ## Optional country pricing
 
 Use the same fixture occurrence, period, market, side, line and selection throughout a price check. An API-Football bookmaker ID and a regional verification ID belong to different catalogues. Matching names or a matching event alone cannot connect them.

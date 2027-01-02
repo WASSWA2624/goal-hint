@@ -1,5 +1,6 @@
 import "server-only";
 import { regionalFixturePredicate } from "../slips/fixture-union.ts";
+import { supportedAvailabilityExists } from "../slips/availability-store.ts";
 
 import type { FeedBaselinePick } from "./matches-baseline.ts";
 import { kickoffTimeWindows } from "../../domain/kickoff-time.ts";
@@ -250,6 +251,9 @@ export function feedSql(query: FeedQuery, range: ReportingDateRange, competition
   // date-bounded read on the kickoff index instead of scanning every provider row.
   const cohortJoins = Prisma.sql`FROM FootballFixture f FORCE INDEX (FootballFixture_kickoff_idx) ${feedFixtureRelations}`;
   const { scope, filters } = feedFixtureFilters(query, range, competitionIds, completedOnly, embargoRunIds, Prisma.sql`f.kickoff`, Prisma.sql`f.status`, quoteAsOf);
+  if (query.availability === "supported" && quoteAsOf !== undefined) {
+    filters.push(supportedAvailabilityExists(query.bookmakerCountry ?? query.viewerCountry, Prisma.sql`f`, new Date(quoteAsOf), query.bookmakers));
+  }
   const cohortFilters = [...filters];
   // Keep official rows out of the exact-outcome projection before it expands and ranks their markets.
   if (localForecast && supplementalScope?.officialIds.length) cohortFilters.push(feedFixtureMembership(supplementalScope.officialIds, false));

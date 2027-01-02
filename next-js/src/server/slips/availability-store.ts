@@ -30,6 +30,17 @@ function targetPredicate(country: string | null | undefined, bookmakers: readonl
     : Prisma.sql`=${availabilityScope(country)}`;
 }
 
+/** A supported outcome must have at least one live availability row for this occurrence.
+ * The exact market and selection are still checked by availabilityJoin. */
+export function supportedAvailabilityExists(country: string | null | undefined, fixture: Prisma.Sql, at: Date,
+  bookmakers: readonly string[] = []) {
+  return Prisma.sql`EXISTS (SELECT 1 FROM BookmakerAvailability eligible
+    WHERE eligible.targetId ${targetPredicate(country, bookmakers)} AND eligible.fixtureId=${fixture}.id
+      AND eligible.kickoff=${fixture}.kickoff AND eligible.version=${activeMappingVersion()}
+      AND eligible.footballDay=DATE(${fixture}.kickoff) AND eligible.status='supported'
+      AND eligible.checkedAt<=${at} AND eligible.expiresAt>${at})`;
+}
+
 export function availabilityJoin(country: string | null | undefined, fixture: Prisma.Sql, market: Prisma.Sql, pick: Prisma.Sql, at: Date,
   bookmakers: readonly string[] = []) {
   return Prisma.sql`LEFT JOIN BookmakerAvailability av ON av.targetId ${targetPredicate(country, bookmakers)}

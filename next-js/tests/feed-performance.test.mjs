@@ -14,6 +14,23 @@ const today = parseReportingDate('2026-10-09'), at = Date.parse('2026-10-09T15:0
 const query = parseFeedQuery({ date: today, page: '2', pageSize: '1' }, { today });
 const sql = feedSql(query, resolveFeedDates(query, today), [39]);
 
+test('supported availability narrows the cohort while retaining the exact outcome check', () => {
+  const make = availability => {
+    const input = parseFeedQuery({ date: today, availability, ...(availability === 'supported' && {
+      bookmakerCountry: 'UG', bookmakers: 'a7b2df59-e7a9-4301-a9a9-a722a71516a4' }) }, { today, providerOdds: true });
+    return feedSql(input, resolveFeedDates(input, today), [39], true, null, false, false,
+      null, true, [], [], [], at);
+  };
+  const supported = make('supported');
+  assert.match(supported.cohortWhere.sql, /EXISTS \(SELECT 1 FROM BookmakerAvailability eligible/u);
+  assert.match(supported.cohortWhere.sql, /eligible\.fixtureId=f\.id/u);
+  assert.match(supported.cohortWhere.sql, /eligible\.kickoff=f\.kickoff/u);
+  assert.match(supported.countJoins.sql, /av\.marketKey=/u);
+  assert.match(supported.countJoins.sql, /av\.pickKey=/u);
+  assert.doesNotMatch(make('unverified').cohortWhere.sql, /BookmakerAvailability eligible/u);
+  assert.doesNotMatch(make('unsupported').cohortWhere.sql, /BookmakerAvailability eligible/u);
+});
+
 test('the predicted feed keeps replay picks and excludes featured abstentions before pagination', () => {
   const predicted = restrictFeedPredictionSql(sql, new Map([
     ['replay', { baseline: 'unavailable', result: 'pending', hasPrediction: true }],
