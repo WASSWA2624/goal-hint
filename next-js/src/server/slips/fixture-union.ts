@@ -11,7 +11,7 @@ import { Prisma } from "../generated/prisma/client.ts";
 import { countryPricingEnabled } from "../risk/rollout.ts";
 import type { AutomaticContext } from "./automatic-cohort.ts";
 import { automaticProvider, ProviderStop, type ProviderCall } from "./automatic-provider.ts";
-import { availabilityRows, checkpointDiscovery } from "./availability-store.ts";
+import { availabilityRows, checkpointDiscovery, exactBookingQuote } from "./availability-store.ts";
 import { fillMarketGaps, matchMarkets } from "./bookmaker-discovery.ts";
 import { bookingTargets, currentTarget, targetSupported } from "./bookmaker-targets.ts";
 import { joinOccurrences, listUpcoming, type NativeEvent, type UnionIdentity } from "./event-catalogue.ts";
@@ -170,7 +170,10 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
     const mapped = new Map(links.map(l => [l.eventKey, l.fixtureId]));
     const cached = await database.query(tx => availabilityRows(tx, source.map(s => ({ fixtureId: s.id, kickoffAt: +s.kickoff })),
       target.id, now(), target.selectedAt));
-    const supported = new Map(cached.filter(c => c.status === "supported").map(c => [c.fixtureId, c.eventKey]));
+    const supported = new Map(cached.flatMap(row => {
+      const quote = exactBookingQuote(row);
+      return quote ? [[row.fixtureId, quote.eventKey] as const] : [];
+    }));
     const priorQuotes = new Map(cached.map(row => [[row.fixtureId, row.marketKey, row.pickKey].join("/"), row]));
     // A missing event in an incomplete page proves nothing. An explicit withdrawal for an
     // already bound event and kickoff invalidates the working quotes, never source history.
@@ -192,7 +195,11 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
         return value.status !== "unverified" && (!prior || prior.status !== value.status ||
           prior.price !== value.price || prior.outcomeKey !== value.outcomeKey || prior.eventKey !== value.eventKey);
       });
-      if (fixtureId && !changed && mapped.get(event.event_id) === fixtureId && supported.get(fixtureId) === event.event_id) {
+      if (fixtureId && !changed && supported.get(fixtureId) === event.event_id) {
+        if (mapped.get(event.event_id) !== fixtureId) {
+          const row = await linkOccurrence(database, target, identity, event, receipts.get(event.event_id)!, clocks.get(event.event_id)!, deadline);
+          if (!row) { counts.deferred++; continue; }
+        }
         counts.reused++; counts.matched++;
         if (known.get(fixtureId)?.provider === "api-football") counts.both++; else counts.nativeOnly++;
         continue;

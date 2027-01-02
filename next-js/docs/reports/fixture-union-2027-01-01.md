@@ -26,6 +26,8 @@ The owner confirmed BetPawa Uganda catalogue access, display and caching. A budg
 
 The first production collection attempt failed on MariaDB privilege error 1143 when the duplicate-key upsert requested UPDATE access to `targetId`. The repair inserts immutable occurrence keys and updates only working evidence fields. A rolled-back check with the hosted staging role verified insertion, refresh and stale-page protection using the existing grants. [Collection notes](../../../implementation-docs/fixtures-and-live-data.md).
 
+At 03:15 Kampala the repaired collector persisted 220 events across two pages, linked one existing API-Football fixture and left 219 events unresolved. It added no bookmaker-only fixtures. The catalogue pages often omit markets. The collector now links an exact occurrence with a current quote for the same target and event even when the listing provides no new prices. It keeps the original quote receipt and timestamp.
+
 ## Before implementation
 
 Development started clean at `39038aab5c01e7a2039867f1a3ae56457962831d`. The installed Node 24.22.0 and npm 11.19.1 differ from the 24.18.1 and 11.16.0 pins. Using installed dependencies throughout. The 22 focused suites from prompt section 15.2 plus ranking and staged cases passed 384/384 in 62.053 s. Full baseline started separately with npm test and failures are tracked by name below. Development disables football and odds import. Read-only local MySQL 8.4.11 returned 2,074 fixtures but denied BookmakerDefault and BookmakerVerification to the web account. Test URLs were empty. Rehearse on a separate loopback MySQL data directory. No hosted state inferred. The December 31 deployment record distinguishes web aae7c1d1 from paired 4c76e79f workers.
