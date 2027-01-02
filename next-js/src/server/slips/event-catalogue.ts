@@ -67,7 +67,11 @@ export async function listUpcoming(call: ProviderCall, bookmaker: string, day: R
 }
 
 export type UnionIdentity = { seasonId: string; homeTeamId: string; awayTeamId: string; kickoff: Date };
-export type ReviewedSeason = { seasonId: string; league: string; teams: readonly { id: string; name: string }[] };
+type RosterTeam = { id: string; name: string };
+export type ReviewedSeason = {
+  seasonId: string; league: string; teams: readonly RosterTeam[]; aliases?: readonly RosterTeam[]; existingOnly?: boolean;
+};
+type SeasonRoster = { seasonId: string; canonical: Map<string, Set<string>>; teams: Map<string, Set<string>>; existingOnly: boolean };
 const pairKey = (o: UnionIdentity) => [o.seasonId, o.homeTeamId, o.awayTeamId].join("/");
 const occurrenceKey = (o: UnionIdentity) => pairKey(o) + "/" + o.kickoff.getTime();
 const append = <T>(map: Map<string, T[]>, key: string, value: T) => {
@@ -78,10 +82,10 @@ const append = <T>(map: Map<string, T[]>, key: string, value: T) => {
 
 /** League labels are usable only within a reviewed target/country/season mapping.
  * Roster entries are internal identities with proven membership of that season. */
-export function joinOccurrences(source: readonly (UnionIdentity & { id: string })[], events: readonly NativeEvent[],
+export function joinOccurrences(source: readonly (UnionIdentity & { id: string; provider?: string })[], events: readonly NativeEvent[],
   seasons: readonly ReviewedSeason[]) {
   const pending = new Map<string, string>();
-  const roster = new Map<string, { seasonId: string; teams: Map<string, Set<string>> }[]>();
+  const roster = new Map<string, SeasonRoster[]>();
   const pairs = new Map<string, typeof source[number][]>();
   const scheduled = new Map<string, Set<string>>();
   for (const row of source) {
@@ -92,12 +96,17 @@ export function joinOccurrences(source: readonly (UnionIdentity & { id: string }
     }
   }
   for (const season of seasons) {
-    const teams = new Map<string, Set<string>>();
+    const canonical = new Map<string, Set<string>>(), rosterIds = new Set<string>();
     for (const team of season.teams) {
-      const name = teamName(team.name), ids = teams.get(name) ?? new Set<string>();
-      ids.add(team.id); teams.set(name, ids);
+      const name = teamName(team.name), ids = canonical.get(name) ?? new Set<string>();
+      if (name) { ids.add(team.id); canonical.set(name, ids); rosterIds.add(team.id); }
     }
-    append(roster, normalizeDiscoveryName(season.league), { seasonId: season.seasonId, teams });
+    const teams = new Map(canonical);
+    for (const alias of season.aliases ?? []) {
+      const name = teamName(alias.name);
+      if (name && rosterIds.has(alias.id)) teams.set(name, new Set([...(teams.get(name) ?? []), alias.id]));
+    }
+    append(roster, normalizeDiscoveryName(season.league), { seasonId: season.seasonId, canonical, teams, existingOnly: !!season.existingOnly });
   }
   type Match = { event: NativeEvent; identity: UnionIdentity; fixtureId: string | null };
   const grouped = new Map<string, Match[]>(), seen = new Map<string, NativeEvent>();
@@ -106,18 +115,30 @@ export function joinOccurrences(source: readonly (UnionIdentity & { id: string }
     const prior = seen.get(id);
     if (prior) { if (evidenceFingerprint(prior) !== evidenceFingerprint(event)) pending.set(id, "contradictory"); continue; }
     seen.set(id, event);
-    if (!league || league.length !== 1) { pending.set(id, "unverified-competition"); continue; }
-    const { seasonId, teams } = league[0]!;
-    const home = teams.get(teamName(event.home)), away = teams.get(teamName(event.away));
-    if (home?.size !== 1 || away?.size !== 1 || [...home][0] === [...away][0]) { pending.set(id, "unverified-team"); continue; }
+    if (!league || new Set(league.map(season => season.seasonId)).size !== league.length) { pending.set(id, "unverified-competition"); continue; }
     if (!instant.safeParse(event.kickoff).success || event.live || !event.bookable) { pending.set(id, "unavailable"); continue; }
-    const identity = { seasonId, homeTeamId: [...home][0]!, awayTeamId: [...away][0]!, kickoff: new Date(event.kickoff!) };
-    const same = pairs.get(pairKey(identity)) ?? [];
-    if (same.length > 1 || same.length && +same[0]!.kickoff !== +identity.kickoff ||
-      !same.length && [identity.homeTeamId, identity.awayTeamId].some(team => scheduled.get(team)?.has(identity.kickoff.toISOString()))) {
-      pending.set(id, "occurrence-conflict"); continue;
+    const kickoff = new Date(event.kickoff!), homeName = teamName(event.home), awayName = teamName(event.away);
+    const candidates: Match[] = [];
+    let deferred = "unverified-team";
+    for (const { seasonId, teams, canonical, existingOnly } of league) {
+      const home = teams.get(homeName), away = teams.get(awayName);
+      if (home?.size !== 1 || away?.size !== 1 || [...home][0] === [...away][0]) continue;
+      const identity = { seasonId, homeTeamId: [...home][0]!, awayTeamId: [...away][0]!, kickoff };
+      const same = pairs.get(pairKey(identity)) ?? [];
+      const nativeAllowed = league.length === 1 && !existingOnly &&
+        canonical.get(homeName)?.has(identity.homeTeamId) && canonical.get(awayName)?.has(identity.awayTeamId);
+      if (same.length === 1 && +same[0]!.kickoff === +kickoff && (same[0]!.provider !== "mbc" || nativeAllowed)) {
+        candidates.push({ event, identity, fixtureId: same[0]!.id });
+      } else if (same.length || [identity.homeTeamId, identity.awayTeamId].some(team => scheduled.get(team)?.has(kickoff.toISOString()))) {
+        deferred = "occurrence-conflict";
+      } else if (nativeAllowed) {
+        candidates.push({ event, identity, fixtureId: null });
+      } else if (deferred === "unverified-team") {
+        deferred = "unverified-source-occurrence";
+      }
     }
-    append(grouped, occurrenceKey(identity), { event, identity, fixtureId: same[0]?.id ?? null });
+    if (candidates.length === 1) append(grouped, occurrenceKey(candidates[0]!.identity), candidates[0]!);
+    else pending.set(id, candidates.length ? "ambiguous-occurrence" : deferred);
   }
   const matches: Match[] = [];
   for (const group of grouped.values()) for (const row of group) {

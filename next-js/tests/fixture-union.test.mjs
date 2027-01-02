@@ -41,6 +41,31 @@ test("unreviewed identity, swapped teams, ambiguity, moved kickoff and withdrawa
   assert.equal(joinOccurrences(source,[a],[...roster,...roster]).matches.length,0);
   assert.equal(joinOccurrences(source,[{...a,home:"Hóme 1",kickoff:day+"T05:00:00+03:00"}],roster).matches.length,1);
 });
+
+test("a shared bookmaker league label requires one exact source occurrence", () => {
+  const other = { seasonId: "other", league, existingOnly: true,
+    teams: [{ id: "oh", name: "Home 1" }, { id: "oa", name: "Away 1" }] };
+  const existing = { id: "other-fixture", seasonId: other.seasonId, homeTeamId: "oh", awayTeamId: "oa", kickoff };
+  const approved = [...roster, other];
+  const unique = joinOccurrences([source[1]], [event(1)], approved);
+  assert.equal(unique.matches[0]?.fixtureId, "a1");
+  const ambiguous = joinOccurrences([source[1], existing], [event(1)], approved);
+  assert.equal(ambiguous.pending.get("e1"), "ambiguous-occurrence");
+  assert.equal(joinOccurrences([], [event(1)], approved).pending.get("e1"), "unverified-source-occurrence");
+  assert.equal(joinOccurrences([], [event(1)], [other]).matches.length, 0);
+  assert.equal(joinOccurrences([{ ...existing, provider: "mbc" }], [event(1)], [other]).matches.length, 0);
+});
+
+test("a reviewed team spelling only binds a scheduled fixture in its season", () => {
+  const alias = { id: "h1", name: "Provider Home" };
+  const native = { ...event(1), home: alias.name };
+  const approved = [{ ...roster[0], aliases: [alias] }];
+  assert.equal(joinOccurrences([source[1]], [native], approved).matches[0]?.fixtureId, "a1");
+  assert.equal(joinOccurrences([], [native], approved).matches.length, 0);
+  assert.equal(joinOccurrences([source[1]], [native], roster).matches.length, 0);
+  const collision = [{ ...roster[0], aliases: [alias, { ...alias, id: "h2" }] }];
+  assert.equal(joinOccurrences([source[1]], [native], collision).pending.get("e1"), "unverified-team");
+});
 const list = (responses, paths=[]) => listUpcoming(async (_,url)=>{
   paths.push(new URL(url,"http://localhost").searchParams);
   const r=responses.shift();

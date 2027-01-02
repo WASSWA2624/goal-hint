@@ -34,6 +34,10 @@ The paired production worker and publisher moved to `c26a59dd`. The new football
 
 The 03:31 check found 1,864 current exact BetPawa quotes across 47 upcoming fixtures. The kickoff window held 315 total fixtures and 312 scheduled fixtures. The 110 focused tests and TypeScript checks passed. The latest full Node run recorded 4,062 passes, 56 failures matching the release baseline and one skip.
 
+### Expanded Uganda discovery
+
+The 03:30 collection's 202 deferrals consisted of 172 events without a reviewed competition mapping and 30 with unresolved team labels in the reviewed seasons. The saved 220-event snapshot was compared with the production fixture schedule while its evidence was current. A unique ordered pairing at the exact kickoff identified 99 candidates by normalized names and eight using existing verified spellings. The initial 28 reviewed mappings cover 97 of those candidates. Matches with weaker competition evidence remain deferred. New scope entries are limited to existing API-Football fixtures. Shared bookmaker league labels and inconsistent roster identities require a unique source match. Prices require independent exact market evidence.
+
 ## Before implementation
 
 Development started clean at `39038aab5c01e7a2039867f1a3ae56457962831d`. The installed Node 24.22.0 and npm 11.19.1 differ from the 24.18.1 and 11.16.0 pins. Using installed dependencies throughout. The 22 focused suites from prompt section 15.2 plus ranking and staged cases passed 384/384 in 62.053 s. Full baseline started separately with npm test and failures are tracked by name below. Development disables football and odds import. Read-only local MySQL 8.4.11 returned 2,074 fixtures but denied BookmakerDefault and BookmakerVerification to the web account. Test URLs were empty. Rehearse on a separate loopback MySQL data directory. No hosted state inferred. The December 31 deployment record distinguishes web aae7c1d1 from paired 4c76e79f workers.

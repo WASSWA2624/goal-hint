@@ -12,7 +12,7 @@ import { countryPricingEnabled } from "../risk/rollout.ts";
 import type { AutomaticContext } from "./automatic-cohort.ts";
 import { automaticProvider, ProviderStop, type ProviderCall } from "./automatic-provider.ts";
 import { availabilityRows, checkpointDiscovery, exactBookingQuote } from "./availability-store.ts";
-import { fillMarketGaps, matchMarkets } from "./bookmaker-discovery.ts";
+import { fillMarketGaps, matchMarkets, normalizeDiscoveryName } from "./bookmaker-discovery.ts";
 import { bookingTargets, currentTarget, targetSupported } from "./bookmaker-targets.ts";
 import { joinOccurrences, listUpcoming, type NativeEvent, type UnionIdentity } from "./event-catalogue.ts";
 import { manageBetCodesBookmakers } from "./manage-bet-codes.ts";
@@ -20,7 +20,9 @@ import { manageBetCodesBookmakers } from "./manage-bet-codes.ts";
 const approval = z.strictObject({
   country: z.string().regex(/^[A-Z]{2}$/u), providerKey: z.string(), evidence: z.string().regex(/^[a-f0-9]{64}$/u),
   rightsRef: z.string().trim().min(1), expiresAt: z.iso.datetime(), ttlSeconds: z.int().min(60).max(3600),
-  seasons: z.array(z.strictObject({ league: z.string().trim().min(1), country: z.string().min(1), seasonId: z.uuid() })).min(1),
+  seasons: z.array(z.strictObject({ league: z.string().trim().min(1), country: z.string().min(1), seasonId: z.uuid(),
+    existingOnly: z.boolean().optional(), aliases: z.array(z.strictObject({ name: z.string().trim().min(1), id: z.uuid() })).optional(),
+  })).min(1),
 });
 type Approval = z.infer<typeof approval>;
 
@@ -36,7 +38,8 @@ export function approvedCatalogue(country: string | null | undefined, now = Date
 /** Only a server-resolved viewer country may enter this predicate. The SQL alias is f. */
 export function regionalFixturePredicate(country: string | null | undefined) {
   const review = approvedCatalogue(country);
-  if (!review) return Prisma.sql`FALSE`;
+  const nativeSeasons = review?.seasons.filter(season => !season.existingOnly);
+  if (!review || !nativeSeasons?.length) return Prisma.sql`FALSE`;
   return Prisma.sql`(f.provider='mbc' AND f.externalId IS NULL AND EXISTS (
     SELECT 1 FROM BookmakerFixtureLink link
       JOIN BookmakerVerification v ON v.id=link.targetId AND v.active=TRUE AND v.legLimit>0
@@ -45,7 +48,7 @@ export function regionalFixturePredicate(country: string | null | undefined) {
     WHERE link.fixtureId=f.id AND link.kickoff=f.kickoff AND v.country=${review.country}
       AND v.evidence=${review.evidence} AND v.providerKey=${review.providerKey}
       AND link.linkedAt>=d.updatedAt AND link.linkedAt>=v.verifiedAt
-      AND f.seasonId IN (${Prisma.join(review.seasons.map(s => s.seasonId))})))`;
+      AND f.seasonId IN (${Prisma.join(nativeSeasons.map(s => s.seasonId))})))`;
 }
 
 export function catalogueScope(target: BookingTarget) {
@@ -91,6 +94,10 @@ export async function linkOccurrence(database: DatabaseRuntime, target: BookingT
     if (!clock || +clock.at >= deadline || +clock.at >= +identity.kickoff || observedAt > clock.at ||
       !review || review.evidence !== target.evidence || review.providerKey !== target.providerKey || !await currentTarget(tx, target))
       throw new ProviderStop("disabled");
+    const league = normalizeDiscoveryName(event.league ?? "");
+    const reviewedLeague = review.seasons.filter(season => normalizeDiscoveryName(season.league) === league);
+    const matchingSeasons = reviewedLeague.filter(season => season.seasonId === identity.seasonId);
+    if (matchingSeasons.length !== 1) return null;
     const inventory = await tx.bookmakerEvent.findUnique({ where: { targetId_eventKey_kickoff: native } });
     if (!inventory || inventory.scope !== scope || inventory.receipt !== receipt || inventory.expiresAt <= clock.at) return null;
     const rows = await tx.footballFixture.findMany({ where: { kickoff: identity.kickoff,
@@ -99,6 +106,7 @@ export async function linkOccurrence(database: DatabaseRuntime, target: BookingT
     const previous = rows[0];
     if (rows.length > 1 || previous && (previous.status !== "scheduled" || previous.homeTeamId !== identity.homeTeamId ||
       previous.awayTeamId !== identity.awayTeamId || previous.seasonId !== identity.seasonId)) return null;
+    if (previous?.provider !== "api-football" && (reviewedLeague.length !== 1 || matchingSeasons[0]!.existingOnly)) return null;
     const linked = await tx.bookmakerFixtureLink.findFirst({ where: { targetId: target.id, eventKey: native.eventKey } });
     if (linked && (linked.fixtureId !== previous?.id || +linked.kickoff !== +native.kickoff || linked.scope !== scope)) return null;
     const fixture = previous ?? await tx.footballFixture.create({ data: { ...identity, provider: "mbc", externalId: null,
@@ -151,7 +159,8 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
       const season = seasons.find(s => s.id === config.seasonId && s.competition.country === config.country);
       if (!season) return [];
       const teams = season.fixtures.flatMap(r => [r.homeTeam, r.awayTeam]).flatMap(t => t.name ? [{ id: t.id, name: t.name }] : []);
-      return [{ ...config, teams }];
+      return [{ seasonId: config.seasonId, league: config.league, teams,
+        aliases: config.aliases ?? [], existingOnly: config.existingOnly ?? false }];
     });
     const source = (await database.query(tx => tx.footballFixture.findMany({ where: {
       kickoff: { gte: new Date(window.startInclusive), lt: new Date(window.endExclusive) },
@@ -160,6 +169,10 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
     const joined = joinOccurrences(source, listing.events, roster);
     const reasons: Record<string, number> = {};
     for (const reason of joined.pending.values()) reasons[reason] = (reasons[reason] ?? 0) + 1;
+    const defer = (reason: string) => {
+      counts.deferred++;
+      reasons[reason] = (reasons[reason] ?? 0) + 1;
+    };
     Object.assign(counts, { reasons });
     counts.source = source.filter(row => row.provider === "api-football").length;
     counts.pages = listing.pages; counts.listed = listing.events.length;
@@ -187,7 +200,9 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
         runId, refresh: true, observedAt: +clocks.get(event.event_id)!, observations: new Map([[fixtureId, withdrawn]]),
       });
     }
-    for (const { event, identity, fixtureId } of joined.matches) {
+    const reusable = ({ event, fixtureId }: typeof joined.matches[number]) => fixtureId !== null && supported.get(fixtureId) === event.event_id;
+    const matches = joined.matches.sort((a, b) => Number(reusable(b)) - Number(reusable(a)));
+    for (const { event, identity, fixtureId } of matches) {
       await guard();
       const found = matchMarkets(event, keys);
       const changed = fixtureId && [...found].some(([key, value]) => {
@@ -198,7 +213,7 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
       if (fixtureId && !changed && supported.get(fixtureId) === event.event_id) {
         if (mapped.get(event.event_id) !== fixtureId) {
           const row = await linkOccurrence(database, target, identity, event, receipts.get(event.event_id)!, clocks.get(event.event_id)!, deadline);
-          if (!row) { counts.deferred++; continue; }
+          if (!row) { defer("link-conflict"); continue; }
         }
         counts.reused++; counts.matched++;
         if (known.get(fixtureId)?.provider === "api-football") counts.both++; else counts.nativeOnly++;
@@ -211,12 +226,12 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
       }
       const supportedRows = [...found.values()].filter(v => v.status === "supported");
       if (!supportedRows.length && (!fixtureId || !changed || mapped.get(event.event_id) !== fixtureId) || new Set(supportedRows.map(v => v.outcomeKey)).size !== supportedRows.length) {
-        counts.deferred++; continue;
+        defer(supportedRows.length ? "ambiguous-market" : "unverified-market"); continue;
       }
       await guard();
       const observedAt = clocks.get(event.event_id)!;
       const row = await linkOccurrence(database, target, identity, event, receipts.get(event.event_id)!, observedAt, deadline);
-      if (!row) { counts.deferred++; continue; }
+      if (!row) { defer("link-conflict"); continue; }
       const fixture = { fixtureId: row.id, kickoffAt: +identity.kickoff, home: event.home, away: event.away,
         league: event.league!, keys, priority: new Set<string>() };
       await checkpointDiscovery(database, day, target, [fixture], call, false, now, false, {
@@ -229,6 +244,7 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
   } catch (error) {
     state = error instanceof ProviderStop ? error.reason : "failed";
   } finally {
+    counts.deferred = Math.max(counts.deferred, counts.listed - counts.matched);
     const metrics = { ...counts, union: counts.source + counts.nativeOnly, elapsedMs: now() - +startedAt };
     await database.query(tx => tx.bookmakerCollection.update({ where: { id }, data: { state, metrics, finishedAt: new Date(now()) } }));
     console.info(JSON.stringify({ event: "fixture-union", id, day, runId, country: target.country, state, ...metrics }));
