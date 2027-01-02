@@ -126,7 +126,12 @@ test('unfinished current and historical details withhold every forecast chance, 
   }
   const completedToday = storedMatchDetailResponseSchema.parse({ ...scenarios['finished-regulation'].detail,
     fixture: { ...scenarios['finished-regulation'].detail.fixture, kickoffAt: now - 3600000 } });
-  assert.deepEqual(gateDetailResponse(completedToday, free).snapshot, completedToday.snapshot, 'current-day completion is public too');
+  const completedGated = matchDetailResponseSchema.parse(gateDetailResponse(completedToday, free));
+  assert.equal('gated' in completedGated.snapshot, true, 'completion does not unlock predictions');
+  assert.equal(completedGated.snapshot.probabilities.length, 0);
+  assert.ok(completedGated.fixture.forecast === null || "gated" in completedGated.fixture.forecast);
+  if (completedGated.fixture.forecast && "gated" in completedGated.fixture.forecast)
+    assert.equal(completedGated.fixture.forecast.probabilities.length, 0);
 });
 
 test('public summaries use the complete preview scope and recheck filter access on expiry', async () => {
@@ -164,10 +169,9 @@ test('unfinished match insights have no public section API bypass, including aft
   }
   let expired = false;
   await assert.rejects(createGatedReads({ resolveAccess: async () => expired ? free : full,
-    readInsights: async () => { expired = true; return fixture.insights; }, readStatus: async () => 'live',
+    readInsights: async () => { expired = true; return fixture.insights; },
   }).insights(fixture.detail.fixture.fixtureId), (error) => error.code === 'subscription-required');
   const member = await createGatedReads({ resolveAccess: async () => full, readInsights: async () => fixture.insights,
-    readStatus: async () => { assert.fail('users do not need a completed fixture'); },
   }).insights(fixture.detail.fixture.fixtureId);
   assert.deepEqual(member.sections, fixture.insights.sections);
 });

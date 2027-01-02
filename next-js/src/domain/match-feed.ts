@@ -4,7 +4,6 @@ import { feedQueryRules, maximumCompetitionScope } from "./feed-query.ts";
 import { isSafeRemoteImageUrl } from "./remote-image.ts";
 import { fixtureSnapshotSchema, storedFixtureSnapshotSchema, fixtureCycleSchema, fixturePriceSchema, fixtureUpdateSchema, unavailableMarketSchema } from "./fixture-snapshot.ts";
 import { contentAccessSchema } from "./content-access.ts";
-import { isCompletedFixtureStatus } from "./market-settlement.ts";
 
 export { matchFeedRules } from "./match-feed-rules.ts";
 const date = z.string().refine((value) => { try { parseReportingDate(value); return true; } catch { return false; } });
@@ -81,10 +80,10 @@ export const storedMatchFeedResponseSchema = storedFeedBaseSchema.superRefine(re
 export const matchFeedResponseSchema = z.strictObject({ ...storedFeedBaseSchema.shape,
   records: z.array(matchFeedRecordSchema).max(feedQueryRules.maximumPageSize), access: contentAccessSchema,
 }).superRefine(refineFeed).refine((value) => value.access.tier === "full" || value.records.every((record) =>
-  isCompletedFixtureStatus(record.status) || (!record.prices?.length && record.marketOdds == null && record.retrospective == null &&
+  (!record.prices?.length && record.marketOdds == null && record.retrospective == null &&
     record.retrospectiveSuppression == null && record.featuredPrediction == null && record.featuredDecisionFrozen == null && record.filteredPrediction == null &&
     record.matchesForecastSettlement === undefined && (record.forecast === null || "gated" in record.forecast) && (!record.baselinePrediction || "gated" in record.baselinePrediction))),
-"Unfinished public matches must not contain prices or predictions.");
+"Public matches must not contain prices or predictions.");
 export type StoredMatchFeedResponse = z.infer<typeof storedMatchFeedResponseSchema>;
 export type StoredMatchFeedRecord = z.infer<typeof storedMatchFeedRecordSchema>;
 export type MatchFeedResponse = z.infer<typeof matchFeedResponseSchema>;

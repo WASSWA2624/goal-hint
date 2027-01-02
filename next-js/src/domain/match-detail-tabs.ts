@@ -1,10 +1,9 @@
 import type { MatchDetailTab, MatchInformationTab, MatchSection, MatchView } from "./match-view.ts";
 import { openSection } from "./match-view.ts";
 import type { MatchDetailResponse } from "./match-detail.ts";
-import { isCompletedFixtureStatus } from "./market-settlement.ts";
 
 export { matchDetailTabs, type MatchDetailTab } from "./match-view.ts";
-export const hasMatchPredictionAccess = (data: MatchDetailResponse) => data.access.tier === "full" || isCompletedFixtureStatus(data.fixture.status);
+export const hasMatchPredictionAccess = (data: MatchDetailResponse) => data.access.tier === "full";
 const sections: Record<MatchDetailTab, MatchSection | null> = {
   details: null, stats: "stats", markets: null, lineups: "lineups", form: "form", analysis: null, events: null,
   standings: "context", players: "players", news: "news", venue: "context", referee: "referee", history: "history",

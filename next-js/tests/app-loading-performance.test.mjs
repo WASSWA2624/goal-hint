@@ -13,6 +13,7 @@ const modules = {
   '@/components/ui/visually-hidden': empty(['VisuallyHidden']),
   '@/components/ui/layout': empty(['Inline', 'Stack']),
   '@/server/slips/best-slips-browse': 'export const readBestSlipsBrowseSnapshot = async () => null;',
+  '@/server/members/viewer-access': 'export const resolveViewerAccess = async () => globalThis.performanceAccess ?? { tier: "free", signedIn: false };',
   '@/server/slips/slip-preview': 'export const gateBestSlips = (value, viewer) => ({ ...value, entitled: viewer.tier === "full", access: { tier: viewer.tier, signedIn: viewer.signedIn } });',
   '@/components/admin/admin-shell': empty(['AdminShell']),
   '@/components/navigation/navigation-progress': empty(['AppLoading']),
@@ -127,7 +128,7 @@ test('performance shell returns with both reports pending and each read settles 
   const report = new Promise(resolve => { finishReport = resolve; }), history = new Promise(resolve => { finishHistory = resolve; });
   const started = [];
   const route = createPerformanceRoute({ read: async () => { started.push('report'); return report; },
-    history: async () => { started.push('history'); return history; } });
+    history: async () => { started.push('history'); return history; }, access: async () => ({ tier: 'full', signedIn: true }) });
   const shell = await route.Page(props({ page: '2' })), dashboard = shell.props.children.props;
   assert.deepEqual(started, ['report', 'history']);
   assert.equal(dashboard.historyPage, 2);
@@ -143,7 +144,7 @@ test('performance shell returns with both reports pending and each read settles 
 test('invalid performance URLs retain their 404 before starting reports; failed reads become independent unavailable sections', async () => {
   let reads = 0;
   const unavailable = async () => { reads++; throw new Error('private storage error'); };
-  const route = createPerformanceRoute({ read: unavailable, history: unavailable });
+  const route = createPerformanceRoute({ read: unavailable, history: unavailable, access: async () => ({ tier: 'full', signedIn: true }) });
   await assert.rejects(route.Page(props({ page: '0' })), error => error.digest === 'NEXT_HTTP_ERROR_FALLBACK;404');
   assert.equal(reads, 0);
   const dashboard = (await route.Page(props())).props.children.props;
@@ -153,12 +154,25 @@ test('invalid performance URLs retain their 404 before starting reports; failed 
 test('performance status clicks scope the slip list while prediction reads and period metrics retain their cohort', async () => {
   const predictionQueries = [], historyQueries = [];
   const route = createPerformanceRoute({ read: async parameters => { predictionQueries.push(parameters.toString()); return null; },
-    history: async query => { historyQueries.push(query); return null; } });
+    history: async query => { historyQueries.push(query); return null; }, access: async () => ({ tier: 'full', signedIn: true }) });
   const dashboard = (await route.Page(props({ from: '2026-10-20', to: '2026-11-03', slipStatus: 'won', page: '2' }))).props.children.props;
   await Promise.all([dashboard.reportPromise, dashboard.historyPromise]);
   assert.equal(dashboard.filters.slipStatus, 'won');
   assert.equal(new URLSearchParams(predictionQueries[0]).has('slipStatus'), false);
   assert.deepEqual(historyQueries, [{ from: '2026-10-20', to: '2026-11-03', status: 'won', page: 2, pageSize: 20 }]);
+});
+
+test('performance history skips source reads and exposes its lock when the viewer has no active access', async () => {
+  globalThis.performanceAccess = { tier: 'free', signedIn: true };
+  try {
+    let historyReads = 0;
+    const route = createPerformanceRoute({ read: async () => null, history: async () => { historyReads++; return null; } });
+    const dashboard = (await route.Page(props())).props.children.props;
+    assert.equal(historyReads, 0);
+    assert.equal(dashboard.historyPromise, undefined);
+    assert.equal(dashboard.historyLocked, true);
+    assert.equal(dashboard.signedIn, true);
+  } finally { delete globalThis.performanceAccess; }
 });
 
 test('the owner layout authenticates before rendering its shared workspace loading boundary', async () => {

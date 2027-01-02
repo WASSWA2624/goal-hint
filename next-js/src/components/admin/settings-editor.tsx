@@ -347,7 +347,7 @@ export function SettingsEditor({ initial, username, sessionAuthorized = false }:
             </div></ConfirmBox>}
             <TwoUp>
               <FieldBlock label="New account free trial (days)" description={<>{error("trialDays")}
-                <Hint id="setting-trialDays-hint">When paid access is on, trials start at account creation. Use 0 to disable new trials.</Hint></>}>
+                <Hint id="setting-trialDays-hint">When paid access is on, new accounts receive this many trial days from account creation. Access ends at the exact expiry. Use 0 to disable new trials.</Hint></>}>
                 <input {...field("trialDays", true)} type="number" inputMode="numeric" min={settingsRules.trialDays.min} max={settingsRules.trialDays.max} step={1} />
               </FieldBlock>
             </TwoUp>

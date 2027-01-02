@@ -1100,6 +1100,7 @@ export async function readPublishedSlipHistory(query: PublishedSlipHistoryQuery)
       const { ensureDemoSlipDates } = await import("../demo/slips-seed.ts");
       await ensureDemoSlipDates(database, Array.from({ length: range.dayCount }, (_, index) => addReportingDays(range.startDate, index)));
     }
-    return await readWithSlipAccess((viewer) => createPublishedSlips(database, { viewerCountry: viewer.country ?? null }).history(query, viewer.tier === "free"));
+    return await readWithSlipAccess(async (viewer) => viewer.tier === "full"
+      ? await createPublishedSlips(database, { viewerCountry: viewer.country ?? null }).history(query) : null);
   } catch { return null; }
 }

@@ -9,7 +9,6 @@ import { hasMatchPredictionAccess } from "@/domain/match-detail-tabs";
 import type { SubscriptionOffer } from "@/domain/subscription-offer";
 import type { InsightsPreview } from "@/domain/match-insights";
 import { gateInsights } from "@/domain/paywall";
-import { isCompletedFixtureStatus } from "@/domain/market-settlement";
 import type { ReportingDate } from "@/domain/calendar";
 import { feedRefreshInterval, liveMatchFreshness, mergeLiveDetail } from "@/domain/live-refresh";
 import { FeedPaginationError } from "@/domain/feed-pagination-error";
@@ -96,7 +95,7 @@ function LiveDetail({ initial, today, locale, children, preview: initialPreview 
     dispatch(detailApi.util.invalidateTags([{ type: "MatchInsights", id: initial.fixture.fixtureId }]));
     await Promise.all([refreshCurrentScreen(), ...dispatch(detailApi.util.getRunningQueriesThunk())]);
   } });
-  const sections = preview ? gateInsights(preview, data.access, isCompletedFixtureStatus(data.fixture.status)).sections : null;
+  const sections = preview ? gateInsights(preview, data.access).sections : null;
   const allowed = hasMatchPredictionAccess(data);
   const currentPreview = !allowed ? null : preview && sections !== preview.sections ? { ...preview, sections: sections!, totals: { ...preview.totals, news: sections!.news.items.length } } : preview;
   return <>

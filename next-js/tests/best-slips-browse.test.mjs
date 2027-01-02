@@ -458,14 +458,14 @@ test('void, cancelled and pending progress categories filter before pagination w
   }
   const current = await f.store.browse(query(), today), gated = gateBestSlips(current, free);
   assert.deepEqual(gated.slips.map(view => view.status), current.slips.map(view => view.status));
-  assert.ok(gated.slips.every(view => view.completed ? view.slip : view.preview.every(leg => leg.pick === null)));
+  assert.ok(gated.slips.every(view => !view.slip && view.preview.every(leg => leg.pick === null)));
   let accessChecks = 0;
   const response = await createBestSlipsHandler({ now: () => now, snapshot: async selected => f.store.browse(selected, today, false),
     access: async () => { accessChecks++; return free; } })(new Request('https://goalhint.test/api/best-slips?period=today&oddsBand=1.5-5'));
   const expired = await response.json();
   assert.equal(response.status, 200); assert.equal(expired.entitled, false);
   assert.deepEqual(expired.slips.map(view => view.status), current.slips.map(view => view.status));
-  assert.ok(expired.slips.every(view => view.completed ? view.slip : view.preview.every(leg => leg.pick === null)));
+  assert.ok(expired.slips.every(view => !view.slip && view.preview.every(leg => leg.pick === null)));
   assert.equal(expired.statistics.total, 28 + 6 * 12); assert.equal(accessChecks, 2);
 });
 
@@ -553,9 +553,9 @@ test('All dates pages retain every adjacent-band historical boundary and civil-d
   assert.equal(seen.at(-1).publicationDay, addReportingDays(today, -34));
 });
 
-test('the browse service retains public counts and releases complete original selections beside locked previews', async () => {
+test('the browse service retains public counts while locking every selection for free viewers', async () => {
   const f = fixture(), result = await f.store.browse(query(), today), gated = gateBestSlips(result, free);
-  assert.equal(gated.slips.length, 4); assert.equal(gated.slips.filter(view => view.slip && view.completed).length, 3);
+  assert.equal(gated.slips.length, 4); assert.ok(gated.slips.every(view => !view.slip && view.preview.every(leg => leg.pick === null)));
   assert.equal(gated.slips[0].publicationDay, today); assert.equal(gated.slips[0].outcome, 'won');
   assert.equal(gated.slips.find(view => view.rank === 3).preview[0].pick, null);
   const read = createBestSlipsBrowseService({ read: async (selected, day, _locale, completedOnly) => f.store.browse(selected, day, completedOnly), providerOdds: true, now: () => now });

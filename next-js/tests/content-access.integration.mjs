@@ -6,7 +6,7 @@ import { defaultSlipCriteria } from '../src/domain/slip-builder.ts';
 import { readCookie } from '../src/server/http/private-http.ts';
 import { createMatchDetailHandler } from '../src/server/matches/detail-http.ts';
 import { createMatchFeedHandler } from '../src/server/matches/feed-http.ts';
-import { createAccessCodes } from '../src/server/members/access-codes.ts';
+import { createAccessCodes, createAccessPeriod } from '../src/server/members/access-codes.ts';
 import { createGatedReads } from '../src/server/members/gated-reads.ts';
 import { createMemberAuth } from '../src/server/members/member-auth.ts';
 import { createMemberSessions, memberCookieName } from '../src/server/members/member-sessions.ts';
@@ -47,6 +47,7 @@ test('stored account access controls Matches, Best Slips and Builder through the
   const none = await register('256700001011');
   const paid = await register('256700001012');
   const granted = await register('256700001013');
+  const referred = await register('256700001015');
   assert.equal((await codes.adjustCredit(paid.accountId, 1000, 'Synthetic test credit', owner)).status, 'saved');
   const paidPeriod = await codes.purchaseWithCredit(await sessions.verify(paid.token), { planId, requestKey: randomUUID(), accepted: true });
   assert.equal(paidPeriod.status, 'created');
@@ -55,6 +56,11 @@ test('stored account access controls Matches, Best Slips and Builder through the
   const grant = await codes.manual({ phone: granted.phone, durationDays: 4, amountReceivedUgx: 0, note: 'Synthetic grant' }, owner);
   assert.equal(grant.status, 'created');
   assert.equal(grant.grant.source, 'manual');
+  await database.transaction(async tx => {
+    const account = await tx.memberAccount.findUniqueOrThrow({ where: { id: referred.accountId } });
+    await createAccessPeriod(tx, account, { source: 'referral', planName: 'Synthetic earned days', durationDays: 2,
+      priceUgx: 0, amountReceivedUgx: 0 }, owner, new Date(time));
+  });
   await database.transaction(async tx => {
     await tx.memberAccount.update({ where: { id: none.accountId }, data: { phoneVerifiedAt: new Date(time) } });
     await tx.subscriptionSettings.update({ where: { id: 1 }, data: { allowUnsubscribedMembers: true, trialDays: 3 } });
@@ -125,7 +131,7 @@ test('stored account access controls Matches, Best Slips and Builder through the
 
   for (const [label, who, entitled] of [
     ['guest', null, false], ['unentitled verified member', none, false], ['trial at creation', trial, true],
-    ['paid at start', paid, true], ['admin grant at start', granted, true],
+    ['paid at start', paid, true], ['admin grant at start', granted, true], ['referral period only', referred, false],
   ]) await check(`on: ${label}`, who?.token, entitled);
 
   assert.equal((await settings.setMode(owner, 'off')).status, 'saved');

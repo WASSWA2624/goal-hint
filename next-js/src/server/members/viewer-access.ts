@@ -57,6 +57,7 @@ export function createViewerAccess({ services = getAnalyticsServices, settings, 
             (a.autoRenew AND a.creditUgx >= (SELECT p.priceUgx FROM SubscriptionPlan p WHERE p.id = a.autoRenewPlanId AND p.active AND p.currency = 'UGX' AND a.phone LIKE '256%')) AS canRenew,
             EXISTS (
               SELECT 1 FROM AccessCode c WHERE c.accountId = s.accountId AND c.revokedAt IS NULL AND c.startsAt <= ${when} AND c.endsAt > ${when}
+                AND c.source IN ('payment', 'credit', 'renewal', 'trial', 'manual', 'number-change', 'reissue')
             ) AS entitled,
             (SELECT MAX(c.endsAt) FROM AccessCode c WHERE c.accountId = s.accountId AND c.revokedAt IS NULL) AS chainEnd
           FROM MemberSession s JOIN MemberAccount a ON a.id = s.accountId

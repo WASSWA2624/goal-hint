@@ -743,7 +743,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
             autoRenewPlan: { select: { country: true, priceUgx: true, active: true } },
             codes: { where: { OR: [{ revokedAt: null, endsAt: { gt: at } }, { source: "trial" }] }, orderBy: [...latestTrialOrder],
               select: { startsAt: true, endsAt: true, revokedAt: true, source: true } },
-            _count: { select: { codes: { where: { revokedAt: null, startsAt: { lte: at }, endsAt: { lte: at } } } } },
+            _count: { select: { codes: { where: { revokedAt: null, startsAt: { lte: at }, endsAt: { lte: at }, source: { not: "referral" } } } } },
             submissions: { orderBy: [{ submittedAt: "desc" }, { id: "desc" }], take: 1, select: { status: true } },
           } },
         } });
@@ -762,7 +762,7 @@ export function createAccessCodes({ database, now = Date.now, config, notificati
         // The newest report decides, unless an older report of the other purpose still waits (a plan and a top-up may both).
         const paymentPending = ["pending", "superseded"].includes(session.account.submissions[0]?.status ?? "")
           || !!session.account.submissions[0] && await tx.paymentSubmission.count({ where: { accountId: session.accountId, status: "pending" } }) > 0;
-        const activeUntil = activeSubscriptionUntil(live, at);
+        const activeUntil = activeSubscriptionUntil(live.filter(code => code.source !== "referral"), at);
         let trial = session.account.trialOverrideDays != null && session.account.trialOverrideDays <= 0
           ? undefined : trialStatus(session.account, codes.find(code => code.source === "trial"), at);
         if (trial?.state === "available") {

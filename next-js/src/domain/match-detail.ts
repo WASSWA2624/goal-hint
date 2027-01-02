@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { displayPriceSchema, marketFamilySchema, publicForecastSchema, publicVoidReasonSchema, publishedFamiliesSchema, publicChanceSchema } from "./fixture-snapshot.ts";
-import { isCompletedFixtureStatus, isPlayedFinalStatus } from "./market-settlement.ts";
+import { isPlayedFinalStatus } from "./market-settlement.ts";
 import { dailyRunProgressSchema, matchFeedRecordSchema, storedMatchFeedRecordSchema } from "./match-feed.ts";
 import { contentAccessSchema } from "./content-access.ts";
 import { liveMatchSnapshotSchema } from "./live-match.ts";
@@ -176,7 +176,7 @@ function refineDetail(v: z.infer<typeof wireDetailBaseSchema>, ctx: z.Refinement
 }
 export const storedMatchDetailResponseSchema = storedDetailBaseSchema.superRefine((v, ctx) => refineDetail({ ...v, access: { tier: "full", signedIn: false } }, ctx));
 export const matchDetailResponseSchema = wireDetailBaseSchema.superRefine(refineDetail).superRefine((v, ctx) => {
-  const gated = v.access.tier === "free" && !isCompletedFixtureStatus(v.fixture.status);
+  const gated = v.access.tier === "free";
   if (gated ? !("gated" in v.history) || v.odds !== undefined || v.snapshot !== null && !("gated" in v.snapshot)
     || v.fixture.forecast !== null && (!("gated" in v.fixture.forecast) || v.fixture.forecast.probabilities.length !== 0)
     || v.snapshot !== null && "gated" in v.snapshot && v.snapshot.probabilities.length !== 0

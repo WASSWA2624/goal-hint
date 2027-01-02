@@ -6,7 +6,6 @@ import { matchDetailResponseSchema } from "../../domain/match-detail.ts";
 import { matchFeedResponseSchema, type MatchFeedResponse, type StoredMatchFeedResponse } from "../../domain/match-feed.ts";
 import type { FeedParameters } from "../../domain/feed-query.ts";
 import { matchInsightsSchema } from "../../domain/match-insights.ts";
-import { isCompletedFixtureStatus, type SettlementStatus } from "../../domain/market-settlement.ts";
 import { gateDetailResponse, gateFeedResponse, gateInsights, prefersWonFirst, restrictToPublicFeedPrices, usesPremiumFeedOracle } from "../../domain/paywall.ts";
 import { MatchFeedError } from "../matches/feed-error.ts";
 import { parseMatchFeedQuery, type MatchFeedReadContext } from "../matches/feed-service.ts";
@@ -16,7 +15,6 @@ import { readPublicMatchInsights } from "../matches/public-insights.ts";
 import { readPublicSlipBuild } from "../slips/public-slips.ts";
 import { resolveViewerAccess, resolveViewerAccessFresh, resolveViewerContentAccess, resolveViewerContentAccessFresh,
   ViewerAccessUnavailable, type ViewerAccess } from "./viewer-access.ts";
-import { readPublicMatchStatus } from "../matches/public-insights.ts";
 
 export type AccessResolver = () => Promise<ViewerAccess>;
 export async function contentAccess(resolve: AccessResolver): Promise<ViewerAccess> {
@@ -29,13 +27,12 @@ export async function contentAccess(resolve: AccessResolver): Promise<ViewerAcce
 
 /** Raw caches stay viewer-independent. Every page/API factory injects only raw readers into this boundary. */
 export function createGatedReads({ resolveAccess = resolveViewerAccess, readFeed = readPublicMatchFeed, readDetail = readPublicMatchDetail,
-  readInsights = readPublicMatchInsights, readSlips = readPublicSlipBuild, readStatus = readPublicMatchStatus,
+  readInsights = readPublicMatchInsights, readSlips = readPublicSlipBuild,
   readWindow = readPublicMatchFeedWindow, readContinuation = readPublicMatchFeedContinuation }: {
   resolveAccess?: AccessResolver; readFeed?: typeof readPublicMatchFeed; readDetail?: typeof readPublicMatchDetail;
   readWindow?: typeof readPublicMatchFeedWindow;
   readContinuation?: typeof readPublicMatchFeedContinuation;
   readInsights?: typeof readPublicMatchInsights; readSlips?: typeof readPublicSlipBuild;
-  readStatus?: (id: string) => Promise<SettlementStatus>;
 } = {}) {
   const recheckAccess = resolveAccess === resolveViewerAccess ? resolveViewerAccessFresh
     : resolveAccess === resolveViewerContentAccess ? resolveViewerContentAccessFresh : resolveAccess;
@@ -83,21 +80,12 @@ export function createGatedReads({ resolveAccess = resolveViewerAccess, readFeed
       catch { throw new MatchFeedError("unavailable"); }
     },
     async insights(...[id, clock]: Parameters<typeof readPublicMatchInsights>) {
-      if ((await contentAccess(resolveAccess)).tier === "free") {
-        let finished = false;
-        try { finished = isCompletedFixtureStatus(await readStatus(id)); } catch { /* Unverified details stay private. */ }
-        if (!finished) throw new MatchFeedError("subscription-required");
-      }
+      if ((await contentAccess(resolveAccess)).tier === "free") throw new MatchFeedError("subscription-required");
       const response = await readInsights(id, clock);
       const access = await contentAccess(recheckAccess);
-      // Status comes from the current canonical fixture, never from a selected historical revision.
-      let finished = false;
-      if (access.tier === "free") {
-        try { finished = isCompletedFixtureStatus(await readStatus(id)); } catch { /* Withhold analysis when status cannot be verified. */ }
-        if (!finished) throw new MatchFeedError("subscription-required");
-      }
-      const result = gateInsights(response, access, finished);
-      try { return access.tier === "free" ? matchInsightsSchema.parse(result) : result; }
+      if (access.tier === "free") throw new MatchFeedError("subscription-required");
+      const result = gateInsights(response, access);
+      try { return matchInsightsSchema.parse(result); }
       catch { throw new MatchFeedError("unavailable"); }
     },
     async slips(...args: Parameters<typeof readPublicSlipBuild>) {

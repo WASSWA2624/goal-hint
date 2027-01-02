@@ -33,8 +33,7 @@ test('canonical links read the complete original day, including higher bands and
   assert.deepEqual(calls[0], [yesterday, 'en', false, null, undefined, undefined, true]);
   assert.deepEqual(view.slips.map(slip => [slip.rank, slip.totalOdds]), [[1, '2.00'], [41, '15.00'], [101, '150.00']]);
   assert.equal(view.entitled, false);
-  assert.ok(view.slips[0].slip && view.slips[2].slip);
-  assert.equal(view.slips[1].slip, undefined);
+  assert.ok(view.slips.every(slip => !slip.slip && slip.preview.every(leg => leg.pick === null)));
 });
 
 test('guests see country-scoped cards with every selection locked, even after settlement', () => {
@@ -83,7 +82,7 @@ test('all viewers start on today and upcoming slips with public previews and pre
   assert.deepEqual(dates, [today, today, today]);
 });
 
-test('completion controls prediction release independently of date or an early settled loss', () => {
+test('prediction release requires access across dates and settlement states', () => {
   const completedToday = { ...publication(today), completed: true, outcome: 'won', status: 'won' };
   const undated = { ...publication(yesterday), publicationDay: undefined };
   const unfinishedOldLoss = { ...publication(yesterday), completed: false, outcome: 'lost', status: 'lost' };
@@ -92,7 +91,7 @@ test('completion controls prediction release independently of date or an early s
     const data = gateBestSlips(input, viewer);
     assert.equal(data.entitled, false);
     assert.equal(data.slips.length, 6);
-    assert.ok(data.slips.every(view => view.completed ? view.slip : view.preview.every(leg => leg.pick === null)));
+    assert.ok(data.slips.every(view => !view.slip && view.preview.every(leg => leg.pick === null)));
     assert.equal(data.slips.at(-1).publicationDay, today);
     assert.equal(data.slips.at(-1).outcome, 'won');
   }
@@ -112,7 +111,7 @@ test('API expiry during a custom archive read returns safe previews with unchang
   assert.equal(response.status, 200); assert.equal(checks, 3); assert.equal(reads, 2);
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   const data = await response.json();
-  assert.equal(data.entitled, false); assert.ok(data.slips[0].slip);
+  assert.equal(data.entitled, false); assert.ok(data.slips.every(view => !view.slip && view.preview.every(leg => leg.pick === null)));
   assert.equal(data.slips.length, 3); assert.equal(data.browse.total, 3);
   assert.doesNotMatch(JSON.stringify(data.slips.slice(1)), /home-win|oddsBasis|private-/);
 });
@@ -164,7 +163,7 @@ test('unavailable access and archive reads fail closed without publishing an emp
   }
 });
 
-test('mixed early-lost slips release only proved complete original selections and never sidecar picks', () => {
+test('mixed early-lost slips keep every selection locked without exposing sidecar picks', () => {
   const first = { ...publication(today).slip.selections[0], source: 'local-engine', confidence: 83 };
   const pending = { ...first, fixtureId: 'unfinished', odds: '7.73', probability: .6173, selection: 'away-win', source: 'api-football', confidence: 67 };
   const view = { ...publication(today), outcome: 'lost', status: 'lost', completed: false,
@@ -174,12 +173,10 @@ test('mixed early-lost slips release only proved complete original selections an
   const input = result([view]), raw = JSON.stringify(input);
   for (const viewer of [guest, expired]) {
     const safe = gateBestSlips(input, viewer), preview = safe.slips[0].preview;
-    assert.equal(preview.length, 2); assert.equal(preview[0].pick.selection, first.selection);
-    assert.equal(preview[0].pick.source, first.source);
-    assert.equal(preview[0].pick.confidence, first.confidence);
+    assert.equal(preview.length, 2); assert.equal(preview[0].pick, null);
     assert.equal(preview[1].pick, null); assert.equal(preview[1].fixture.status, 'live');
     assert.equal(preview[1].fixture.forecast, null); assert.equal(preview[1].fixture.cycleId, null);
-    assert.doesNotMatch(JSON.stringify(safe), /7\.73|0\.6173|away-win|api-football|"confidence":67\b|completedFixtureIds|matchStates/);
+    assert.doesNotMatch(JSON.stringify(safe), /home-win|local-engine|83|7\.73|0\.6173|away-win|api-football|"confidence":67\b|completedFixtureIds|matchStates/);
     assert.deepEqual(gateBestSlips(safe, viewer), safe, 'the page and HTTP final projection is idempotent');
   }
   assert.equal(JSON.stringify(input), raw);

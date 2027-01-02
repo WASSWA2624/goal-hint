@@ -34,7 +34,6 @@ export function createMatchDetailRoute(read: typeof readPublicMatchDetail = read
     const instant = await getShellInstant();
     // Optional section previews must not delay metadata; failed reads retain each section's retry.
     try { return insightsPreview(await createGatedReads({ readDetail: read, readInsights, resolveAccess,
-      readStatus: async (fixtureId) => (await loadCurrent(fixtureId)).result.data?.fixture.status ?? "unknown",
     }).insights(id, { now: () => instant })); }
     catch { return null; }
   });

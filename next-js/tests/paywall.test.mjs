@@ -16,7 +16,6 @@ import { sameCardFixture } from '../src/domain/match-card.ts';
 import { cheapestActivePlan } from '../src/domain/subscription-offer.ts';
 import { createMessages } from '../src/i18n/messages.ts';
 import { MatchFeedError } from '../src/server/matches/feed-error.ts';
-import { isCompletedFixtureStatus } from '../src/domain/market-settlement.ts';
 import { subscriptionHref } from '../src/domain/subscription-navigation.ts';
 import { scenarios, today, sentinel, now } from './helpers/paywall-fixtures.mjs';
 import { liveDetail, liveFeed, liveRecord } from './helpers/live-refresh-fixtures.mjs';
@@ -27,23 +26,17 @@ function walk(value) {
   if (!value || typeof value !== 'object') return;
   for (const [key, item] of Object.entries(value)) { assert.equal(premiumKeys.has(key), false, key); walk(item); }
 }
-for (const [name, scenario] of Object.entries(scenarios)) test(`${name}: only completed fixtures unlock predictions and history, preserving raw data`, () => {
+for (const [name, scenario] of Object.entries(scenarios)) test(`${name}: free viewers receive fixture data without predictions or history`, () => {
   const raw = JSON.stringify(scenario);
   const feed = gateFeedResponse(scenario.feed, free);
   const details = [scenario.detail, scenario.prior].map(value => matchDetailResponseSchema.parse(gateDetailResponse(value, free)));
-  if (isCompletedFixtureStatus(scenario.detail.fixture.status)) {
-    assert.equal(matchFeedResponseSchema.safeParse(feed).success, true);
-    assert.deepEqual(feed.records, scenario.feed.records);
-    assert.deepEqual(details[0].snapshot, scenario.detail.snapshot);
-    assert.deepEqual(details[1].history, scenario.prior.history);
-    assert.equal('odds' in details[0], true);
-  } else {
-    assert.equal(matchFeedResponseSchema.safeParse(feed).success, true, 'unfinished matches enter a public list only after redaction');
-    for (const value of details) {
-      assert.doesNotMatch(JSON.stringify(value), /SENTINEL-|7\.73|"home-win"/);
-      for (const record of [value.fixture]) { walk(record.forecast); assert.deepEqual(record.prices, []); if (record.forecast) assert.deepEqual(record.forecast.probabilities, []); }
-    }
-    for (const value of details) { walk(value.snapshot); if (value.snapshot) assert.deepEqual(value.snapshot.probabilities, []); assert.deepEqual(value.history, { gated: true }); assert.equal('odds' in value, false); }
+  assert.equal(matchFeedResponseSchema.safeParse(feed).success, true, 'public matches enter a public list only after redaction');
+  for (const value of details) {
+    assert.doesNotMatch(JSON.stringify(value), /SENTINEL-|7\.73|"home-win"/);
+    walk(value.fixture.forecast); assert.deepEqual(value.fixture.prices, []);
+    if (value.fixture.forecast) assert.deepEqual(value.fixture.forecast.probabilities, []);
+    walk(value.snapshot); if (value.snapshot) assert.deepEqual(value.snapshot.probabilities, []);
+    assert.deepEqual(value.history, { gated: true }); assert.equal('odds' in value, false);
   }
   assert.deepEqual(gateFeedResponse(scenario.feed, full).records, scenario.feed.records);
   assert.deepEqual(gateDetailResponse(scenario.prior, full).snapshot, scenario.prior.snapshot);
@@ -63,15 +56,16 @@ test('strict wire schemas reject full data disguised as free or gated and reject
   }
 });
 
-test('all played final statuses expose the original result and revision to guests and unsubscribed members', () => {
+test('played final statuses keep their predictions and revisions locked to non-entitled viewers', () => {
   const original = scenarios['finished-regulation'].detail;
   for (const status of ['finished-regulation', 'finished-extra-time', 'finished-penalties']) {
     const raw = { ...original, fixture: { ...original.fixture, status } };
     for (const signedIn of [false, true]) {
       const response = matchDetailResponseSchema.parse(gateDetailResponse(raw, { ...free, signedIn }));
-      assert.deepEqual(response.snapshot, raw.snapshot);
-      assert.deepEqual(response.history, raw.history);
-      assert.deepEqual(response.fixture.prices, raw.fixture.prices);
+      assert.equal(response.snapshot?.gated, true);
+      assert.deepEqual(response.history, { gated: true });
+      assert.deepEqual(response.fixture.prices, []);
+      assert.equal(response.fixture.featuredPrediction ?? null, null);
     }
   }
 });
@@ -86,8 +80,8 @@ test('priced fallback follows fixture access and is refreshed when the same pick
   assert.equal(matchDetailResponseSchema.parse(gateDetailResponse(detail, free)).fixture.featuredPrediction, null);
   assert.equal(matchFeedResponseSchema.parse(gateFeedResponse(feed, free)).records[0].featuredPrediction, null);
   const finished = { ...record, status: 'finished-regulation' };
-  assert.deepEqual(matchDetailResponseSchema.parse(gateDetailResponse({ ...detail, fixture: finished }, free)).fixture.featuredPrediction, fallback);
-  assert.deepEqual(matchFeedResponseSchema.parse(gateFeedResponse({ ...feed, records: [finished] }, free)).records[0].featuredPrediction, fallback);
+  assert.equal(matchDetailResponseSchema.parse(gateDetailResponse({ ...detail, fixture: finished }, free)).fixture.featuredPrediction, null);
+  assert.equal(matchFeedResponseSchema.parse(gateFeedResponse({ ...feed, records: [finished] }, free)).records[0].featuredPrediction, null);
   const unmarked = { ...fallback, pricedFallback: undefined };
   assert.equal(sameCardFixture(record, { ...record, featuredPrediction: unmarked }), false);
   const official = { ...unmarked, featuredExpectedNetReturn: '0.14' };
@@ -160,6 +154,7 @@ test('admission permits confirmed Off access and verified ownership does not byp
       database: { query: run => run({ $queryRaw: async (sql) => {
         assert.match(sql.join(''), /a\.memberAdmittedAt/u);
         assert.match(sql.join(''), /s\.passwordResetAt IS NULL/u);
+        assert.match(sql.join(''), /c\.source IN \('payment', 'credit', 'renewal', 'trial', 'manual', 'number-change', 'reissue'\)/u);
         return [account];
       } }) } }),
   });
@@ -242,14 +237,12 @@ test('public offer uses the cheapest active purchase, retains owner ordering for
 });
 
 
-test('completed analysis is public only with verified canonical terminal status', async () => {
+test('analysis stays locked on completed fixtures as well as unfinished fixtures', async () => {
   const fixture = scenarios['finished-regulation'];
   for (const status of ['finished-regulation', 'finished-extra-time', 'finished-penalties', 'canceled', 'abandoned', 'awarded']) {
-    const insights = await createGatedReads({ resolveAccess: async () => free, readInsights: async () => fixture.insights, readStatus: async () => status }).insights(fixture.detail.fixture.fixtureId);
-    assert.equal(insights.sections.news.items.some(item => item.kind === 'analysis'), true);
+    await assert.rejects(createGatedReads({ resolveAccess: async () => free, readInsights: async () => fixture.insights }).insights(fixture.detail.fixture.fixtureId),
+      error => error.code === 'subscription-required', status);
   }
-  await assert.rejects(createGatedReads({ resolveAccess: async () => free, readInsights: async () => fixture.insights,
-    readStatus: async () => { throw Error('unavailable'); } }).insights(fixture.detail.fixture.fixtureId), (error) => error.code === 'subscription-required');
 });
 
 test('locked destinations carry checkout intent only with a safe return path', () => {
@@ -290,9 +283,9 @@ test('missing forecasts remain unavailable for every viewer; locked previews do 
 });
 
 test('unfinished detailed analysis is denied before reading it and rechecked after access expires', async () => {
-  await assert.rejects(createGatedReads({ resolveAccess: async () => free, readStatus: async () => 'live',
+  await assert.rejects(createGatedReads({ resolveAccess: async () => free,
     readInsights: async () => assert.fail('protected read') }).insights(scenarios.scheduled.detail.fixture.fixtureId), e => e.code === 'subscription-required');
   let checks = 0;
-  await assert.rejects(createGatedReads({ resolveAccess: async () => checks++ === 0 ? full : free, readStatus: async () => 'live',
+  await assert.rejects(createGatedReads({ resolveAccess: async () => checks++ === 0 ? full : free,
     readInsights: async () => scenarios.scheduled.insights }).insights(scenarios.scheduled.detail.fixture.fixtureId), e => e.code === 'subscription-required');
 });

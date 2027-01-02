@@ -28,6 +28,7 @@ import { ShowMore } from "@/components/ui/show-more";
 import { appendUniqueRecords, useAppendRequest } from "@/components/ui/use-append-request";
 import { SlipCard } from "@/components/slips/slip-card";
 import { SlipList } from "@/components/slips/slip-styles";
+import { UnlockPanel } from "@/components/members/prediction-unlock";
 
 const performancePickIds = officialPerformanceMarketGroups.flatMap(({ picks }) => picks.map(({ id }) => id));
 import { PerformanceSummary } from "./performance-summary";
@@ -41,6 +42,8 @@ export type PerformanceDashboardProps = Readonly<{
   reportPromise?: Promise<PerformanceResponse | null>;
   historyPromise?: Promise<PublishedSlipHistory | null>;
   historyPage?: number;
+  historyLocked?: boolean;
+  signedIn?: boolean;
 }>;
 const percent = (value: number | null, m: Messages) => value === null ? "—" : m.number(value, { style: "percent", maximumFractionDigits: 1 });
 const metric = (value: number | null, m: Messages) => value === null ? "—" : m.number(value, { maximumFractionDigits: 3 });
@@ -148,7 +151,7 @@ function SlipMetrics({ summary, locale, period, activeResult, onResult, disabled
 const performancePeriod = (m: Messages, filters: PerformancePageFilters) =>
   `${m.reportingDateRangeCompact(parseReportingDate(filters.from), parseReportingDate(filters.to))} · EAT`;
 
-type SectionProps = Pick<PerformanceDashboardProps, "locale" | "filters">;
+type SectionProps = Pick<PerformanceDashboardProps, "locale" | "filters" | "historyLocked" | "signedIn">;
 type PerformanceWindow<T> = Readonly<{ page: number; pageSize: number; total: number; records: readonly T[] }>;
 
 function usePerformanceAppend<T>(source: object | null, initial: PerformanceWindow<T> | null, key: (item: T) => string | null,
@@ -174,7 +177,7 @@ function usePerformanceAppend<T>(source: object | null, initial: PerformanceWind
 }
 
 /** Independent reads stream into their existing positions; filters and headings render immediately. */
-export function PerformanceDashboard({ locale, filters, report, history, reportPromise, historyPromise, historyPage }: PerformanceDashboardProps) {
+export function PerformanceDashboard({ locale, filters, report, history, reportPromise, historyPromise, historyPage, historyLocked, signedIn }: PerformanceDashboardProps) {
   const m = createMessages(locale), page = historyPage ?? history?.page ?? 1;
   const marketSections = useMemo(() => sectionPredictionMarketRows(orderPredictionMarketRows(groupPredictionMarketOptions(
     predictionMarketFilterOptions(createMessages(locale), performancePickIds)))), [locale]);
@@ -218,7 +221,8 @@ export function PerformanceDashboard({ locale, filters, report, history, reportP
     </Suspense> : <PredictionSections locale={locale} filters={filters} report={report} page={page} />}
     {historyPromise ? <Suspense fallback={<LoadingTheme><HistorySection locale={locale} filters={filters} history={retainedHistory} loading /></LoadingTheme>}>
       <ServerThemeUntilHydrated><StreamedHistory locale={locale} filters={filters} read={historyPromise} onResolved={rememberHistory} /></ServerThemeUntilHydrated>
-    </Suspense> : <HistorySection locale={locale} filters={filters} history={history} />}
+    </Suspense> : <HistorySection locale={locale} filters={filters} history={history}
+      {...(historyLocked !== undefined ? { historyLocked } : {})} {...(signedIn !== undefined ? { signedIn } : {})} />}
     <DesktopInset><MutedText>{m.text("performance.noGuarantee")}</MutedText></DesktopInset>
   </PerformanceSections>;
 }
@@ -273,7 +277,7 @@ function PredictionSections({ locale, filters, report, page, loading = false }: 
     </Stack></DesktopInset>}
   </>;
 }
-function HistorySection({ locale, filters, history, loading = false }: SectionProps & {
+function HistorySection({ locale, filters, history, loading = false, historyLocked = false, signedIn = false }: SectionProps & {
   history: PublishedSlipHistory | null; loading?: boolean;
 }) {
   const router = useRouter(), [pending, startTransition] = useTransition();
@@ -288,6 +292,7 @@ function HistorySection({ locale, filters, history, loading = false }: SectionPr
   return (
     <DesktopInset as="section" aria-labelledby="published-performance" aria-busy={pending || loading} data-slip-history><Stack>
       <SectionHeading id="published-performance">{m.text("performance.slipHeading")}</SectionHeading><MutedText>{m.text("performance.slipBasis")}</MutedText>
+      {historyLocked ? <UnlockPanel locale={locale} signedIn={signedIn} returnTo={performanceHref(locale)} target="slip" /> : <>
       {history?.statistics ? <SlipMetrics summary={history.statistics} locale={locale} period={performancePeriod(m, filters)}
         activeResult={filters.slipStatus} onResult={selectResult} disabled={pending || loading} />
         : loading ? <PerformanceSummary counts={null} locale={locale} kind="slips" period={performancePeriod(m, filters)} loading /> : <MutedText>{m.text("performance.statisticsUnavailable")}</MutedText>}
@@ -298,6 +303,7 @@ function HistorySection({ locale, filters, history, loading = false }: SectionPr
         {...(outOfRange ? { action: <ButtonLink href={href(1)}>{m.text("performance.firstPage")}</ButtonLink> } : {})} />}
       <ShowMore hasMore={append.hasMore && !outOfRange} messages={m} loading={append.loading} failed={append.failed}
         onShowMore={append.next} disabled={pending || loading} />
+      </>}
     </Stack></DesktopInset>
   );
 }

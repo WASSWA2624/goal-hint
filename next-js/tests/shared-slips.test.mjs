@@ -54,7 +54,7 @@ test('published sharing resolves an existing canonical link with only a minimal 
   assert.equal(sharedSlipSchema.parse({ ...shared, url: previous }).url, previous);
   assert.equal(sharedSlipSchema.safeParse({ ...shared, url: extended + '1' }).success, false);
 });
-test('guests can share completed slips and cannot export unfinished or custom slips in either mode', async () => {
+test('guests cannot share completed or unfinished slips in either mode', async () => {
   const fingerprint = { fingerprint: 'a'.repeat(64) };
   for (const mode of ['off', 'on']) {
     const access = async () => ({ tier: 'free', signedIn: false, mode });
@@ -63,13 +63,15 @@ test('guests can share completed slips and cannot export unfinished or custom sl
     assert.equal(denied.status, 403);
     assert.deepEqual(await denied.json(), { error: 'subscription-required' });
     assert.equal((await unfinished.number(request(fingerprint))).status, 403);
-    assert.equal(unfinished.keys.length, 1);
-    assert.match(unfinished.keys[0], /^member-slip-share-address:/u);
+    assert.equal(unfinished.keys.length, 0);
+    assert.equal(unfinished.reads(), 0);
 
     const completed = fixture(access, 1, true);
-    assert.equal((await completed.handle(request(source))).status, 200);
+    const completedDenied = await completed.handle(request(source));
+    assert.equal(completedDenied.status, 403);
+    assert.deepEqual(await completedDenied.json(), { error: 'subscription-required' });
     const limited = fixture(access, 121, true);
-    assert.equal((await limited.handle(request(source))).status, 429);
+    assert.equal((await limited.handle(request(source))).status, 403);
     assert.equal(limited.reads(), 0);
   }
 });

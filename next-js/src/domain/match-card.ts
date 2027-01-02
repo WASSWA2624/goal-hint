@@ -198,7 +198,7 @@ export function resolveMatchCardPrediction(fixture: FixtureSnapshot, {
   const best = snapshotPick?.family ?? featured?.family ?? (suppressPick ? null : bestCardFamily(fixture, eligible, !publishedMarket));
   const guestFeed = phoneFeed && !offline && !signedIn;
   const gated = lockedPrediction || (snapshotPick ? requiresAccess || gatedForecast !== null
-    : !isCompletedFixtureStatus(fixture.status) && (gatedBaseline || best !== null && (requiresAccess || gatedForecast !== null || guestFeed)));
+    : gatedBaseline || best !== null && (requiresAccess || gatedForecast !== null || guestFeed));
   const shownFamily = best ?? eligible[0]!;
   const coreFamily = isMarketFamily(shownFamily) ? shownFamily : "total-goals";
   const prediction = offline || gated || suppressPick ? null : snapshotPick ? snapshotCardPrediction(snapshotPick)

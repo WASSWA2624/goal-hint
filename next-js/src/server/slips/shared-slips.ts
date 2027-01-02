@@ -5,7 +5,7 @@ import type { DatabaseRuntime } from "../database/client.ts";
 import { getAnalyticsServices } from "../analytics/analytics-http.ts";
 import { readSlipForecastResults } from "./slip-forecast.ts";
 import { assertHistorySeal, historyJson } from "../predictions/history-read.ts";
-import { slipSnapshotSchema, slipCompleted, slipSnapshotStatus } from "../../domain/slip-snapshot.ts";
+import { slipSnapshotSchema, slipSnapshotStatus } from "../../domain/slip-snapshot.ts";
 import { slipMatchStatesFromResults } from "../../domain/slip-match-state.ts";
 import { readWithSlipAccess } from "./slip-access.ts";
 import type { ViewerAccess } from "../members/viewer-access.ts";
@@ -22,6 +22,7 @@ export function createSharedSlips(database: DatabaseRuntime, { resolveResults = 
     },
     async landing(id: string, entitled = false): Promise<SharedSlipLanding> {
       if (!sharedSlipIdSchema.safeParse(id).success) return { state: "missing" };
+      if (!entitled) return { state: "restricted" };
       return database.transaction(async tx => {
         const [row] = await tx.$queryRaw<{ id: string; createdAt: Date; snapshotJson: unknown; validIntegrity: unknown }[]>`
           SELECT id,createdAt,snapshotJson,integrity=SHA2(CAST(snapshotJson AS CHAR),256) AS validIntegrity FROM SharedSlip WHERE id=${id} LIMIT 1`;
@@ -29,7 +30,6 @@ export function createSharedSlips(database: DatabaseRuntime, { resolveResults = 
         assertHistorySeal(row.validIntegrity);
         const slip = slipSnapshotSchema.parse(historyJson(row.snapshotJson)) as BuiltSlip;
         const results = await resolveResults(tx, slip.selections, Date.now());
-        if (!entitled && !slipCompleted(slip, results)) return { state: "restricted" };
         const states = slipMatchStatesFromResults(slip.selections, results);
         return { state: "available", shared: { id, url: sharedSlipUrl(id), createdAt: row.createdAt.toISOString(), slip,
           status: slipSnapshotStatus(slip, results), selectionOutcomes: Object.fromEntries(states.map(leg => [leg.fixtureId, leg.outcome])),
