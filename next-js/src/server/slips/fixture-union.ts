@@ -138,7 +138,7 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
     if (context.signal?.aborted || now() >= deadline || !context.verifyPublicOdds() || Date.parse(allowed.expiresAt) <= now())
       throw new ProviderStop("deadline");
   };
-  const counts = { pages: 0, source: 0, listed: 0, matched: 0, both: 0, nativeOnly: 0, reused: 0, deferred: 0, marketReads: 0 };
+  const counts = { pages: 0, source: 0, listed: 0, matched: 0, both: 0, nativeOnly: 0, reused: 0, deferred: 0, marketReads: 0, marketUnverified: 0 };
   let state = "partial";
   try {
     await guard();
@@ -206,7 +206,20 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
     }
     const reusable = ({ event, fixtureId }: typeof joined.matches[number]) => fixtureId !== null && supported.get(fixtureId) === event.event_id;
     const matches = joined.matches.sort((a, b) => Number(reusable(b)) - Number(reusable(a)));
+    // Preserve every proven source identity before any optional market request can exhaust
+    // the provider budget or deadline. The link itself never supplies a price.
+    const linkedSource = new Set<string>(), conflicts = new Set<string>();
     for (const { event, identity, fixtureId } of matches) {
+      if (!fixtureId || !sourceIdentityIsSufficient(known.get(fixtureId)?.provider)) continue;
+      await guard();
+      const row = await linkOccurrence(database, target, identity, event, receipts.get(event.event_id)!, clocks.get(event.event_id)!, deadline);
+      if (!row) { conflicts.add(event.event_id); defer("link-conflict"); continue; }
+      linkedSource.add(event.event_id);
+      mapped.set(event.event_id, row.id);
+      counts.matched++; counts.both++;
+    }
+    for (const { event, identity, fixtureId } of matches) {
+      if (conflicts.has(event.event_id)) continue;
       await guard();
       const found = matchMarkets(event, keys);
       const changed = fixtureId && [...found].some(([key, value]) => {
@@ -219,8 +232,8 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
           const row = await linkOccurrence(database, target, identity, event, receipts.get(event.event_id)!, clocks.get(event.event_id)!, deadline);
           if (!row) { defer("link-conflict"); continue; }
         }
-        counts.reused++; counts.matched++;
-        if (known.get(fixtureId)?.provider === "api-football") counts.both++; else counts.nativeOnly++;
+        counts.reused++;
+        if (!linkedSource.has(event.event_id)) { counts.matched++; counts.nativeOnly++; }
         continue;
       }
       const gaps = keys.filter(key => found.get(key)?.status === "unverified");
@@ -233,8 +246,11 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
       const requiresSupportedMarket = !sourceIdentity && (!fixtureId || !changed || mapped.get(event.event_id) !== fixtureId);
       if ((!supportedRows.length && requiresSupportedMarket) ||
         new Set(supportedRows.map(v => v.outcomeKey)).size !== supportedRows.length) {
-        defer(supportedRows.length ? "ambiguous-market" : "unverified-market"); continue;
+        if (linkedSource.has(event.event_id)) counts.marketUnverified++;
+        else defer(supportedRows.length ? "ambiguous-market" : "unverified-market");
+        continue;
       }
+      if (linkedSource.has(event.event_id) && !supportedRows.length) counts.marketUnverified++;
       await guard();
       const observedAt = clocks.get(event.event_id)!;
       const row = await linkOccurrence(database, target, identity, event, receipts.get(event.event_id)!, observedAt, deadline);
@@ -244,10 +260,12 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
       await checkpointDiscovery(database, day, target, [fixture], call, false, now, false, {
         runId, refresh: true, observedAt: +observedAt, observations: new Map([[row.id, found]]),
       });
-      counts.matched++;
-      if (row.provider === "api-football") counts.both++; else counts.nativeOnly++;
+      if (!linkedSource.has(event.event_id)) {
+        counts.matched++;
+        if (row.provider === "api-football") counts.both++; else counts.nativeOnly++;
+      }
     }
-    state = listing.complete && !counts.deferred ? "complete" : listing.complete ? "partial" : "listing-" + listing.reason;
+    state = listing.complete && !counts.deferred && !counts.marketUnverified ? "complete" : listing.complete ? "partial" : "listing-" + listing.reason;
   } catch (error) {
     state = error instanceof ProviderStop ? error.reason : "failed";
   } finally {
