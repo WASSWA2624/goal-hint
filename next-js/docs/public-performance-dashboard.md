@@ -37,12 +37,12 @@ frequency and the protocol's confidence interval. Rendering a synthetic reviewed
 fixture does not approve a production policy.
 
 Daily-slip reporting uses original publication dates. Its summary covers the
-whole selected publication period before public history is paginated, including
-sanitized pending counts. Active selections, prices and probabilities are not
-included in public history. Completed cards retain original rank, publication
-time, probability, selections, quotes and outcomes from the account-independent
-archive. Prediction market/source filters do not filter daily-slip statistics;
-the page states this difference next to the form.
+whole selected publication period before history is paginated, including
+sanitized pending counts. Full access gates published-slip history. Authorized
+history cards retain original rank, publication time, probability, selections,
+quotes and outcomes from the account-independent archive. Prediction
+market/source filters do not filter daily-slip statistics; the page states this
+difference next to the form.
 
 ## League cohorts
 

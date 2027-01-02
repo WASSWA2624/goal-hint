@@ -1,6 +1,6 @@
 # Slip sharing
 
-Best Slips, the Slip Builder and existing shared-slip pages reuse one lazy-loaded sharing drawer on desktop and phones. Opening Share preserves the slip disclosure; closing restores trigger focus. Unfinished selections require current entitled access. Completed public slips use the same drawer without creating a privileged personal snapshot. Losing required access closes an open drawer.
+Best Slips, the Slip Builder and existing shared-slip pages reuse one lazy-loaded sharing drawer on desktop and phones. Opening Share preserves the slip disclosure; closing restores trigger focus. Selections require current full access for every fixture status. Completed cards retain their public link and status, while sharing the selection content requires access. Losing required access closes an open drawer.
 
 The drawer prepares PNGs before **Download image** or **Share** so native sharing retains user activation. Download saves a PNG, or a ZIP containing every PNG and the caption for a long browser export. Share opens the device sheet with the prepared images and a short branded caption. Cancellation is quiet. Unsupported image sharing explains how to download and attach the image manually. The existing canonical URL stays available while the preview is prepared and if preparation or sharing fails. **Copy link** uses the clipboard when available and the displayed link supports manual copying. Personal builder slips have no public URL.
 

@@ -75,10 +75,10 @@ export function eligiblePrice(priceUgx: number, policy: Readonly<{ minimumPriceU
     && priceUgx % policy.priceIncrementUgx === 0);
 }
 
-export function tipsterSlipVisible({ priceUgx, owner, purchased, freeAccessPolicy, signedInMember }: {
-  priceUgx: number; owner: boolean; purchased: boolean; freeAccessPolicy: string; signedInMember: boolean;
+export function tipsterSlipVisible({ owner, purchased, fullAccess }: {
+  owner: boolean; purchased: boolean; fullAccess: boolean;
 }): boolean {
-  return owner || purchased || priceUgx === 0 && (freeAccessPolicy === "public" || signedInMember);
+  return owner || purchased || fullAccess;
 }
 
 /** Projects the complete pick list only after the authorization decision is made. */

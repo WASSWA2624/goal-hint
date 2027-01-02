@@ -5,10 +5,10 @@ remain in browser memory and share their prepared images. Existing `/s/<token>`
 links continue reading their immutable, sealed snapshots, including previously
 shared custom slips. Display numbers never replace internal identities or URLs.
 
-Unfinished selections require authenticated eligible access on the receiving
-device. Completed slips are readable without access. A link never grants
-entitlement. Public responses exclude account IDs, phones, sessions, owner
-digests and rate-limit data.
+Selections require current full access on the receiving device, whether their
+fixtures are pending or settled. A link never grants entitlement. Public
+responses exclude account IDs, phones, sessions, owner digests and rate-limit
+data.
 
 ## Current sharing contracts
 
@@ -19,9 +19,9 @@ digests and rate-limit data.
 ```
 
 The same-origin request resolves the sealed daily publication rather than
-accepting client prices or outcomes. Completed public slips are available
-without subscription; unfinished slips require current eligible access, checked
-again after number allocation. The response includes the original slip,
+accepting client prices or outcomes. It requires current full access for every
+publication, including settled slips, and rechecks access after number
+allocation. The response includes the original slip,
 publication URL/time, current status, eight-digit number and enabled public
 support contacts. It creates no new SharedSlip snapshot.
 

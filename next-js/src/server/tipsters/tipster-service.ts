@@ -991,9 +991,9 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
   }
 
   async function publicFeed({ search = "", sort = "live-first", limit = tipsterFeedPageSize, cursor, from, to, start, end, status = "all", filters: input = {},
-    accountId = null, signedIn = false, admin = false, allDates = false, wonFirst = false }:
+    accountId = null, signedIn = false, fullAccess = false, admin = false, allDates = false, wonFirst = false }:
     { search?: string; sort?: string; limit?: number; cursor?: string; from?: string; to?: string; start?: string; end?: string; status?: string; filters?: unknown;
-      accountId?: string | null; signedIn?: boolean; admin?: boolean; allDates?: boolean; wonFirst?: boolean } = {}) {
+      accountId?: string | null; signedIn?: boolean; fullAccess?: boolean; admin?: boolean; allDates?: boolean; wonFirst?: boolean } = {}) {
     const at = now();
     let window: InstantWindow | null;
     try {
@@ -1035,7 +1035,6 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         ...(filters.matchesMax !== undefined && { lte: filters.matchesMax }) },
     };
     return database.transaction(async tx => {
-      const settings = await policyFor(tx);
       const rules = filters.oddsBands?.length ? await activeWorkerSettings(tx) : undefined;
       const rows = await tx.tipsterSlip.findMany({ where: { status: "published", publication: { is: publication },
         profile: { is: { publishingDisabledAt: null, application: { is: { status: "approved" } },
@@ -1054,8 +1053,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         const own = !!accountId && row.profile.accountId === accountId;
         const purchased = row.purchases.some(({ status }) => status === "confirmed");
         const paymentStatus = purchased ? "confirmed" : row.purchases.some(({ status }) => status === "pending") ? "pending" : null;
-        const visible = admin || tipsterSlipVisible({ priceUgx: row.publication.priceUgx, owner: own, purchased,
-          freeAccessPolicy: settings.freeAccessPolicy, signedInMember: signedIn });
+        const visible = admin || tipsterSlipVisible({ owner: own, purchased, fullAccess });
         if (filters.access === "purchased" && !purchased || filters.access === "not-purchased" && (!signedIn || purchased || own)) return [];
         return [{ row, publication: row.publication, tipsterCode, tipsterNickname, own, purchased, paymentStatus, visible }];
       });
@@ -1071,12 +1069,10 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       for (let offset = 0; offset < candidates.length; offset += 200) {
         const batch = candidates.slice(offset, offset + 200);
         const ids = batch.map(({ row }) => row.id), settlement = await pendingAndSettled(tx, ids, at);
-        const accessible = batch.map(candidate => ({ ...candidate,
-          visible: candidate.visible || settlement.get(candidate.row.id)!.status !== "pending" }))
-          .filter(({ visible }) => (!hasMatchFilters || visible) && (filters.access !== "unlocked" || visible));
+        const accessible = batch.filter(({ visible }) => (!hasMatchFilters || visible) && (filters.access !== "unlocked" || visible));
         const entitledIds = accessible.filter(({ visible }) => visible).map(({ row }) => row.id);
         const [probabilityRows, matchRows, codeRows] = await Promise.all([
-          tx.tipsterSlipSelection.findMany({ where: { slipId: { in: ids } }, select: { slipId: true, probability: true } }),
+          entitledIds.length ? tx.tipsterSlipSelection.findMany({ where: { slipId: { in: entitledIds } }, select: { slipId: true, probability: true } }) : [],
           entitledIds.length ? tx.tipsterSlipSelection.findMany({
             where: { slipId: { in: entitledIds } }, select: { slipId: true, competition: true, homeTeam: true, awayTeam: true,
               fixtureId: true, kickoffAt: true, marketFamily: true, outcome: true, oddsDecimal: true,
@@ -1139,7 +1135,8 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
           if (status !== "all" && status !== outcome) continue;
           if (status === "all" && outcome === "pending" && isPostponedOrDelayedOnlyPendingSlip(settlement.get(row.id)!.fixtures, at)) continue;
           cards.push({ code: row.code, tipsterNickname, tipsterCode, joinedAt: row.profile.createdAt.toISOString(), publishedAt: pub.publishedAt.toISOString(), kickoffAt,
-            priceUgx: pub.priceUgx, totalOdds, averageProbability, selectionCount: pub.selectionCount, status: outcome, performance: person,
+            priceUgx: pub.priceUgx, totalOdds: visible ? totalOdds : null, averageProbability: visible ? averageProbability : null,
+            selectionCount: pub.selectionCount, status: outcome, performance: person,
             locked: !visible, purchaseRequired: pub.priceUgx > 0 && !purchased && !own && !admin,
             paymentStatus, own, shareable: true, displayStatus: progress.status, canManageCodes: own || admin, codeCount: visible ? slipCodes.length : null });
         }
@@ -1167,7 +1164,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
     }, { isolationLevel: "RepeatableRead", timeout: 20_000 });
   }
 
-  async function readSlip(code: string, accountId: string | null, visitorEligible = false, admin = false, summary = false) {
+  async function readSlip(code: string, accountId: string | null, fullAccess = false, admin = false, summary = false) {
     return database.transaction(async (tx) => {
       const slip = await tx.tipsterSlip.findUnique({ where: { code }, select: {
         id: true, code: true, profileId: true, status: true, moderatedAt: true,
@@ -1176,7 +1173,6 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
         publication: { select: { priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true } },
       } });
       if (!slip?.publication) throw new TipsterError("not-found", "Slip not found.");
-      const settings = await policyFor(tx);
       const purchases = accountId ? await tx.tipsterSlipPurchase.findMany({ where: { slipId: slip.id, accountId, status: { in: ["confirmed", "pending"] } },
         select: { status: true } }) : [];
       const owned = purchases.some(purchase => purchase.status === "confirmed");
@@ -1184,9 +1180,7 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const publicSlip = slip.status === "published" && slip.publication.publishedAt.getTime() <= now() && slip.profile.application.status === "approved" && !slip.profile.publishingDisabledAt;
       if (!publicSlip && (summary || !owned && !own && !admin)) throw new TipsterError("not-found", "Slip not found.");
       const settlement = await pendingAndSettled(tx, [slip.id], now());
-      const settled = settlement.get(slip.id)?.status;
-      const visible = tipsterSlipVisible({ priceUgx: slip.publication.priceUgx, owner: own || admin, purchased: owned,
-        freeAccessPolicy: settings.freeAccessPolicy, signedInMember: visitorEligible }) || settled !== undefined && settled !== "pending";
+      const visible = admin || tipsterSlipVisible({ owner: own, purchased: owned, fullAccess });
       const selections = visible && !summary ? await tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, orderBy: { position: "asc" }, select: {
         fixtureId: true, kickoffAt: true, homeTeam: true, awayTeam: true, competition: true, marketFamily: true, outcome: true, line: true, oddsDecimal: true, probability: true,
         fixture: { select: { status: true, kickoff: true, regulationHome: true, regulationAway: true, regulationVerifiedAt: true,
@@ -1202,15 +1196,16 @@ export function createTipsterService(database: DatabaseRuntime, { now = Date.now
       const [performance, codes, probabilities, codeCount, liveResults] = await Promise.all([
         profilePerformance(tx, [slip.profileId], now()),
         visible && !summary ? slipBookmakerCodes(tx, { kind: "tipster", id: slip.id }) : null,
-        visible && !summary ? selections : tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, select: { probability: true } }),
+        visible && !summary ? selections : visible ? tx.tipsterSlipSelection.findMany({ where: { slipId: slip.id }, select: { probability: true } }) : [],
         visible && summary ? tx.tipsterSlipBookmakerCode.count({ where: { slipId: slip.id } }) : null,
         readFixtureResults(tx, selections.flatMap(({ fixture }) => fixture.status === "live" && fixture.resultState?.resultId ? [fixture.resultState.resultId] : [])),
       ]);
       return projectTipsterSlip({ code: slip.code, tipsterNickname: slip.profile.application.nickname ?? "Tipster", tipsterCode: publicTipsterId(slip.profile.publicIdentity),
         status: settlement.get(slip.id)?.status ?? "pending", publishedAt: slip.publication.publishedAt.toISOString(), priceUgx: slip.publication.priceUgx,
-        totalOdds: odds.total(slip.publication.totalOdds, oddsRows, slip.publication.selectionCount), selectionCount: slip.publication.selectionCount,
+        totalOdds: visible ? odds.total(slip.publication.totalOdds, oddsRows, slip.publication.selectionCount) : null,
+        selectionCount: slip.publication.selectionCount,
         joinedAt: slip.profile.createdAt.toISOString(), performance: performance.get(slip.profileId)!,
-        averageProbability: averageTipsterProbability(probabilities.map(({ probability }) => probability === null ? null : Number(probability))),
+        averageProbability: visible ? averageTipsterProbability(probabilities.map(({ probability }) => probability === null ? null : Number(probability))) : null,
         codes, codeCount: codeCount ?? codes?.length ?? null, own, shareable: publicSlip, kickoffAt: settlement.get(slip.id)?.kickoffAt ?? null, displayStatus: settlement.get(slip.id)?.progress.status, canManageCodes: own || admin,
         locked: !visible, purchaseRequired: publicSlip && slip.publication.priceUgx > 0 && !owned && !own && !admin,
         paymentStatus: owned ? "confirmed" : purchases.some(purchase => purchase.status === "pending") ? "pending" : null,

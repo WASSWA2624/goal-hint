@@ -2,7 +2,7 @@
 
 import { useId, useState, type FormEvent } from "react";
 import styled from "styled-components";
-import { Button, SelectInput, TextInput } from "@/components/ui/controls";
+import { Button, TextInput } from "@/components/ui/controls";
 import { Panel, PanelBody, PanelHead, StatGrid, FactList } from "@/components/admin/desk-styles";
 import { TipsterAdminToolbar, TipsterManagement, TipsterSlipManagement, type TipsterSection } from "./tipster-management";
 import { RecordFormDialog } from "./record-toolbar";
@@ -121,7 +121,7 @@ function SettingsForm({ settings, busy, onSave }: { settings: Settings; busy: bo
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
     onSave({ applicationsEnabled: form.get("applicationsEnabled") === "on", reapplicationEnabled: form.get("reapplicationEnabled") === "on",
-      freeAccessPolicy: form.get("freeAccessPolicy"), dailyPublishLimit: Number(form.get("dailyPublishLimit")), minimumPriceUgx: Number(form.get("minimumPriceUgx")),
+      freeAccessPolicy: settings.freeAccessPolicy, dailyPublishLimit: Number(form.get("dailyPublishLimit")), minimumPriceUgx: Number(form.get("minimumPriceUgx")),
       priceIncrementUgx: Number(form.get("priceIncrementUgx")), maximumPriceUgx: Number(form.get("maximumPriceUgx")), clearingDays: Number(form.get("clearingDays")),
       minimumPayoutUgx: Number(form.get("minimumPayoutUgx")) });
   }
@@ -129,9 +129,9 @@ function SettingsForm({ settings, busy, onSave }: { settings: Settings; busy: bo
     <StatGrid $columns={3}><div><dt>Application charge</dt><dd>{money(settings.applicationFeeUgx)} (not collected)</dd></div>
       <div><dt>Tipster gross share</dt><dd>{settings.tipsterShareBasisPoints / 100}%</dd></div><div><dt>Platform gross share</dt><dd>{100 - settings.tipsterShareBasisPoints / 100}%</dd></div></StatGrid>
     <form onSubmit={submit}>
+      <Message>Published picks and booking codes follow Admin Settings → Access. Confirmed individual purchases and creators’ own slips keep their existing access.</Message>
       <FormGrid><label><input type="checkbox" name="applicationsEnabled" defaultChecked={settings.applicationsEnabled} /> Applications enabled</label>
         <label><input type="checkbox" name="reapplicationEnabled" defaultChecked={settings.reapplicationEnabled} /> Reapplication enabled</label>
-        <SelectInput name="freeAccessPolicy" label="Free slip access" defaultValue={settings.freeAccessPolicy}><option value="members">Signed-in members</option><option value="public">Public visitors</option></SelectInput>
         <TextInput name="dailyPublishLimit" label="Published slips per Kampala day" type="number" min="1" max="100" required defaultValue={settings.dailyPublishLimit} />
         <TextInput name="minimumPriceUgx" label="Minimum slip price (UGX)" type="number" min="0" required defaultValue={settings.minimumPriceUgx} />
         <TextInput name="priceIncrementUgx" label="Supported price increment (UGX)" type="number" min="1" required defaultValue={settings.priceIncrementUgx} />

@@ -24,17 +24,16 @@ test('published odds stay unavailable when any leg lacks a genuine price', () =>
   assert.equal(totalTipsterOdds(['99999.9999', '99999.9999']), null);
 });
 
-test('paid picks are absent from locked projections and free access follows the configured audience', () => {
+test('published picks require full access, with existing owner and purchase entitlements retained', () => {
   const picks = [{ homeTeam: 'Private Home', outcome: 'home-win' }];
   const locked = projectTipsterSlip({ code: 'TS1234567890ABCDEF', locked: true }, picks, false);
   assert.equal(locked.selections, null);
   assert.equal(JSON.stringify(locked).includes('Private Home'), false);
   assert.deepEqual(projectTipsterSlip({ code: 'TS1234567890ABCDEF', locked: false }, picks, true).selections, picks);
-  assert.equal(tipsterSlipVisible({ priceUgx: 5000, owner: false, purchased: false, freeAccessPolicy: 'members', signedInMember: true }), false);
-  assert.equal(tipsterSlipVisible({ priceUgx: 0, owner: false, purchased: false, freeAccessPolicy: 'members', signedInMember: false }), false);
-  assert.equal(tipsterSlipVisible({ priceUgx: 0, owner: false, purchased: false, freeAccessPolicy: 'members', signedInMember: true }), true);
-  assert.equal(tipsterSlipVisible({ priceUgx: 0, owner: false, purchased: false, freeAccessPolicy: 'public', signedInMember: false }), true);
-  assert.equal(tipsterSlipVisible({ priceUgx: 5000, owner: false, purchased: true, freeAccessPolicy: 'members', signedInMember: false }), true);
+  assert.equal(tipsterSlipVisible({ owner: false, purchased: false, fullAccess: false }), false);
+  assert.equal(tipsterSlipVisible({ owner: false, purchased: false, fullAccess: true }), true);
+  assert.equal(tipsterSlipVisible({ owner: true, purchased: false, fullAccess: false }), true);
+  assert.equal(tipsterSlipVisible({ owner: false, purchased: true, fullAccess: false }), true);
 });
 
 test('locked detail resolves access before selecting private pick snapshots or media', async () => {
@@ -42,7 +41,7 @@ test('locked detail resolves access before selecting private pick snapshots or m
   const start = service.indexOf('async function readSlip('), end = service.indexOf('\n  async function ', start + 1);
   assert.notEqual(start, -1);
   const readSlip = service.slice(start, end);
-  const accessCheck = readSlip.indexOf('const visible = tipsterSlipVisible');
+  const accessCheck = readSlip.indexOf('const visible = admin || tipsterSlipVisible');
   const selectionQuery = readSlip.indexOf('const selections = visible && !summary ? await tx.tipsterSlipSelection.findMany');
   assert.ok(accessCheck >= 0 && selectionQuery > accessCheck, 'private selection query follows the server access decision');
   assert.match(readSlip.slice(0, selectionQuery), /publication: \{ select: \{ priceUgx: true, totalOdds: true, selectionCount: true, publishedAt: true \} \}/u,
@@ -50,6 +49,7 @@ test('locked detail resolves access before selecting private pick snapshots or m
   assert.doesNotMatch(readSlip.slice(0, selectionQuery), /publication\.selections|selections:\s*\{/u);
   assert.match(readSlip.slice(selectionQuery), /\}\) : \[\];[\s\S]*projectTipsterSlip\([\s\S]*selections\.map/u,
     'locked viewers project an empty selection list to null');
+  assert.doesNotMatch(readSlip, /settled\s*!==\s*"pending"/u, 'settlement does not bypass access');
   assert.match(readSlip.slice(selectionQuery), /homeTeamLogoUrl: fixture\.homeTeam\.logoUrl[\s\S]*selectionResult:/u,
     'fixture media and current selection status are part of the authorized projection only');
   assert.match(readSlip.slice(selectionQuery), /visible && !summary \? slipBookmakerCodes/u);
@@ -203,7 +203,13 @@ test('Tipster feed ranks older live slips before slicing, counts the cohort and 
   assert.equal(first.slips[0].locked, true);
   assert.equal(first.slips[0].shareable, true);
   assert.equal(first.slips[0].canManageCodes, false);
+  assert.equal(first.slips[0].totalOdds, null);
+  assert.equal(first.slips[0].averageProbability, null);
   assert.ok(!('selections' in first.slips[0]));
+  const fullAccess = await service.publicFeed({ fullAccess: true, limit: 1 });
+  assert.equal(fullAccess.slips[0].locked, false);
+  assert.equal(fullAccess.slips[0].totalOdds, 3);
+  assert.equal(fullAccess.slips[0].averageProbability, 0.72);
   const more = await service.publicFeed({ cursor: first.nextCursor });
   assert.equal(new Set([...first.slips, ...more.slips].map(item => item.code)).size, 22);
   assert.equal((await service.publicFeed({ sort: 'recent' })).slips[0].code, rows[21].code,

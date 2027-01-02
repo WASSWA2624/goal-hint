@@ -151,9 +151,11 @@ export function createTipsterSlipFeedHandler(services: MemberServicesSource = ge
       catch { return json({ message: "Invalid tipster filters." }, 400); }
       const member = await sessions?.verify(readCookie(request, memberCookieName(config.production)), { touch: false });
       const viewer = member && !member.blocked ? member : null;
-      const wonFirst = prefersWonFirst(await access(request));
+      const contentAccess = await access(request);
+      const wonFirst = prefersWonFirst(contentAccess);
       const page = await tipsters.publicFeed({ wonFirst, allDates: query.get("period") === "all", search: query.get("q") ?? "", status: query.get("status") ?? "all", filters,
-        accountId: viewer?.accountId ?? null, signedIn: viewer !== null, admin: !!viewer?.administrator && isMemberAdminPhone(viewer.phone),
+        accountId: viewer?.accountId ?? null, signedIn: viewer !== null, fullAccess: contentAccess.tier === "full",
+        admin: !!viewer?.administrator && isMemberAdminPhone(viewer.phone),
         sort: query.get("sort") ?? "live-first", ...(query.has("limit") && { limit: Number(query.get("limit")) }), ...(before ? { cursor: before } : {}),
         ...(query.has("from") ? { from: query.get("from")! } : {}), ...(query.has("to") ? { to: query.get("to")! } : {}),
         ...(query.has("start") ? { start: query.get("start")! } : {}), ...(query.has("end") ? { end: query.get("end")! } : {}) });
@@ -181,14 +183,16 @@ export function createTipsterFixtureSearchHandler(services: MemberServicesSource
   };
 }
 
-export function createTipsterSlipReadHandler(services: MemberServicesSource = getMemberServices) {
+export function createTipsterSlipReadHandler(services: MemberServicesSource = getMemberServices,
+  access = viewerContentAccessFromRequest) {
   return async (request: Request, code: string): Promise<Response> => {
     try {
       const resolved = await services();
       if (!resolved.tipsters || !resolved.sessions) return json({ message: "Tipster slips are unavailable." }, 503);
       const member = await resolved.sessions.verify(readCookie(request, memberCookieName(resolved.config.production)));
       const viewer = member && !member.blocked ? member : null;
-      const slip = await resolved.tipsters.readSlip(code, viewer?.accountId ?? null, viewer !== null,
+      const contentAccess = await access(request);
+      const slip = await resolved.tipsters.readSlip(code, viewer?.accountId ?? null, contentAccess.tier === "full",
         !!viewer?.administrator && isMemberAdminPhone(viewer.phone), new URL(request.url).searchParams.get("summary") === "1");
       return json(slip);
     } catch (error) { return errorResponse(error); }

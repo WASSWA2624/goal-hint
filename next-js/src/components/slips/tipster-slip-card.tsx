@@ -251,14 +251,13 @@ export function TipsterSlipCard({ slip, locale, signedIn, onRefresh, ordinary = 
     <span>Win rate: {winRate}</span>
   </Performance>;
   const messages = createMessages(locale);
-  const accessAction = systemGenerated
-    ? card.locked ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact
-      {...(unsubscribedOrdinary ? { prominent: true, label: messages.text("paywall.subscribeToUnlock.allSlips") } : {})} /> : null
-    : card.locked
-    ? signedIn && (card.purchaseRequired || review) ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
-      <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
-      : <ButtonLink data-slip-login={card.priceUgx ? "" : undefined} href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text(card.priceUgx
-        ? "paywall.signInToUnlock.slip" : "tipsterSlips.loginToViewFree")}</ButtonLink>
+  const accessAction = card.locked
+    ? systemGenerated || !card.purchaseRequired && !review
+      ? <UnlockButton locale={locale} signedIn={signedIn} returnTo={shareHref} target="slip" compact
+        {...(unsubscribedOrdinary ? { prominent: true, label: messages.text("paywall.subscribeToUnlock.allSlips") } : {})} />
+      : signedIn ? <Button type="button" disabled={busy} onClick={() => void openPayment()}>
+        <LockIcon />{review ? "Payment Under Review" : "Unlock Slip – " + money(card.priceUgx)}</Button>
+        : <ButtonLink data-slip-login="" href={memberAuthPath("login", shareHref)}><LockIcon />{messages.text("paywall.signInToUnlock.slip")}</ButtonLink>
     : null;
   const bookingAction = !systemGenerated && !card.locked
     ? card.canManageCodes ? <BookingAction ref={bookingTrigger} type="button" variant="secondary" disabled={loading} onClick={() => void openCodes("manage")}>{manageCodesLabel}</BookingAction>

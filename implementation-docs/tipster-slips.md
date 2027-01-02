@@ -212,11 +212,9 @@ The service applies the search and filters before counting all six totals, then 
 
 | Public slip state | Who can read selections in `GET /api/tipster-slips/{code}` |
 | --- | --- |
-| Settled | Any viewer, including a guest |
-| Pending and paid | Creator, authorized administrator or the account with a confirmed purchase. A pending payment, subscription or copied link alone does not unlock it |
-| Pending and free | Creator, authorized administrator and viewers allowed by the free-access policy. The default requires sign-in |
+| Any settlement state, free or paid | Creator, authorized administrator, a full-access member or the account with a confirmed individual purchase. A pending payment or copied link alone does not unlock it |
 
-The [detail service](../next-js/src/server/tipsters/tipster-service.ts) checks public status, access and settlement before returning picks or codes. A locked response carries `selections: null` and omits fixture IDs and pick details. Responses are private and uncached. An unpublished slip leaves public discovery. Its creator, authorized administrators and confirmed buyers can still open the full detail under the existing access rules.
+The [detail service](../next-js/src/server/tipsters/tipster-service.ts) checks public status and access before returning picks, probabilities or codes. Settlement never bypasses access. A locked response carries `selections: null` and omits fixture IDs and pick details. Responses are private and uncached. Free picks no longer have a signed-in or public exception: **Admin → Settings → Access** supplies the full-access decision for paid periods, active trials, administrator-granted periods and administrator sessions. An unpublished slip leaves public discovery. Its creator, administrators and confirmed buyers can still open the full detail under the existing access rules.
 
 Visible cards offer Share. The recipient qualifies independently. Unlocked details retain the published selections, odds and available probabilities alongside current fixture status, crest metadata and available live or verified regulation scores. [Access predicate](../next-js/src/domain/tipster-slips.ts) · [Service tests](../next-js/tests/tipster-slips.test.mjs)
 
@@ -240,10 +238,12 @@ null and never contribute to total odds.
 
 New paid orders require Uganda because publication, creator balances and payouts
 are exclusively UGX. A local price and a settlement policy for each additional
-currency are prerequisites for international sales. Free slips and historical
-ownership remain accessible. The registered phone or an alternate number
+currency are prerequisites for international sales. Free publications remain
+visible as locked listings; confirmed purchases and historical ownership remain
+accessible. The registered phone or an alternate number
 verified by checkout SMS uses ShuleKeeper. Visa Card opens hosted Flutterwave
-checkout. Neither the alternate plan fee nor subscription access applies.
+checkout. The alternate plan fee does not apply, and a one-slip purchase does
+not start or extend a subscription.
 See [shared routing](payments.md#availability).
 
 A pending purchase belongs to the buyer. A signed ShuleKeeper success must
