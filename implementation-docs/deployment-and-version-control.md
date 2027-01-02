@@ -1,6 +1,8 @@
 # Deployment and version control
 
-For the Uganda catalogue pilot, validate page insertion and refresh with the hosted staging role before selecting the patched football release. Keep the existing identity column grants. Use the normal paired-worker preflight and apply the reviewed scope to the protected worker and web profiles. [Pilot evidence](../next-js/docs/reports/fixture-union-2027-01-01.md#uganda-pilot-and-least-privilege-write-repair).
+The Uganda catalogue pilot qualified page insertion and refresh with the hosted staging role under existing column grants. Production selected the matching `c26a59dd` football and publisher packages and loaded the reviewed scope from its protected worker and web profiles. The 2 January 03:30 Kampala check persisted 220 events and linked 18 existing fixtures. A separate one-off daytime rerun finished at 03:18 with zero new slips or booking claims. [Pilot evidence](../next-js/docs/reports/fixture-union-2027-01-01.md#uganda-pilot-and-least-privilege-write-repair).
+
+Staging and production serve commit `c26a59dd0973960adbfd3f13feb11279cec9aba4`, build `b8HzWDmIbqQfwEFAfm0jy`, from archive SHA-256 `4c65fa1ff76aeb5ff99c525a8100f5b872994987b33dd8c946d466b9436746b7`. Each verified 121 migrations and passed hosted Chrome with zero page errors. Production paged Matches to 150 rows. Matches and Manual Builder returned HTTP 200 in both environments. The initial production preflight flagged a rollback profile inside the active release. Moving that backup to protected storage let the cutover pass. The new production web profile retained the Uganda catalogue approval and the daytime rerun remained a one-off.
 
 ## 1 January fixture union and strict booking release
 

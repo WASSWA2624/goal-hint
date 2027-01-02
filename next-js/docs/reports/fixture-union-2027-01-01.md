@@ -28,6 +28,12 @@ The first production collection attempt failed on MariaDB privilege error 1143 w
 
 At 03:15 Kampala the repaired collector persisted 220 events across two pages, linked one existing API-Football fixture and left 219 events unresolved. It added no bookmaker-only fixtures. The catalogue pages often omit markets. The collector now links an exact occurrence with a current quote for the same target and event even when the listing provides no new prices. It keeps the original quote receipt and timestamp.
 
+The owner authorized a one-off rerun after the ordinary publication window. The daytime publisher ran at 03:15–03:18 Kampala on 2 January under the existing writer lock, shared budget and 60-minute lead. Discovery examined 301 forecast candidates and found 94 eligible picks across the available BetPawa coverage. Two bands reached the search bound and three returned no qualifying combination. The rerun created zero slips and zero booking claims. The hourly flag applied only to this invocation.
+
+The paired production worker and publisher moved to `c26a59dd`. The new football worker resumed result and live-detail polling at 03:22 Kampala. Its 03:30 catalogue run listed 220 events, linked 18 API-Football fixtures and reused the existing exact quote on each. It deferred 202 events and admitted zero bookmaker-only fixtures. The reviewed Uganda scope expires at 03:00 Kampala on 9 January 2027.
+
+The 03:31 check found 1,864 current exact BetPawa quotes across 47 upcoming fixtures. The kickoff window held 315 total fixtures and 312 scheduled fixtures. The 110 focused tests and TypeScript checks passed. The latest full Node run recorded 4,062 passes, 56 failures matching the release baseline and one skip.
+
 ## Before implementation
 
 Development started clean at `39038aab5c01e7a2039867f1a3ae56457962831d`. The installed Node 24.22.0 and npm 11.19.1 differ from the 24.18.1 and 11.16.0 pins. Using installed dependencies throughout. The 22 focused suites from prompt section 15.2 plus ranking and staged cases passed 384/384 in 62.053 s. Full baseline started separately with npm test and failures are tracked by name below. Development disables football and odds import. Read-only local MySQL 8.4.11 returned 2,074 fixtures but denied BookmakerDefault and BookmakerVerification to the web account. Test URLs were empty. Rehearse on a separate loopback MySQL data directory. No hosted state inferred. The December 31 deployment record distinguishes web aae7c1d1 from paired 4c76e79f workers.
