@@ -15,6 +15,7 @@ import { publicationAuthorized } from "../src/server/slips/publication-window.ts
 import { reconcileLegacyPurchase } from "../src/server/slips/legacy-booking-reconciliation.ts";
 import { createTipsterService } from "../src/server/tipsters/tipster-service.ts";
 import { createTipsterAccountHandlers } from "../src/server/tipsters/tipster-http.ts";
+import { sourceIdentityIsSufficient } from "../src/server/slips/fixture-union.ts";
 
 const day = "2027-01-01", at = Date.parse(day+"T00:00:00Z"), kickoff = new Date(at + 7_200_000);
 const seasonId = "s", league = "National League";
@@ -22,6 +23,11 @@ const range = n => Array.from({length:n}, (_, i) => i);
 const event = i => ({ event_id:"e"+i, home:"Home "+i, away:"Away "+i, league, kickoff:kickoff.toISOString(), live:false, bookable:true });
 const source = range(100).map(i => ({ id:"a"+i, homeTeamId:"h"+i, awayTeamId:"v"+i, seasonId, kickoff }));
 const roster = [{ seasonId, league, teams:range(120).flatMap(i => [{id:"h"+i,name:event(i).home},{id:"v"+i,name:event(i).away}]) }];
+test("an exact API-Football fixture identity can be linked without supported bookmaker markets", () => {
+  assert.equal(sourceIdentityIsSufficient("api-football"), true);
+  assert.equal(sourceIdentityIsSufficient("mbc"), false);
+  assert.equal(sourceIdentityIsSufficient(undefined), false);
+});
 test("100 source and 80 target events yield 60 common and 20 new occurrences with no fabricated IDs", () => {
   const events = range(80).map(i=>event(i+40));
   const { matches, pending } = joinOccurrences(source,[...events,events[0]],roster);

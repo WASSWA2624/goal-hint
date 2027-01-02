@@ -55,6 +55,10 @@ export function catalogueScope(target: BookingTarget) {
   return evidenceFingerprint({ version: 3, target });
 }
 
+export function sourceIdentityIsSufficient(provider: string | undefined) {
+  return provider === "api-football";
+}
+
 const keys = [...outcomeByKey.keys()];
 const selectIdentity = { id: true, seasonId: true, homeTeamId: true, awayTeamId: true, kickoff: true, provider: true, status: true } as const;
 const eventId = (target: BookingTarget, event: NativeEvent) =>
@@ -225,7 +229,10 @@ async function collectTarget(context: AutomaticContext, target: BookingTarget, a
         await fillMarketGaps(call, target.providerKey, event, gaps, found, new Set(), false);
       }
       const supportedRows = [...found.values()].filter(v => v.status === "supported");
-      if (!supportedRows.length && (!fixtureId || !changed || mapped.get(event.event_id) !== fixtureId) || new Set(supportedRows.map(v => v.outcomeKey)).size !== supportedRows.length) {
+      const sourceIdentity = fixtureId !== null && sourceIdentityIsSufficient(known.get(fixtureId)?.provider);
+      const requiresSupportedMarket = !sourceIdentity && (!fixtureId || !changed || mapped.get(event.event_id) !== fixtureId);
+      if ((!supportedRows.length && requiresSupportedMarket) ||
+        new Set(supportedRows.map(v => v.outcomeKey)).size !== supportedRows.length) {
         defer(supportedRows.length ? "ambiguous-market" : "unverified-market"); continue;
       }
       await guard();

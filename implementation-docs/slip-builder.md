@@ -12,6 +12,8 @@
 
 The [manual picker](#manual-tipster-build) follows the selected availability state. Neither the regional pricing switch nor the [shared risk policy](risk-management.md#which-probability-limit-applies) converts manual choices into automatic recommendations. [Bookmaker discovery](automatic-slips.md#bookmaker-discovery) · [Country price handling](odds-and-market-updates.md#optional-country-pricing)
 
+Manual Build retries one transient failure while loading its first fixture page. A persistent failure keeps the existing Retry action. The isolated browser regression check aborts the first request and verifies recovery and error clearing in [the retry verifier](../next-js/scripts/verify-manual-builder-initial-retry-browser.mjs). A successful catalogue identity link with no supported quote can add fixture coverage but does not make that fixture price-eligible.
+
 Manual Build places the draft above search on phones and beside the independently
 scrollable fixture list on desktop. Search fills the space beside an accessible
 Filters icon on phones. A plus on the competition line opens the picker. On a

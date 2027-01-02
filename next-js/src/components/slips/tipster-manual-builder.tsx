@@ -414,6 +414,13 @@ function ManualFixtureBrowser({ providerOdds, initialQuery, initialFeed, today: 
   const onSearchChange = useCallback((value: string, composing: boolean) => composing ? edit(value) : search(value), [edit, search]);
   const onSearchSubmit = useCallback((value: string) => search(value, true), [search]);
   const searchFailure = searchError ? messages.text(searchError === "rate-limited" ? "feed.rateLimited" : "feed.unavailable") : null;
+  const initialRetryAttempted = useRef(false);
+  useEffect(() => {
+    if (data || pending || searchError !== "unavailable" || initialRetryAttempted.current) return;
+    initialRetryAttempted.current = true;
+    const timer = window.setTimeout(retrySearch, 800);
+    return () => window.clearTimeout(timer);
+  }, [data, pending, retrySearch, searchError]);
   const initialFailure = !data && !pending && (initialFeed.error !== null || searchError !== null);
   return <>
     <ManualFeedTools><FeedFilters query={query} today={today} dateQuery={query} dateToday={today} scope={feedQueryHref(query, today)} performance={null}
