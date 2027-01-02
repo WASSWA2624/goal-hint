@@ -6,13 +6,13 @@
 
 Goal Hint serves a global audience with an English interface for football information and prediction. Visitors browse fixtures and results, compare forecasts and eligible odds, and review published slips. Members can build slips when their access permits it. Administrators manage users, access, payments and reporting. Goal Hint provides estimates and analysis. Betting and stake handling are outside its scope. [Product policy](../next-js/src/domain/public-policy.ts), [app specification](app-write-up.md).
 
-In source, first use of Manual Build by a verified administrator provisions the administrator's Tipster identity and records an approval event and audit; repeated access reuses it. Deployment of the approval-event correction is tracked in [Tipster Slips](../implementation-docs/tipster-slips.md#administrator-builder-access).
+First use of Manual Build by a verified administrator provisions the administrator's Tipster identity and records a migration-supported approval event and audit; repeated access reuses it. This correction shipped with the current web release. [Tipster Slips](../implementation-docs/tipster-slips.md#administrator-builder-access).
 
 ## Hosted release
 
 | Surface | Last verified deployment |
 | --- | --- |
-| Web | Staging and production serve `30a48018`, Next build `y6e1itq9mE7prB9BfQgRu`. Both passed hosted checks with 121 migrations and zero page errors. Production loaded 150 Matches rows and ten slips. The signed-in Manual Build path still requires a browser check after the performance release. [Release evidence](../implementation-docs/deployment-and-version-control.md#2-january-catalogue-and-builder-follow-up). |
+| Web | Staging and production serve `0faf80b2`, Next build `LQqQD96ll5uWofcJgeO90`. Both passed hosted Chrome with zero page errors and verified 121 migrations. Production loaded 150 Matches rows and ten Goal Hint slips; the public API confirmed locked Tipster summaries retain aggregate odds and probability while picks and codes stay null. [Release evidence](../implementation-docs/deployment-and-version-control.md#2-january-tipster-summary-visibility-follow-up). |
 | Android | Production offers the signed universal APK `1.0.0+8`. The public download matched the signed artifact, and a clean API 36 emulator opened live Matches. Staging showed an empty release catalog. [Download](https://goalhint.com/en/download), [native rollout](../implementation-docs/deployment-and-version-control.md#native-app-downloads). |
 | Scheduled jobs | Production runs football worker and publisher `3a3bb32d` with early preparation and Uganda catalogue intake enabled. A 2 January collection linked 97 events; unresolved identities remain deferred. The next unattended overnight cycle remains unverified. Staging provider jobs stay disabled. [Release evidence](../implementation-docs/deployment-and-version-control.md#2-january-catalogue-and-builder-follow-up). |
 

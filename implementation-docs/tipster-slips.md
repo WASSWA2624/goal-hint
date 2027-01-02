@@ -2,7 +2,7 @@
 
 ## Administrator Builder access
 
-When a verified administrator first opens Manual Build, the server provisions the administrator's Tipster application, profile and public identity in a transaction. The application event uses the database-supported `approved` action with an administrator-specific reason; the separate audit records administrator provisioning. Repeated access reuses the existing profile. A rolled-back production-role rehearsal verified the corrected path without persisting an account change; deployment of that correction is tracked separately.
+When a verified administrator first opens Manual Build, the server provisions the administrator's Tipster application, profile and public identity in a transaction. The application event uses the database-supported `approved` action with an administrator-specific reason; the separate audit records administrator provisioning. Repeated access reuses the existing profile. A rolled-back production-role rehearsal verified the corrected path without persisting an account change; the correction shipped in the [2 January Tipster summary visibility follow-up](deployment-and-version-control.md#2-january-tipster-summary-visibility-follow-up).
 
 ## Shared filter dialog
 
